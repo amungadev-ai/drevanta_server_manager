@@ -7,7 +7,15 @@ The repository contains the preserved unified v1.7 Next.js console and a single-
 - [HTTP API, CLI and MCP agent guide](public/platform-api.md)
 - [OpenAPI inventory](server/openapi.json)
 
-Use Node.js 24 or newer. Run `npm ci`, `npm run control:test`, `npm run check:platform-ui`, then the existing UI checks/build below. Optional Python proxy checks: `python3 -m unittest discover -s server/test -p '*_test.py'`. See `deploy/install.sh` for a commit-pinned installer; it prompts for a new panel account and supports an optional console hostname. Runtime data, provider keys and tokens are excluded from source control.
+On a fresh Ubuntu 22.04+ or Debian 12+ x86_64 VPS, SSH in as root and run:
+
+```bash
+curl -fsSL https://github.com/amungadev-ai/drevanta_server_manager/releases/latest/download/install.sh | bash
+```
+
+The installer downloads a verified ready-to-run package with Node.js included, configures HTTPS on the public IPv4 address and prints `https://YOUR_IP/#claim=<one-time-token>`. Open it to claim the server, create the administrator, optionally enroll MFA, choose IP or a custom domain, review and enter the dashboard. Allow inbound ports 80 and 443. Read the setup guide for recovery, prerequisites and current release boundaries. The installer preserves initialized servers; upgrades and migration from the earlier source installation are separate work.
+
+For source development, use Node.js 24 or newer and `npm ci`. Run `npm run control:test`, `npm run check:platform-ui`, `npm run check:onboarding`, `python3 -m unittest discover -s server/test -p '*_test.py'` and `python3 -m unittest discover -s deploy/test -p '*_test.py'`, then the UI checks/build below. GitHub Actions builds and tests the versioned package before publishing it. Runtime data, provider keys and tokens are excluded from source control.
 
 ## Preserved interface
 
@@ -43,7 +51,7 @@ The authority is `public/reference/prototype-v1.7.html`, pinned by SHA-256 in `s
 
 Read `docs/UNIFIED-v1.7-PARITY.md` for section/flow coverage, exact checksums, verification evidence and source limitations. `docs/parity/verification.json` lists executed scenarios, submitted forms and actions. The suite compares the original document to the actual exported Next.js shell and original runtime, with identical DOM test polyfills on both sides.
 
-Browser rendering, native dialog/focus integration, file pickers, responsive visual QA and assistive technology remain unverified because the managed preview relay is unavailable. The source's existing Security settings overwrite issue is recorded. The referenced `Drevanta-ssh-keys.html` was not supplied. Read the integration map for the new connected behavior and remaining prototype infrastructure boundaries; owner MFA, claim registration, email/DNS hosting and unified backup restoration are not live adapters.
+Browser rendering, native dialog/focus integration, file pickers, responsive visual QA and assistive technology remain separate acceptance work. The source's existing Security settings overwrite issue is recorded. The referenced `Drevanta-ssh-keys.html` was not supplied. Read the integration map for connected behavior and remaining prototype infrastructure boundaries. Installed claim registration, administrator setup and MFA are server-backed; email/DNS hosting and unified backup restoration remain prototype infrastructure.
 
 The existing design tokens/components are retained as extraction targets and specimens. Some prior React screen implementations remain in source for reference but are no longer used by product routes. Migrate one controller/component at a time against the preserved interface and add appropriate behavioral coverage before switching it into the product.
 

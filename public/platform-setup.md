@@ -8,56 +8,56 @@ Owner sign-in, project-scoped expiring API tokens, encrypted integration/environ
 
 Infrastructure operations report queued, running, succeeded, failed, blocked, canceled or recovery_required. Configuration alone does not prove connectivity. Docker, SQL, TLS, scanner and OS-account operations need verification on the actual VPS. This is an integration foundation for one trusted server owner; it is not a hardened multi-tenant hosting product.
 
-## Install from a reviewed commit
+## Install and finish setup in your browser
 
-Requirements: a fresh Ubuntu VPS, root access, systemd, Node.js 24 or newer with node:sqlite, and network access to Ubuntu packages, GitHub, npm, Docker images and optionally ACME. The installer uses Ubuntu's Node packages and stops if they are older than 24. It installs Docker when absent. MySQL/PostgreSQL start only when requested.
+Use a fresh x86_64 VPS with Ubuntu 22.04 or newer, or Debian 12 or newer, systemd, root SSH access and a public IPv4 address routed to the server. Allow inbound TCP ports 80 and 443 in your provider's firewall. The server needs outbound access to its OS package mirrors, GitHub, Docker Hub and Let's Encrypt. ARM and IPv6-only installation packages are not supplied in this release.
 
-In your own working SSH session, clone the repository, check out the exact reviewed 40-character commit, and run:
-
-```bash
-bash deploy/preflight.sh
-bash deploy/install.sh --commit REVIEWED_FULL_COMMIT
-```
-
-Add `--domain panel.example.com` to configure the optional console hostname. Before this, point its DNS at the VPS and allow inbound HTTP/HTTPS for validation and use. The script prompts for a separate panel account and password. It does not reuse the VPS root password or change SSH authentication.
-
-Add `--with-scanner` when you need uploads released from quarantine. ClamAV downloads signatures and consumes additional memory. Without a healthy scanner, uploads remain inaccessible in quarantine. After enabling the scanner later, use **Retry scan** in File Manager → Stored files. File signatures and scanning are only parts of upload security; your application must still enforce user authorization and document retention.
-
-The installer refuses an existing installation/configuration. It does not overwrite unrelated sites or database containers. A partial failure needs inspection before recovery; do not delete data and rerun blindly.
-
-### Use the server address without a custom hostname
-
-Omit `--domain`. The API listens on the VPS loopback address. From your computer:
+SSH into the VPS, enter its password, then run this one command as root:
 
 ```bash
-ssh -L 8787:127.0.0.1:8787 YOUR_SSH_ACCOUNT@YOUR_SERVER_ADDRESS
+curl -fsSL https://github.com/amungadev-ai/drevanta_server_manager/releases/latest/download/install.sh | bash
 ```
 
-Open `http://127.0.0.1:8787`, then sign in under Settings → Infrastructure. A custom hostname is optional. Public GitHub callbacks and application-bound private storage need a reachable HTTPS control-plane address. These prerequisites apply to those integrations, rather than to installing the console itself.
+The installer downloads the prebuilt release, verifies GitHub's SHA-256 asset digest and the extracted file inventory, installs the required server services and starts Drevanta with its bundled Node.js runtime. It configures and verifies trusted HTTPS on your server IP, enables hourly certificate-renewal checks and prints a private link:
 
-To add or repair HTTPS after installation:
-
-```bash
-cd /opt/drevanta
-bash deploy/configure-console.sh panel.example.com
+```text
+https://YOUR_SERVER_IP/#claim=<one-time-token>
 ```
 
-This checks ownership of the Nginx hostname, serves only ACME and a 503 response before a certificate exists, verifies the public HTTPS health endpoint, then saves the address and restarts Drevanta. A certificate failure leaves the API available through the loopback tunnel. It does not expose the sign-in API over public HTTP.
+Open that link and continue through the existing setup screens: claim the server, create a separate administrator account, enable an authenticator or skip it, choose the server IP or an optional domain, review, then open the dashboard. No panel password is requested in the terminal, and the installer does not reuse or change the VPS root password. The administrator password must contain at least 14 characters. If you enable MFA, save the recovery codes before continuing.
+
+The first setup screen sends the claim token to the server, consumes it once, immediately removes it from the address bar and receives an HttpOnly setup cookie. The fragment is not automatically sent in HTTP requests. A refresh resumes saved progress through that cookie; copying the consumed link to another browser does not grant a new session. Setup sessions expire after two hours of inactivity, up to 24 hours in total. The original claim expires after 24 hours if unused. After completion the setup session is revoked and future visits use administrator sign-in. MFA requires an authenticator or unused recovery code at sign-in.
+
+A custom hostname is optional. In setup, point its A records at this VPS and choose **Check DNS**. This IPv4 release asks you to remove conflicting AAAA records for the console hostname. Drevanta verifies DNS, requests its certificate and checks the public HTTPS endpoint before accepting it. A queued TLS request is not a successful configuration. If verification fails, retain the IP address and finish setup there. The IP route and its renewal remain available when a custom domain is selected.
+
+If preparation pauses, inspect the stated error and `/var/log/drevanta-install.log`, correct the prerequisite and rerun the same command. An owned partial installation resumes with its data intact. HTTPS failure prints no claim link and requires the provider's ports/routing to be corrected. Unmanaged Drevanta files from the earlier source installer are preserved and require a reviewed migration; do not delete them to force installation.
+
+### Package choices and optional services
+
+Customers download a versioned UI, control API and compatible Node runtime. GitHub Actions builds and checks that package centrally; a dedicated build VPS could serve the same role. This avoids installing npm, Git and compiler toolchains for the console and gives each customer the same tested build. It requires maintained packages for each supported architecture, a trusted release pipeline and a separate upgrade strategy. Building the console on each customer's VPS is more flexible for source changes but costs CPU, RAM and time and makes package/network differences part of installation. User application builds still run on their own VPS from GitHub, ZIP or File Manager sources.
+
+MySQL/PostgreSQL run only when requested. For private document scanning at installation, append `| bash -s -- --with-scanner` in place of `| bash`. This adds ClamAV and its signatures; uploads otherwise remain quarantined. Scanning consumes additional memory and does not replace application authorization or document-retention rules. The AI provider and optional GitHub App are configured after setup. The installer does not install a one-click application catalog.
+
+To install a particular published version, pass `--version 0.3.0` with `bash -s --`. Use `--ip YOUR_PUBLIC_IPV4` only when automatic address detection needs correction. The installer fails if the verified release asset is unavailable; it does not switch to a source build. Releases include `SHA256SUMS`, runtime licenses and a per-file manifest. The download trusts the configured GitHub repository and HTTPS; independent artifact attestations are not implemented.
 
 ### Installation layout
 
 | Path / service | Purpose |
 | --- | --- |
-| `/opt/drevanta` | Commit-pinned UI and server source; exported UI in `out/` |
+| `/opt/drevanta/releases/VERSION-linux-x64` | Root-owned prebuilt UI, server modules, bundled runtime and integrity manifest |
+| `/opt/drevanta/current` | Selected release; exported UI under `ui/` |
 | `/etc/drevanta/server.env` | Root-readable service settings and allowed browser origins |
 | `/var/lib/drevanta/control-plane` | Private SQLite records, master key, source snapshots, project files, objects and SQL backups |
 | `drevanta.service` | Non-root control API and serial durable worker; Docker access is privileged |
 | `drevanta-agent.service` | Root-owned, typed Unix-socket reverse-proxy/TLS adapter |
 | `/etc/drevanta/agent.json` | Root-owned proxy caller and reserved console hostname configuration |
+| `/etc/drevanta/install.json` | Installer ownership, progress, version and archive checksum |
+| `drevanta-renew.timer` | Hourly renewal checks for managed console and application certificates |
+| `/usr/local/bin/drevanta` | Root-local status, logs, version and replacement claim-link commands |
 | `drevanta-private` | Docker network used by application and database containers |
 | `/etc/nginx/conf.d/drevanta-application_*.conf` | Managed per-application route; existing unrelated routes are preserved |
 
-The root adapter accepts a single validated proxy-publish operation. It does not accept arbitrary commands, paths or Nginx snippets. The control-plane OS account belongs to Docker's group and must be treated as a host administrator.
+The root adapter accepts typed application-publication and console-domain operations. It does not accept arbitrary commands, paths or Nginx snippets. The control-plane OS account belongs to Docker's group and must be treated as a host administrator. The packaged ACME client uses the Docker image digest verified during release. IP certificates are short lived, so the renewal timer and public validation route must remain operational.
 
 ## Connect GitHub
 
@@ -100,22 +100,28 @@ Configure AI provider keys in Settings → Integrations. Model IDs are chosen ex
 ## Recovery and verification
 
 ```bash
+drevanta status
+drevanta version
+drevanta logs
 systemctl status drevanta drevanta-agent --no-pager
 journalctl -u drevanta -u drevanta-agent -n 100 --no-pager
+systemctl list-timers drevanta-renew.timer
 nginx -t
 docker ps --filter label=drevanta.managed=true
 ```
+
+Before setup is complete, run `drevanta claim` in the root SSH session to replace a lost or expired claim link. It invalidates existing setup sessions while retaining saved account/setup progress. After an administrator exists, it refuses to issue a claim; it cannot replace an owner or bypass MFA. You can enable MFA, replace recovery codes or disable it under Settings → Infrastructure → Administrator authenticator. Sensitive changes require the password and, if already enabled, an authenticator or unused recovery code. Automated lost-password/MFA account recovery is not implemented.
 
 Do not post environment files, PEM files or complete logs containing customer data. Job output is redacted, but applications can still emit sensitive data not known to the control plane.
 
 Back up the metadata and original `master.key` together, plus source/object/SQL backup files, database volumes, `/etc/drevanta` and owned proxy/TLS configuration. Store encrypted copies off the VPS. Losing the key prevents decryption of stored secrets. For a consistent metadata copy, stop the service or use SQLite's online backup mechanism; copying only the active SQLite main file can omit WAL changes.
 
-Before upgrading, take this backup, record the active commit and inspect changes. Stop Drevanta, check out the reviewed new commit, run `npm ci`, the checks and build as the service user, update the root-owned proxy adapter only after review, then start services and verify login, an app health endpoint and resource reads. Restoring only application code is not a database restore. No unattended updater or automatic database restore is supplied.
+Before a future upgrade, take this backup and record the installed version and source commit. This installer is for fresh or owned incomplete installations. Rerunning it on an initialized installation preserves the running server; it is not an upgrade command. Migration from the old source layout and unattended upgrades need a separately reviewed release/migration path. Restoring only application code is not a database restore. No automatic database restore is supplied.
 
 Interrupted running jobs become recovery_required after restart; they are not silently replayed. Inspect Docker, routes, data and job history before submitting a new idempotency key. A completed HTTP retry with the same key returns its original result; changed input is rejected.
 
 ## Current boundaries
 
-The original Domains & DNS, mail/delivery services, monitoring, Cron, security/MFA/claim setup, full backups/restore, server fleet management and one-click catalog keep their preserved prototype flows. Their host infrastructure is not activated by this release. A banner identifies those sections in connected mode. App-hostname TLS publishing is implemented independently of a general authoritative DNS service. Mail remains a dependency before email-based services can become operational.
+The original Domains & DNS, mail/delivery services, monitoring, Cron, firewall controls, full backups/restore, server fleet management and one-click catalog keep their preserved prototype flows. Their host infrastructure is not activated by this release. A banner identifies those sections in connected mode. Installed first-run claim/account/MFA/address setup and the Infrastructure authenticator panel use real server records. App-hostname TLS publishing is implemented independently of a general authoritative DNS service. Mail remains a dependency before email-based services can become operational.
 
 Browser rendering/native dialog/focus/file-picker verification is separate from DOM tests. Live VPS acceptance must still cover Docker images, OS packages, HTTPS/renewals, database import+restore, scanner signatures, user-level media authorization, SSH permissions and rollback/restart recovery. No successful live deployment should be inferred from local tests alone.

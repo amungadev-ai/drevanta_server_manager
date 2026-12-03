@@ -1,0 +1,15 @@
+# Drevanta 0.3.0 — packaged installation and live onboarding
+
+This release introduces the one-command installation flow. It is an early self-hosted release for a single trusted server owner; live VPS acceptance and broader platform hardening remain necessary before relying on it for production workloads.
+
+The installer downloads the built Linux x64 package, verifies GitHub's asset SHA-256 and the package file inventory, installs required host services, uses its bundled Node runtime, configures trusted HTTPS for the public IPv4 address and schedules certificate renewal. It prints a private, one-time claim link. No terminal administrator password prompt, Git clone, npm install or application build is performed on the customer VPS.
+
+The existing onboarding screens now use server-backed claim exchange, a protected resumable setup session, account creation, optional real TOTP enrollment with recovery codes, an IP/custom-domain choice, real DNS and HTTPS checks, review and dashboard handoff. Claim tokens are consumed on the first screen and removed from the URL. Settings supports later MFA enrollment, recovery-code replacement and disabling with password/factor verification.
+
+The setup pipeline preserves the original unified v1.7 source modules, themes and compact console refinements. GitHub, ZIP and File Manager deployment and scoped-agent APIs remain available.
+
+Supported initial package: Linux x86_64 on Ubuntu 22.04+ or Debian 12+, systemd and a reachable public IPv4 address. Ports 80 and 443 must be reachable from the Internet for IP certificate validation and console access. Architecture and OS validation fail clearly rather than attempting a customer-side source build.
+
+An interrupted packaged installation can be resumed by rerunning the installer. Existing initialized installations are left intact; this release does not implement unattended upgrades or automatic database restoration. A partial legacy source installation requires review rather than deleting or overwriting its data. The source-build installer from 0.2 is superseded.
+
+This release does not activate the original general DNS hosting, mail, fleet management, full monitoring, Cron or unified backup/restore previews. Per-application TLS and the new console HTTPS adapter are separate from an authoritative DNS hosting service. File uploads remain quarantined until the optional scanner is configured and healthy.

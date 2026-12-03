@@ -4,6 +4,10 @@ The control API lives at `/api/v1` on your installed VPS. Use HTTPS remotely, or
 
 ## Credentials and permissions
 
+Installation claim tokens, setup cookies, owner sessions and scoped agent tokens have different purposes. A `dv_claim_…` token can only start first-run setup; it cannot authenticate agent API requests. The first screen posts it to `/setup/claim` on the console's own origin, removes the fragment and receives a Secure/HttpOnly/SameSite=Strict setup cookie. Setup mutations require that cookie and the exact console Origin. Completion revokes setup access and returns an owner session to the console. Do not send claim links to agents.
+
+After setup, `POST /login` accepts `{username, password, mfaCode}`; the final field is required only for an MFA-enabled owner and accepts a current authenticator code or unused recovery code. Successful login returns an eight-hour bearer session. Owner-only `/mfa` operations expose status, password-confirmed enrollment, code verification, recovery-code replacement and MFA removal. Replacing codes or disabling an active factor requires both the password and a valid factor. Recovery codes are shown once and stored hashed. The console keeps owner bearer sessions in memory rather than persistent browser storage.
+
 Create a restricted credential in Settings → Developer access. Supply its token through your agent's protected environment as `DREVANTA_TOKEN`, and the server origin as `DREVANTA_URL`. The token is shown once, expires in 1–90 days, and can be revoked. Do not commit it or embed it in a website, Expo bundle or MCP configuration that is shared publicly.
 
 | Scope | Operations |
@@ -118,7 +122,7 @@ Rotate a backend credential by repeating the app binding with `rotate: true`. De
 
 ## GitHub agent workflow
 
-Register/test the GitHub App in Settings, create the draft, select repository/branch/root, attach dependencies and enable autoDeploy. The coding agent commits to GitHub. Drevanta verifies the push, fetches that exact SHA and submits the same deployment worker. Only the selected installation/repositories are accessible. Failure to report a commit status is logged separately from whether the application is serving.
+Register/test the GitHub App in Settings, create the draft, select repository/branch/root, attach dependencies and enable autoDeploy. The coding agent commits to GitHub. Drevanta verifies the push, fetches that exact SHA and submits the same deployment worker. Only the selected installation/repositories are accessible. Failure to report a commit status is logged separately from whether the application is serving. The prebuilt Drevanta console package does not change this: application source is still built on the customer's VPS.
 
 For a monorepo, create separate app resources for backend and dashboard with appropriate rootDirectory values. They can share a project, but only the backend should receive database/media secrets. The dashboard receives a public API URL through a public build variable. Expo's Android/iOS build and app-store release are outside this VPS deployment workflow; the VPS hosts its backend/admin services.
 

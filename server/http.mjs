@@ -19,7 +19,8 @@ export function createControlServer(plane, options = {}) {
       const origin = request.headers.origin;
       if (origin) {
         const local = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
-        ensure(origins.has(origin) || local, 'This browser origin is not allowed by the control plane.', 403, 'origin_denied');
+        const preferred = plane.store.get('installation', 'server')?.preferredURL;
+        ensure(origins.has(origin) || local || (preferred && origin === new URL(preferred).origin), 'This browser origin is not allowed by the control plane.', 403, 'origin_denied');
         response.setHeader('Access-Control-Allow-Origin', origin); response.setHeader('Vary', 'Origin');
         response.setHeader('Access-Control-Allow-Headers', 'Authorization,Content-Type,Idempotency-Key,X-File-Name');
         response.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
@@ -43,7 +44,7 @@ export function createControlServer(plane, options = {}) {
         const outcome = plane.accessGrant(path.slice('/media/grants/'.length)); const information = await stat(outcome.file);
         response.writeHead(200, { 'Content-Type': outcome.type, 'Content-Length': information.size, 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(outcome.filename)}` }); await pipeline(createReadStream(outcome.file), response); return;
       }
-      if (path === '/status' && method === 'GET') { send(200, { version: '0.3.0', initialized: !!plane.store.get('owner', 'owner'), setup: plane.bootstrap.publicState(), hostExecutionEnabled: plane.driver?.enabled === true, sshConfigured: !!plane.options.sshHome, scannerConfigured: plane.options.scanner === 'clamdscan', sourceLimits: { compressedMiB: 50, expandedMiB: 250, entries: 5000 }, publicURL: options.publicURL || null }); return; }
+      if (path === '/status' && method === 'GET') { send(200, { version: '0.3.0', initialized: !!plane.store.get('owner', 'owner'), setup: plane.bootstrap.publicState(), hostExecutionEnabled: plane.driver?.enabled === true, sshConfigured: !!plane.options.sshHome, scannerConfigured: plane.options.scanner === 'clamdscan', sourceLimits: { compressedMiB: 50, expandedMiB: 250, entries: 5000 }, publicURL: plane.options.publicURL || options.publicURL || null }); return; }
       if (path === '/openapi.json' && method === 'GET') { const spec = JSON.parse(await readFile(new URL('./openapi.json', import.meta.url), 'utf8')); send(200, spec); return; }
       if (path === '/github/manifest/callback' && method === 'GET') { const location = await plane.github.completeManifest(url.searchParams.get('code'), url.searchParams.get('state')); response.writeHead(303, { Location: location }); response.end(); return; }
       if (path === '/github/setup' && method === 'GET') { const location = await plane.github.completeInstallation(url.searchParams.get('installation_id'), url.searchParams.get('state')); response.writeHead(303, { Location: location }); response.end(); return; }

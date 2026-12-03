@@ -93,6 +93,13 @@ def configure(identifier,is_ip=False):
             args=['certonly','--webroot','--webroot-path',str(ACME),'--cert-name',name,'--non-interactive','--agree-tos','--register-unsafely-without-email','--no-directory-hooks']
             args+=['--ip-address',identifier,'--required-profile','shortlived']if is_ip else['--domain',identifier]
             certbot(args)
+        else:
+            try:run(['/usr/bin/openssl','x509','-in',str(certificate),'-noout','-checkend','3600'],20)
+            except RuntimeError:
+                # Resume an interrupted installation even if its first certificate expired.
+                ACME.mkdir(mode=0o755,parents=True,exist_ok=True);ROOT.chmod(0o755);ACME.chmod(0o755)
+                atomic(path,configuration(identifier,name,is_ip));reload_nginx()
+                certbot(['renew','--cert-name',name,'--non-interactive','--no-directory-hooks'])
         run(['/usr/bin/openssl','x509','-in',str(certificate),'-noout','-checkend','3600'],20)
         run(['/usr/bin/openssl','x509','-in',str(certificate),'-noout','-checkip'if is_ip else'-checkhost',identifier],20)
         atomic(path,configuration(identifier,name,is_ip,True));reload_nginx()

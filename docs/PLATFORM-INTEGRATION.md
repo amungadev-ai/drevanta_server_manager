@@ -30,7 +30,7 @@ The application backend owns its end-user login, roles, database schema and docu
 
 | Original section / flow | Current connected behavior | Infrastructure still needed |
 | --- | --- | --- |
-| First-run claim, account, MFA, address, review, finish | Original seven setup screens and compact theme refinements preserved in the static preview; installed API creates the initial owner through the installer and shows the connection screen | Real claim registration, MFA enrollment/recovery and persisted full onboarding settings |
+| First-run claim, account, MFA, address, review, finish | Existing seven screens backed by single-use claim exchange, protected resumable setup cookie, saved administrator draft, verified TOTP/recovery codes, IP/custom-domain HTTPS and atomic owner creation; static preview keeps its original demonstration | Live VPS certificate/renewal acceptance and automated lost-owner recovery |
 | Overview | Live project resources and operation counts after connection | Full host telemetry and source-specific activity rollups |
 | Websites | Original website flow preserved and marked as prototype in connected mode; static apps can use Applications | Dedicated production website controller and catalog |
 | Applications: overview/source/configuration | Draft, root/build/start/health configuration, immutable source and environment/bindings | Framework autodetection beyond the generated Node/npm/static recipes; import existing unmanaged app |
@@ -48,17 +48,25 @@ The application backend owns its end-user login, roles, database schema and docu
 | Services / one-click applications | Original optional-service previews | Reviewed WordPress/n8n/etc. recipes, resource budgets, updates and persistence/backup policies |
 | Servers | Original server-management UI | Enrollment, per-host identity, remote worker transport and fleet lifecycle |
 | Monitoring | Original charts/UI only | Actual host/app/database measurements, alerts and delivery integration |
-| Security | Original security/firewall/MFA screens kept with prototype notice | Live firewall rules, trusted-proxy policy, MFA, vulnerability updates and a comprehensive hardening pass |
+| Security | Live owner TOTP, one-use recovery codes and later enrollment under Settings → Infrastructure; original firewall screens carry a prototype notice | Live firewall controls, vulnerability updates and a comprehensive hardening pass |
 | Backups | Original full-backup UI remains prototype; real per-database SQL backups are available under Databases | Unified backup manifests, scheduled encrypted off-site snapshots, retention and tested restore orchestration |
 | Developer Console | Live jobs, agent guide, scoped token management, CLI/MCP entry points and bounded AI assistance | SDK packaging, more adapters and broader external-agent compatibility testing |
-| Settings: Infrastructure | Actual endpoint and adapter configuration states | Complete persisted server/network/onboarding settings |
+| Settings: Infrastructure | Actual endpoint/adapter states and administrator authenticator management; first-run address/progress persisted on the server | Full network reconfiguration, post-setup console-address changes and installer upgrades |
 | Settings: Security & backups | Public-key registration/revocation and reconciliation jobs for an explicitly configured OS account | Restricted per-project shell users and full backup controls |
 | Settings: Integrations | GitHub App manifest/manual setup, installation/repository tests, DeepSeek/OpenAI/Gemini key/model settings | More source-control providers, autonomous Gemini adapter and additional service connectors |
 | Settings: Developer access | Expiring project/action-scoped tokens, one-time plaintext display and revocation | Human platform teams, custom roles and delegated token creation |
-| Settings: General / Account & access | Original screens preserved and clearly marked | Live profile/password recovery, team management and MFA |
+| Settings: General / Account & access | Original screens preserved and clearly marked; live MFA is available in Infrastructure | Live profile/password recovery and team management |
 | Design system | Existing semantic tokens, theme bridge, compact tables, searches, status indicators and setup refinements retained; new connected layer uses those tokens | Native component-by-component extraction with continued behavioral parity checks |
 
-The original eight behavior modules and source reference remain unchanged. New behavior lives in `public/workspace-enhancements/platform.js` and the server modules. Connected mode uses real records for supported sections and explicitly labels retained prototype infrastructure controls elsewhere. A disconnected static preview keeps the supplied setup and demonstration behavior.
+The original eight behavior modules and source reference remain unchanged. New behavior lives in `public/workspace-enhancements/platform.js`, `onboarding-platform.js` and the server modules. Connected mode uses real records for supported sections and explicitly labels retained prototype infrastructure controls elsewhere. A disconnected static preview keeps the supplied setup and demonstration behavior.
+
+## Installation and first ownership
+
+The release pipeline builds the console centrally, bundles a compatible Node runtime and publishes a checked archive. A fresh VPS downloads that package without building the console, starts the non-root control service and typed root HTTPS adapter, verifies trusted HTTPS on its public IPv4 and prints the claim link. User application builds still execute on their VPS.
+
+The first setup screen exchanges the claim once for a Secure/HttpOnly setup cookie and clears the fragment. The server saves the administrator draft, optional MFA and chosen address; normal API access remains locked until final review creates the owner. Completion revokes setup sessions and signs the browser into an owner session. Refresh resumes unfinished work. A root-local replacement claim revokes previous setup sessions while preserving progress; it refuses after an owner exists. A custom-domain certificate job must finish verification, or the user can retain IP HTTPS. Hourly renewal covers managed IP/domain/app certificates. The IP route remains available when a domain is selected.
+
+The installer resumes its owned incomplete state and preserves unrelated configuration. Initialized installations are not upgraded by rerunning it. General upgrades, old-layout migration and automatic lost-administrator recovery require separate implementation. See the setup guide for the supported OS/architecture, ports and verification boundaries.
 
 ## User A: Expo, MySQL, ID documents and dashboard
 

@@ -73,6 +73,8 @@ export class Bootstrap {
   }
   finish(session) {
     this.assertSession(session); const account = this.store.transaction(() => { const state = this.state(); ensure(state.pendingOwner && state.mfaDecided && state.addressSaved, 'Complete the account, MFA choice and server address first.', 409); ensure(state.addressMode !== 'domain' || state.domainVerified, 'Wait for HTTPS or continue using the server IP.', 409); const account = this.store.put('owner', { ...state.pendingOwner, createdAt: now() }); this.store.put('installation', { id: 'server', serverIP: state.serverIP, publicURL: state.publicURL, preferredURL: state.addressMode === 'domain' ? 'https://' + state.domain : state.publicURL, domain: state.domain || null, completedAt: now() }); this.store.put('bootstrap', { ...state, phase: 'complete', pendingOwner: null, claimHash: null, completedAt: now(), screen: 6 }); for (const record of this.store.list('setupSession')) this.store.put('setupSession', { ...record, revokedAt: now() }); this.store.audit(session, 'setup.complete', 'installation'); return account; });
-    return { ...this.plane.ownerSession(account), address: this.store.get('installation', 'server').preferredURL, state: { phase: 'complete', screen: 6, username: account.username } };
+    const preferredURL = this.store.get('installation', 'server').preferredURL;
+    this.plane.options.publicURL = preferredURL; this.plane.github.publicURL = preferredURL;
+    return { ...this.plane.ownerSession(account), address: preferredURL, state: { phase: 'complete', screen: 6, username: account.username } };
   }
 }

@@ -6,6 +6,7 @@ if [[ "$(id -u)" != 0 ]]; then printf "Run this in your root SSH session.\n" >&2
 if [[ ! -r /etc/os-release ]]; then printf "Ubuntu or Debian Linux is required.\n" >&2; exit 1; fi
 . /etc/os-release
 case "$ID" in ubuntu|debian) ;; *) printf "This release supports Ubuntu and Debian.\n" >&2; exit 1 ;; esac
+if [[ "$ID" == ubuntu && "${VERSION_ID%%.*}" -lt 22 ]] || [[ "$ID" == debian && "${VERSION_ID%%.*}" -lt 12 ]]; then printf "Use Ubuntu 22.04+ or Debian 12+.\n" >&2; exit 1; fi
 install -d -m 0755 /var/log
 touch /var/log/drevanta-install.log
 chmod 0600 /var/log/drevanta-install.log

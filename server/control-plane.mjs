@@ -8,6 +8,7 @@ import { inspectZip, extractZip, createZip, projectEntries, SOURCE_LIMITS } from
 import { GitHubIntegration } from './github.mjs';
 import { Bootstrap } from './bootstrap.mjs';
 import { verifyOwnerMfa } from './totp.mjs';
+import { mfaRequest } from './mfa.mjs';
 
 const now = () => new Date().toISOString();
 const terminal = new Set(['succeeded', 'failed', 'canceled', 'blocked', 'recovery_required']);
@@ -209,6 +210,7 @@ export class ControlPlane {
   }
   async dispatch(actor, method, path, input = {}, context = {}) {
     const parts = path.split('/').filter(Boolean), [collection, id, action, detail] = parts, key = context.idempotencyKey;
+    if (collection === 'mfa') return mfaRequest(this, actor, method, id, input);
     if (collection === 'session') {
       if (method === 'GET') return result({ owner: !!actor.owner, scopes: actor.owner ? SCOPES : actor.scopes, projectIds: actor.projectIds, expiresAt: actor.expiresAt });
       if (method === 'DELETE') { this.store.put('credential', { ...actor, revokedAt: now() }); return result({ signedOut: true }); }

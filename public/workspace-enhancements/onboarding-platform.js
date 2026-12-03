@@ -18,6 +18,7 @@
     finally { if (button?.isConnected) { button.disabled = false; if (button.textContent === label) button.textContent = old; button.classList.remove('is-busy'); } }
   }
   function fields() {
+    document.querySelector('#screen0 .notice').textContent = 'This claim expires after 24 hours and can be used once. Verification consumes it immediately and saves your setup session in this browser.';
     if (state.serverIP) $('dnsIp').textContent = state.serverIP;
     if (state.administrator) { $('username').value = state.administrator.username; $('email').value = state.administrator.email; }
     $('domain').value = state.domain || ''; const mode = state.addressMode || 'ip'; nativeAddress(mode); document.querySelector(`input[name=address][value=${mode}]`).checked = true;

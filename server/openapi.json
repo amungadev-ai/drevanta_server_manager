@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Drevanta control API",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "description": "Single-VPS control API. Host operations require explicitly enabled Docker/SSH/scanner adapters. A queued operation is not a successful deployment."
   },
   "servers": [
@@ -20,6 +20,12 @@
       "bearer": {
         "type": "http",
         "scheme": "bearer"
+      },
+      "setupCookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "__Host-drevanta_setup",
+        "description": "Secure HttpOnly first-run cookie, issued by single-use claim exchange. Exact console Origin is required on setup mutations."
       }
     }
   },
@@ -75,25 +81,31 @@
             "description": "Idempotency key required"
           }
         },
-        "parameters": [
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "schema": {
-              "type": "string",
-              "minLength": 8,
-              "maxLength": 160
-            },
-            "description": "Use a stable unique key for one intended operation. Required for resource creation and queued jobs."
-          }
-        ],
         "security": [],
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "username": {
+                    "type": "string"
+                  },
+                  "password": {
+                    "type": "string",
+                    "writeOnly": true
+                  },
+                  "mfaCode": {
+                    "type": "string",
+                    "writeOnly": true,
+                    "description": "Authenticator or unused recovery code when MFA is enabled."
+                  }
+                },
+                "required": [
+                  "username",
+                  "password"
+                ]
               }
             }
           }
@@ -2960,6 +2972,577 @@
           }
         ],
         "security": []
+      }
+    },
+    "/setup/status": {
+      "get": {
+        "summary": "Read first run progress",
+        "operationId": "read_first_run_progress",
+        "responses": {
+          "200": {
+            "description": "Verified result or saved setup state"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Claim/session/factor invalid or expired"
+          },
+          "403": {
+            "description": "Origin or owner authority denied"
+          },
+          "409": {
+            "description": "Prerequisite or current state does not permit this operation"
+          }
+        },
+        "security": [],
+        "description": "Public state until a setup cookie authenticates saved progress. No credentials or pending account secrets are returned."
+      }
+    },
+    "/setup/claim": {
+      "post": {
+        "summary": "Exchange one time claim",
+        "operationId": "exchange_one_time_claim",
+        "responses": {
+          "200": {
+            "description": "Verified result or saved setup state"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Claim/session/factor invalid or expired"
+          },
+          "403": {
+            "description": "Origin or owner authority denied"
+          },
+          "409": {
+            "description": "Prerequisite or current state does not permit this operation"
+          }
+        },
+        "security": [],
+        "description": "Consumes the installer token atomically and issues the setup cookie. No idempotency header or bearer credential is used.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "token": {
+                    "type": "string",
+                    "writeOnly": true
+                  }
+                },
+                "required": [
+                  "token"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/setup/administrator": {
+      "post": {
+        "summary": "Save administrator draft",
+        "operationId": "save_administrator_draft",
+        "responses": {
+          "200": {
+            "description": "Verified result or saved setup state"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Claim/session/factor invalid or expired"
+          },
+          "403": {
+            "description": "Origin or owner authority denied"
+          },
+          "409": {
+            "description": "Prerequisite or current state does not permit this operation"
+          }
+        },
+        "security": [
+          {
+            "setupCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "username": {
+                    "type": "string"
+                  },
+                  "email": {
+                    "type": "string",
+                    "format": "email"
+                  },
+                  "password": {
+                    "type": "string",
+                    "writeOnly": true,
+                    "minLength": 14
+                  },
+                  "confirmPassword": {
+                    "type": "string",
+                    "writeOnly": true
+                  }
+                },
+                "required": [
+                  "username",
+                  "email",
+                  "password",
+                  "confirmPassword"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/setup/mfa/enrollment": {
+      "post": {
+        "summary": "Prepare setup authenticator",
+        "operationId": "prepare_setup_authenticator",
+        "responses": {
+          "200": {
+            "description": "Verified result or saved setup state"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Claim/session/factor invalid or expired"
+          },
+          "403": {
+            "description": "Origin or owner authority denied"
+          },
+          "409": {
+            "description": "Prerequisite or current state does not permit this operation"
+          }
+        },
+        "security": [
+          {
+            "setupCookie": []
+          }
+        ],
+        "description": "Returns the private seed and otpauth URI only through the protected setup session.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {},
+                "required": []
+              }
+            }
+          }
+        }
+      }
+    },
+    "/setup/mfa": {
+      "post": {
+        "summary": "Save setup MFA choice",
+        "operationId": "save_setup_mfa_choice",
+        "responses": {
+          "200": {
+            "description": "Verified result or saved setup state"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Claim/session/factor invalid or expired"
+          },
+          "403": {
+            "description": "Origin or owner authority denied"
+          },
+          "409": {
+            "description": "Prerequisite or current state does not permit this operation"
+          }
+        },
+        "security": [
+          {
+            "setupCookie": []
+          }
+        ],
+        "description": "Enabling verifies a fresh TOTP code and returns recovery codes once. Disabled is an explicit skip.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "code": {
+                    "type": "string",
+                    "writeOnly": true
+                  }
+                },
+                "required": [
+                  "enabled"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/setup/domain/check": {
+      "post": {
+        "summary": "Check console DNS",
+        "operationId": "check_console_dns",
+        "responses": {
+          "200": {
+            "description": "Verified result or saved setup state"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Claim/session/factor invalid or expired"
+          },
+          "403": {
+            "description": "Origin or owner authority denied"
+          },
+          "409": {
+            "description": "Prerequisite or current state does not permit this operation"
+          }
+        },
+        "security": [
+          {
+            "setupCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "domain": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "domain"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/setup/address": {
+      "post": {
+        "summary": "Select console address",
+        "operationId": "select_console_address",
+        "responses": {
+          "200": {
+            "description": "Verified result or saved setup state"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Claim/session/factor invalid or expired"
+          },
+          "403": {
+            "description": "Origin or owner authority denied"
+          },
+          "409": {
+            "description": "Prerequisite or current state does not permit this operation"
+          },
+          "202": {
+            "description": "HTTPS task queued; inspect domainTask through setup/status until verified or failed"
+          }
+        },
+        "security": [
+          {
+            "setupCookie": []
+          }
+        ],
+        "description": "A verified domain queues HTTPS and returns 202. IP or pending-domain choice retains verified IP HTTPS.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "ip",
+                      "domain"
+                    ]
+                  },
+                  "domain": {
+                    "type": "string"
+                  },
+                  "pending": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "mode"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/setup/complete": {
+      "post": {
+        "summary": "Complete first ownership",
+        "operationId": "complete_first_ownership",
+        "responses": {
+          "200": {
+            "description": "Verified result or saved setup state"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Claim/session/factor invalid or expired"
+          },
+          "403": {
+            "description": "Origin or owner authority denied"
+          },
+          "409": {
+            "description": "Prerequisite or current state does not permit this operation"
+          }
+        },
+        "security": [
+          {
+            "setupCookie": []
+          }
+        ],
+        "description": "Creates the sole owner after prerequisites, revokes setup sessions, clears the cookie and returns the console owner session.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {},
+                "required": []
+              }
+            }
+          }
+        }
+      }
+    },
+    "/mfa": {
+      "get": {
+        "summary": "Read owner authenticator status",
+        "operationId": "read_owner_authenticator_status",
+        "responses": {
+          "200": {
+            "description": "Verified result or saved setup state"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Claim/session/factor invalid or expired"
+          },
+          "403": {
+            "description": "Origin or owner authority denied"
+          },
+          "409": {
+            "description": "Prerequisite or current state does not permit this operation"
+          }
+        }
+      }
+    },
+    "/mfa/enrollment": {
+      "post": {
+        "summary": "Prepare owner authenticator",
+        "operationId": "prepare_owner_authenticator",
+        "responses": {
+          "200": {
+            "description": "Verified result or saved setup state"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Claim/session/factor invalid or expired"
+          },
+          "403": {
+            "description": "Origin or owner authority denied"
+          },
+          "409": {
+            "description": "Prerequisite or current state does not permit this operation"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "password": {
+                    "type": "string",
+                    "writeOnly": true
+                  }
+                },
+                "required": [
+                  "password"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/mfa/enable": {
+      "post": {
+        "summary": "Enable owner authenticator",
+        "operationId": "enable_owner_authenticator",
+        "responses": {
+          "200": {
+            "description": "Verified result or saved setup state"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Claim/session/factor invalid or expired"
+          },
+          "403": {
+            "description": "Origin or owner authority denied"
+          },
+          "409": {
+            "description": "Prerequisite or current state does not permit this operation"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "writeOnly": true
+                  }
+                },
+                "required": [
+                  "code"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/mfa/disable": {
+      "post": {
+        "summary": "Disable owner authenticator",
+        "operationId": "disable_owner_authenticator",
+        "responses": {
+          "200": {
+            "description": "Verified result or saved setup state"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Claim/session/factor invalid or expired"
+          },
+          "403": {
+            "description": "Origin or owner authority denied"
+          },
+          "409": {
+            "description": "Prerequisite or current state does not permit this operation"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "password": {
+                    "type": "string",
+                    "writeOnly": true
+                  },
+                  "code": {
+                    "type": "string",
+                    "writeOnly": true
+                  }
+                },
+                "required": [
+                  "password",
+                  "code"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/mfa/recovery": {
+      "post": {
+        "summary": "Replace owner recovery codes",
+        "operationId": "replace_owner_recovery_codes",
+        "responses": {
+          "200": {
+            "description": "Verified result or saved setup state"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Claim/session/factor invalid or expired"
+          },
+          "403": {
+            "description": "Origin or owner authority denied"
+          },
+          "409": {
+            "description": "Prerequisite or current state does not permit this operation"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "password": {
+                    "type": "string",
+                    "writeOnly": true
+                  },
+                  "code": {
+                    "type": "string",
+                    "writeOnly": true
+                  }
+                },
+                "required": [
+                  "password",
+                  "code"
+                ]
+              }
+            }
+          }
+        }
       }
     }
   }
