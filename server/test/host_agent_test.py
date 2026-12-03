@@ -2,6 +2,8 @@ import importlib.util
 import pathlib
 import unittest
 import tempfile
+import os
+from types import SimpleNamespace
 from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location('agent', pathlib.Path(__file__).parents[1] / 'host-agent.py')
@@ -41,6 +43,17 @@ class HostAgentContract(unittest.TestCase):
             root=pathlib.Path(directory);nginx=root/'nginx';nginx.mkdir();certificates=root/'certificates';cert=(certificates/'school.example.com');cert.mkdir(parents=True);(cert/'fullchain.pem').write_text('fixture')
             with patch.multiple(agent,ROOT=root/'metadata',NGINX=nginx,ACME=root/'acme',CERTIFICATES=certificates),patch.object(agent,'run',return_value=''),patch.object(agent,'reload_nginx',side_effect=RuntimeError('reload failed')):
                 with self.assertRaises(agent.RecoveryRequired): agent.publish(self.valid(),{})
+    def test_socket_parent_remains_traversable_for_the_service_group_under_private_umask(self):
+        pathlib.Path('var/tests').mkdir(parents=True,exist_ok=True)
+        with tempfile.TemporaryDirectory(dir='var/tests') as directory:
+            target=pathlib.Path(directory)/'agent'/'control.sock'
+            previous=os.umask(0o077)
+            try:
+                with patch.object(agent,'SOCKET',target),patch.object(agent.os,'chown') as chown:
+                    agent.prepare_socket_directory(SimpleNamespace(pw_gid=1234))
+                    chown.assert_called_once_with(target.parent,0,1234)
+                    self.assertEqual(target.parent.stat().st_mode&0o777,0o750)
+            finally:os.umask(previous)
 
 if __name__=='__main__':
     unittest.main()

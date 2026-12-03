@@ -45,7 +45,7 @@ export class HostDriver {
       try { const pkg = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')); ensure(!pkg.packageManager || pkg.packageManager.startsWith('npm@'), 'Provide a Dockerfile for Yarn or pnpm projects.'); try { await lstat(join(root, 'package-lock.json')); install = 'RUN npm ci\n'; } catch { install = 'RUN npm install\n'; } } catch (error) { if (error.code !== 'ENOENT') throw error; ensure(app.framework === 'static', 'A Node application needs package.json or a Dockerfile.'); }
       const build = app.buildCommand ? `RUN ${JSON.stringify(['sh', '-lc', app.buildCommand])}\n` : '';
       const publicArguments = Object.keys(app.buildEnvironment || {}).map(key => `ARG ${key}\nENV ${key}=$${key}\n`).join('');
-      const base = `FROM node:24-bookworm-slim AS build\nWORKDIR /app\nCOPY --chown=node:node . .\nUSER node\n${publicArguments}${install}${build}`;
+      const base = `FROM node:24-bookworm-slim AS build\nWORKDIR /app\nRUN chown node:node /app\nCOPY --chown=node:node . .\nUSER node\n${publicArguments}${install}${build}`;
       const content = app.framework === 'static' ? `${base}\nFROM caddy:2-alpine\nCOPY --from=build --chown=1000:1000 ${JSON.stringify(['/app/' + (app.publishDirectory || '.'), '/srv'])}\nUSER 1000:1000\nCMD ${JSON.stringify(['caddy', 'file-server', '--root', '/srv', '--listen', ':' + app.port])}\n` : `${base}\nENV NODE_ENV=production\nEXPOSE ${app.port}\nCMD ${JSON.stringify(['sh', '-lc', app.startCommand])}\n`;
       dockerfile = join(directory, 'Dockerfile'); await writeFile(dockerfile, content, { mode: 0o600 });
     }

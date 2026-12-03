@@ -126,6 +126,7 @@
     if (busy) return; const path = route(), key = path.join('/') + ':' + revision + ':' + !!token;
     if (main.querySelector('[data-platform-render]')?.dataset.platformRender === key) return;
     if (!token) {
+      if (status?.initialized) { main.innerHTML = `<div class="platform-workspace" data-platform-render="${escape(key)}"><div class="page-header"><div><h1>Connect your server</h1><p>Sign in to view your server’s applications and resources.</p></div></div>${connection()}</div>`; return; }
       if (!main.querySelector('#platform-connect-entry') && (path[0] === 'settings' || path[0] === 'developer')) { const section = document.createElement('div'); section.id = 'platform-connect-entry'; section.className = 'platform-workspace'; section.innerHTML = connection(); main.prepend(section); }
       return;
     }
@@ -242,5 +243,5 @@
   window.addEventListener('hashchange', () => setTimeout(() => render().catch(error => toast(error.message, true)), 0));
   window.DrevantaConnectedPlatform = Object.freeze({ refresh, connected: () => !!token });
   render();
-  request('/status').then(value => { if (value.initialized) { status = value; document.getElementById('drevantaFirstRun')?.classList.add('is-complete'); if (!location.hash) location.hash = '#settings/infrastructure'; } }).catch(() => {});
+  request('/status').then(value => { if (value.initialized) { status = value; document.getElementById('drevantaFirstRun')?.classList.add('is-complete'); if (!location.hash) location.hash = '#settings/infrastructure'; render(); } }).catch(() => {});
 })();

@@ -6,6 +6,7 @@ import { EventEmitter } from 'node:events';
 import { Store } from '../store.mjs';
 import { HostDriver, execute } from '../host-driver.mjs';
 import { ControlPlane } from '../control-plane.mjs';
+import { createControlServer } from '../http.mjs';
 import { AIProviders } from '../ai.mjs';
 import { authenticate, digest } from '../security.mjs';
 import { createZip } from '../archive.mjs';
@@ -73,6 +74,16 @@ test('host command failures keep their typed error instead of reporting false su
   await assert.rejects(execute(process.execPath, ['-e', 'process.exit(7)']), error => error.code === 'host_operation_failed');
 });
 
+test('the generated Node build workspace is explicitly writable by its non-root build user', async () => {
+  const directory = await mkdtemp('var/tests/build-'), store = new Store(directory);
+  try {
+    const root = join(directory, 'source'); await mkdir(root); await writeFile(join(root, 'package.json'), JSON.stringify({ scripts: { start: 'node index.js' } })); let recipe;
+    const driver = new HostDriver({ enabled: true, execute: async (_command, args) => { if (args[0] === 'build') { recipe = await import('node:fs/promises').then(fs => fs.readFile(args[args.indexOf('--file') + 1], 'utf8')); throw Error('Stopped after recipe validation'); } return ''; } });
+    await assert.rejects(driver.deploy({ app: { id: 'application_fixture', framework: 'node', startCommand: 'npm start', port: 3000, configRevision: 1 }, source: { sha256: 'a'.repeat(64) }, store, root, job: { id: 'job_fixture' }, signal: new AbortController().signal, environment: {}, log() {} }), /Stopped after recipe validation/);
+    assert.ok(recipe.indexOf('RUN chown node:node /app') < recipe.indexOf('USER node')); assert.ok(recipe.includes('RUN npm install'));
+  } finally { store.close(); await rm(directory, { recursive: true, force: true }); }
+});
+
 test('media rotation keeps the old release usable until explicit credential revocation', async () => {
   const f = await fixture({ publicURL: 'https://panel.example.com' });
   try {
@@ -82,4 +93,13 @@ test('media rotation keeps the old release usable until explicit credential revo
     await f.request('DELETE', `/storage/${bucket.id}/credentials/${original.bindings[0].credentialId}`); assert.ok(f.plane.store.get('mediaCredential', original.bindings[0].credentialId).revokedAt); assert.equal(f.plane.store.get('mediaCredential', rotated.bindings[0].credentialId).revokedAt, null);
     assert.equal(f.plane.environment(rotated).MEDIA_TOKEN, undefined); assert.ok(f.plane.environment(rotated).MEDIA.startsWith('dv_media_'));
   } finally { await f.close(); }
+});
+
+test('a loopback browser tunnel remains available when an optional public console hostname is configured', async () => {
+  const f = await fixture(), server = createControlServer(f.plane, { publicURL: 'https://panel.example.com' }); await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const url = `http://127.0.0.1:${server.address().port}/api/v1/status`, origin = 'http://127.0.0.1:8787';
+    const response = await fetch(url, { headers: { Origin: origin } }); assert.equal(response.status, 200); assert.equal(response.headers.get('access-control-allow-origin'), origin);
+    assert.equal((await fetch(url, { headers: { Origin: 'https://unapproved.example.com' } })).status, 403);
+  } finally { await new Promise(resolve => server.close(resolve)); await f.close(); }
 });

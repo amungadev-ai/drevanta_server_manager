@@ -104,6 +104,7 @@ def publish(data, config):
     ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
     ACME.mkdir(mode=0o755, parents=True, exist_ok=True)
     os.chmod(ROOT, 0o755)  # Nginx can traverse only the public ACME challenge directory.
+    os.chmod(ACME, 0o755)
     metadata = ROOT / 'routes'
     metadata.mkdir(mode=0o700, exist_ok=True)
     for record in metadata.glob('*.json'):
@@ -177,11 +178,15 @@ class Handler(socketserver.StreamRequestHandler):
             result = {'ok': False, 'error': str(error)[:2400], 'recoveryRequired': isinstance(error, RecoveryRequired)}
         self.wfile.write(json.dumps(result).encode() + b'\n')
 
+def prepare_socket_directory(account):
+    SOCKET.parent.mkdir(mode=0o750, parents=True, exist_ok=True)
+    os.chown(SOCKET.parent, 0, account.pw_gid)
+    os.chmod(SOCKET.parent, 0o750)
+
 if __name__ == '__main__':
     os.umask(0o077)
-    SOCKET.parent.mkdir(mode=0o750, parents=True, exist_ok=True)
     account = pwd.getpwnam('drevanta')
-    os.chown(SOCKET.parent, 0, account.pw_gid)
+    prepare_socket_directory(account)
     if SOCKET.exists():
         if not SOCKET.is_socket():
             raise RuntimeError('The host-agent socket path is occupied.')

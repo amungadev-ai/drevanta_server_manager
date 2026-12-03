@@ -17,7 +17,7 @@ export function createControlServer(plane, options = {}) {
     try {
       const origin = request.headers.origin;
       if (origin) {
-        const local = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin) && !options.publicURL;
+        const local = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
         ensure(origins.has(origin) || local, 'This browser origin is not allowed by the control plane.', 403, 'origin_denied');
         response.setHeader('Access-Control-Allow-Origin', origin); response.setHeader('Vary', 'Origin');
         response.setHeader('Access-Control-Allow-Headers', 'Authorization,Content-Type,Idempotency-Key,X-File-Name');

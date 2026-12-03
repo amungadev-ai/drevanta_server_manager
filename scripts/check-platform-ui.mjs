@@ -30,7 +30,8 @@ try {
   for (const script of manifest.scripts) w.eval(await readFile('public' + script.path, 'utf8'));
   for (const file of ['domains.js', 'mail-preview.js', 'console.js', 'applications.js', 'platform.js']) w.eval(await readFile('public/workspace-enhancements/' + file, 'utf8'));
   await settle(() => !!document.querySelector('[data-platform-form=connect]'));
-  assert.ok(document.querySelector('#server-settings') || document.querySelector('[data-action=server-register]'));
+  await settle(() => document.getElementById('drevantaFirstRun').classList.contains('is-complete'));
+  assert.ok(document.querySelector('[data-platform-form=connect] input[name=password]'));
   submit('connect', { endpoint: address, username: 'owner', password: 'Platform-UI-test-password-123' });
   await settle(() => w.DrevantaConnectedPlatform.connected() && !!document.querySelector('[data-platform-action=new-project]'));
   assert.equal(document.querySelector('[data-platform-form=connect]'), null);
