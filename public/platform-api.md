@@ -43,6 +43,8 @@ A deployment's successful result has a release ID and optional URL. A null URL m
 
 ## Direct deployment without GitHub
 
+The connected console uses the original v1.7 wizard and File Manager controls for these same requests. `GET /overview` provides owner-only measured server facts and the actual workspace root; unavailable values are null and no historical graph is fabricated. Saved project ZIPs use `POST /file-archives?projectId=PROJECT_ID` with raw ZIP bytes and `X-File-Name`. `GET /file-archives` returns compact metadata. Extract a saved ZIP with `POST /applications/APPLICATION_ID/files/archive?path=NEW_FOLDER&artifact=ARCHIVE_ID` and an empty JSON object. The archive and application must belong to the same authorized project; checksums are verified and extraction does not overwrite an existing folder.
+
 From a checked-out Drevanta client repository:
 
 ```bash

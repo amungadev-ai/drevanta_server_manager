@@ -2,6 +2,8 @@
 
 The repository contains the preserved unified v1.7 Next.js console and a single-VPS Node.js control API/worker. The server integration adds GitHub App setup, direct agent tokens, ZIP/File Manager deployment, database/storage bindings, guarded SQL transfers, private media, provider configuration and bounded AI jobs. Privileged operations must still pass live VPS acceptance; the static hosted UI does not execute the host worker.
 
+Version 0.4.0 corrects connected-mode rendering: Overview and application/File Manager flows reuse the original prototype controllers instead of a separate resource dashboard. See [connected UI and deployment acceptance](docs/LIVE-UI-ACCEPTANCE.md) for the exact preservation boundary and first public application test.
+
 - [Integration map, scenarios and exact service boundaries](docs/PLATFORM-INTEGRATION.md)
 - [VPS installation and recovery](public/platform-setup.md)
 - [HTTP API, CLI and MCP agent guide](public/platform-api.md)
@@ -13,7 +15,7 @@ On a fresh Ubuntu 22.04+ or Debian 12+ x86_64 VPS, SSH in as root and run:
 curl -fsSL https://github.com/amungadev-ai/drevanta_server_manager/releases/latest/download/install.sh | bash
 ```
 
-The installer downloads a verified ready-to-run package with Node.js included, configures HTTPS on the public IPv4 address and prints `https://YOUR_IP/#claim=<one-time-token>`. Open it to claim the server, create the administrator, optionally enroll MFA, choose IP or a custom domain, review and enter the dashboard. Allow inbound ports 80 and 443. Read the setup guide for recovery, prerequisites and current release boundaries. The installer preserves initialized servers; upgrades and migration from the earlier source installation are separate work.
+The installer downloads a verified ready-to-run package with Node.js included, configures HTTPS on the public IPv4 address and prints `https://YOUR_IP/#claim=<one-time-token>`. Open it to claim the server, create the administrator, optionally enroll MFA, choose IP or a custom domain, review and enter the dashboard. Allow inbound ports 80 and 443. Read the setup guide for recovery, prerequisites and current release boundaries. To update an initialized packaged 0.3.0/0.3.1 server to 0.4.0, append `-s -- --upgrade` after `bash` in that command. The update retains the owner, MFA and data, backs up metadata and checks service health. General upgrades and old source-layout migration remain separate work.
 
 For source development, use Node.js 24 or newer and `npm ci`. Run `npm run control:test`, `npm run check:platform-ui`, `npm run check:onboarding`, `python3 -m unittest discover -s server/test -p '*_test.py'` and `python3 -m unittest discover -s deploy/test -p '*_test.py'`, then the UI checks/build below. GitHub Actions builds and tests the versioned package before publishing it. Runtime data, provider keys and tokens are excluded from source control.
 

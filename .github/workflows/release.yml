@@ -11,6 +11,7 @@ concurrency:
 jobs:
   release:
     runs-on: ubuntu-22.04
+    timeout-minutes: 25
     permissions:
       contents: write
     steps:
@@ -33,6 +34,7 @@ jobs:
           python3 -m unittest discover -s server/test -p '*_test.py'
           python3 -m unittest discover -s deploy/test -p '*_test.py'
           npm run check:platform-ui
+          npm run check:live-ui
           npm run check:onboarding
           node scripts/generate-installer.mjs
           git diff --exit-code -- install.sh
@@ -42,6 +44,8 @@ jobs:
           npm run check:parity
           npm run check:domains
           npm run check:console
+      - name: Verify actual application containers
+        run: npm run check:deployment-host
       - name: Verify and pin the ACME client image
         run: |
           docker pull docker.io/certbot/certbot:v5.10.0

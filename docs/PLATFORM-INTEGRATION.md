@@ -31,14 +31,14 @@ The application backend owns its end-user login, roles, database schema and docu
 | Original section / flow | Current connected behavior | Infrastructure still needed |
 | --- | --- | --- |
 | First-run claim, account, MFA, address, review, finish | Existing seven screens backed by single-use claim exchange, protected resumable setup cookie, saved administrator draft, verified TOTP/recovery codes, IP/custom-domain HTTPS and atomic owner creation; static preview keeps its original demonstration | Live VPS certificate/renewal acceptance and automated lost-owner recovery |
-| Overview | Live project resources and operation counts after connection | Full host telemetry and source-specific activity rollups |
+| Overview | Original dashboard renderer with measured host facts, actual application cards and operation activity; no replacement resource dashboard or invented graph history | Persistent telemetry history, service-wide health and alerts |
 | Websites | Original website flow preserved and marked as prototype in connected mode; static apps can use Applications | Dedicated production website controller and catalog |
 | Applications: overview/source/configuration | Draft, root/build/start/health configuration, immutable source and environment/bindings | Framework autodetection beyond the generated Node/npm/static recipes; import existing unmanaged app |
 | Applications: deployments | Exact source/revision jobs, health check and optional hostname publication | Full rollout strategies, preview environments, traffic splitting and a reviewed rollback UI |
 | Applications: logs | Redacted operation/build/readiness output | Continuous container log streaming, search/retention and metrics |
 | Applications: environment | Encrypted runtime values; public build variables kept separately | Build secret mounts and third-party secret vault adapters |
 | Applications: domains | One configured serving hostname can be published through the restricted local proxy/TLS adapter | General DNS ownership workflow, aliases, multiple hostnames and automatic route migration |
-| File Manager: projects | Managed app folders, read/edit/create, safe ZIP extraction, private trash and deploy-this-folder | Quotas, trash restoration/retention UI, large streamed transfers and project-specific SSH accounts |
+| File Manager: projects | Original folder/upload/extract/deploy controls, saved private server ZIPs that survive refresh, actual source editing and immutable deployment snapshots | Broader file operations, quotas, trash restoration/retention UI, large streamed transfers and project-specific SSH accounts |
 | File Manager: stored files | Private buckets, typed uploads, quarantine/scans, authorized reads, expiring/revocable grants, backend credential rotation/revocation | Lifecycle policies, off-site object replication, total-storage quotas and content-specific processing |
 | Databases | Private managed MySQL/PostgreSQL, generated application accounts, binding, backup, guarded SQL import and explicit external connection testing | General user/permission editing, safe remote-public-access rules, GUI clients, automated restore and scheduled restore drills |
 | Domains & DNS | Original compact rows, address grid/list, DNS records, nameservers and management flows preserved | Authoritative DNS daemon/API, registrar delegation checks, external-record verification and unified domain-resource binding |
@@ -58,7 +58,7 @@ The application backend owns its end-user login, roles, database schema and docu
 | Settings: General / Account & access | Original screens preserved and clearly marked; live MFA is available in Infrastructure | Live profile/password recovery and team management |
 | Design system | Existing semantic tokens, theme bridge, compact tables, searches, status indicators and setup refinements retained; new connected layer uses those tokens | Native component-by-component extraction with continued behavioral parity checks |
 
-The original eight behavior modules and source reference remain unchanged. New behavior lives in `public/workspace-enhancements/platform.js`, `onboarding-platform.js` and the server modules. Connected mode uses real records for supported sections and explicitly labels retained prototype infrastructure controls elsewhere. A disconnected static preview keeps the supplied setup and demonstration behavior.
+The original eight behavior modules and source reference remain unchanged. Generated controller bridges expose the supplied workspace controllers and configurable filesystem root. `live-workspace.js` maps server records into those original renderers and intercepts supported controls. The former connected overview/application/File Manager replacement pages are no longer selected. The explicit Infrastructure maintenance page retains the technical configuration controls. Unconnected service forms cannot report simulated saves as successful host operations. Read `LIVE-UI-ACCEPTANCE.md` for the exact first deployment slice and remaining service work.
 
 ## Installation and first ownership
 

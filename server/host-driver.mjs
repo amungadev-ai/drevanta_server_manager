@@ -40,12 +40,15 @@ export class HostDriver {
     try { ensure((await lstat(dockerfile)).isFile(), 'Dockerfile must be a regular file.'); }
     catch (error) {
       if (error.code !== 'ENOENT') throw error;
+      ensure(app.buildMode !== 'dockerfile', 'The selected application root does not contain a Dockerfile.', 409, 'runtime_configuration_required');
       ensure(app.framework !== 'php', 'PHP applications currently require their own production Dockerfile. A native PHP-FPM recipe is not enabled.', 409, 'runtime_configuration_required');
-      let install = '';
-      try { const pkg = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')); ensure(!pkg.packageManager || pkg.packageManager.startsWith('npm@'), 'Provide a Dockerfile for Yarn or pnpm projects.'); try { await lstat(join(root, 'package-lock.json')); install = 'RUN npm ci\n'; } catch { install = 'RUN npm install\n'; } } catch (error) { if (error.code !== 'ENOENT') throw error; ensure(app.framework === 'static', 'A Node application needs package.json or a Dockerfile.'); }
-      const build = app.buildCommand ? `RUN ${JSON.stringify(['sh', '-lc', app.buildCommand])}\n` : '';
+      let install = '', detectedBuild = '';
+      try { const pkg = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')); ensure(!pkg.packageManager || pkg.packageManager.startsWith('npm@'), 'Provide a Dockerfile for Yarn or pnpm projects.'); if (typeof pkg.scripts?.build === 'string' && pkg.scripts.build.trim()) detectedBuild = 'npm run build'; try { await lstat(join(root, 'package-lock.json')); install = 'RUN npm ci\n'; } catch { install = 'RUN npm install\n'; } } catch (error) { if (error.code !== 'ENOENT') throw error; ensure(app.framework === 'static', 'A Node application needs package.json or a Dockerfile.'); }
+      const buildCommand = app.buildCommand || detectedBuild;
+      const build = buildCommand ? `RUN ${JSON.stringify(['sh', '-lc', buildCommand])}\n` : '';
       const publicArguments = Object.keys(app.buildEnvironment || {}).map(key => `ARG ${key}\nENV ${key}=$${key}\n`).join('');
-      const base = `FROM node:24-bookworm-slim AS build\nWORKDIR /app\nRUN chown node:node /app\nCOPY --chown=node:node . .\nUSER node\n${publicArguments}${install}${build}`;
+      const nodeVersion = ['22', '24'].includes(app.nodeVersion) ? app.nodeVersion : '24';
+      const base = `FROM node:${nodeVersion}-bookworm-slim AS build\nWORKDIR /app\nRUN chown node:node /app\nCOPY --chown=node:node . .\nUSER node\n${publicArguments}${install}${build}`;
       const content = app.framework === 'static' ? `${base}\nFROM caddy:2-alpine\nCOPY --from=build --chown=1000:1000 ${JSON.stringify(['/app/' + (app.publishDirectory || '.'), '/srv'])}\nUSER 1000:1000\nCMD ${JSON.stringify(['caddy', 'file-server', '--root', '/srv', '--listen', ':' + app.port])}\n` : `${base}\nENV NODE_ENV=production\nEXPOSE ${app.port}\nCMD ${JSON.stringify(['sh', '-lc', app.startCommand])}\n`;
       dockerfile = join(directory, 'Dockerfile'); await writeFile(dockerfile, content, { mode: 0o600 });
     }
@@ -56,7 +59,7 @@ export class HostDriver {
     for (const value of Object.values(environment)) ensure(!/[\r\n\0]/.test(value), 'Multiline environment values require an application secret file adapter.');
     await writeFile(envFile, Object.entries({ ...environment, PORT: String(app.port), NODE_ENV: environment.NODE_ENV || 'production' }).map(([key, value]) => `${key}=${value}`).join('\n'), { mode: 0o600 });
     try {
-      await this.docker(['run', '--detach', '--name', name, '--label', `drevanta.application=${app.id}`, '--label', 'drevanta.managed=true', '--network', 'drevanta-private', '--add-host', 'host.docker.internal:host-gateway', '--publish', `127.0.0.1::${app.port}`, '--env-file', envFile, '--cpus', String(this.options.appCPUs || 1), '--memory', this.options.appMemory || '512m', '--pids-limit', '256', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--restart', 'unless-stopped', image], context);
+      await this.docker(['run', '--detach', '--name', name, '--label', `drevanta.application=${app.id}`, '--label', 'drevanta.managed=true', '--network', 'drevanta-private', '--add-host', 'host.docker.internal:host-gateway', '--publish', `127.0.0.1::${app.port}`, '--env-file', envFile, '--cpus', String(this.options.appCPUs || 1), '--memory', app.memoryMB ? app.memoryMB + 'm' : this.options.appMemory || '512m', '--pids-limit', '256', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--restart', app.restartOnFailure === false ? 'no' : 'unless-stopped', image], context);
       const mapping = await this.docker(['port', name, `${app.port}/tcp`], context, { log: () => {} });
       const match = /^127\.0\.0\.1:(\d+)$/m.exec(mapping); ensure(match, 'The candidate did not receive a private host port.', 502);
       const port = Number(match[1]), health = app.healthPath || '/';

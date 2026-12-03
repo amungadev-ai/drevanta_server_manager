@@ -9,6 +9,8 @@ import { GitHubIntegration } from './github.mjs';
 import { Bootstrap } from './bootstrap.mjs';
 import { verifyOwnerMfa } from './totp.mjs';
 import { mfaRequest } from './mfa.mjs';
+import { overview } from './overview.mjs';
+import { fileArchives, archiveBytes } from './file-archives.mjs';
 
 const now = () => new Date().toISOString();
 const terminal = new Set(['succeeded', 'failed', 'canceled', 'blocked', 'recovery_required']);
@@ -38,7 +40,7 @@ export class ControlPlane {
   }
   resource(actor, kind, id, scope) { const item = this.store.get(kind, id); ensure(item, 'Resource not found.', 404); allow(actor, scope, item.projectId || (kind === 'project' ? item.id : null)); return item; }
   visible(actor, kind, scope) { ensure(actor.owner || actor.scopes.includes(scope), `Permission required: ${scope}.`, 403); return this.store.list(kind).filter(item => actor.owner || actor.projectIds.includes(item.projectId || item.id)); }
-  safeApplication(app) { return { ...app, env: app.env.map(entry => ({ key: entry.key, configured: true })), workspacePath: this.workspace(app.id) }; }
+  safeApplication(app) { const active = this.store.get('release', app.activeReleaseId), latest = this.store.get('source', app.lastSourceId || active?.sourceId); return { ...app, env: app.env.map(entry => ({ key: entry.key, configured: true })), workspacePath: this.workspace(app.id), latestSource: latest ? this.safeSource(latest) : null, activeRelease: active ? { id: active.id, sourceId: active.sourceId, url: active.url, serving: active.serving, healthVerifiedAt: active.healthVerifiedAt } : null }; }
   safeDatabase(db) { const { passwordRef, caRef, ...safe } = db; return safe; }
   workspace(appId) { return join(this.store.directory, 'projects', appId); }
   async filePath(appId, value) {
@@ -57,9 +59,11 @@ export class ControlPlane {
     return this.persistSource(app, bytes, kind, extra);
   }
   async persistSource(app, bytes, kind, extra = {}) {
+    const filename = extra.filename ? label(extra.filename, 120) : null;
     const archive = extra.inspected || inspectZip(bytes), id = `source_${randomUUID()}`;
     const directory = join(this.store.directory, 'sources', id); await extractZip(archive, directory);
-    const source = this.store.put('source', { id, appId: app.id, projectId: app.projectId, kind, sha256: archive.sha256, bytes: bytes.length, files: archive.entries.length, directory, createdAt: now(), ...(extra.commit ? { commit: extra.commit, repository: extra.repository } : {}) });
+    const source = this.store.put('source', { id, appId: app.id, projectId: app.projectId, kind, sha256: archive.sha256, bytes: bytes.length, files: archive.entries.length, directory, createdAt: now(), ...(filename ? { filename } : {}), ...(extra.commit ? { commit: extra.commit, repository: extra.repository } : {}) });
+    const current = this.store.get('application', app.id); if (current) this.store.put('application', { ...current, lastSourceId: source.id });
     const { directory: hidden, ...safe } = source; return safe;
   }
   safeSource(source) { const { directory, ...safe } = source; return safe; }
@@ -193,7 +197,7 @@ export class ControlPlane {
     this.store.db.prepare('INSERT INTO deliveries(id,digest,result) VALUES(?,?,?)').run(delivery, hash, JSON.stringify(response)); return response;
   }
   async handle(actor, method, path, input = {}, context = {}) {
-    const create = method === 'POST' && (['/projects', '/applications', '/databases', '/storage', '/ai/runs'].includes(path) || /^\/applications\/[^/]+\/(?:sources(?:\/folder)?|files\/archive)$/.test(path) || /^\/storage\/[^/]+\/objects$/.test(path));
+    const create = method === 'POST' && (['/projects', '/applications', '/databases', '/storage', '/ai/runs', '/file-archives'].includes(path) || /^\/applications\/[^/]+\/(?:sources(?:\/folder)?|files\/archive)$/.test(path) || /^\/storage\/[^/]+\/objects$/.test(path));
     if (!create) return this.dispatch(actor, method, path, input, context);
     const key = context.idempotencyKey;
     ensure(key && /^[\w.:/-]{8,160}$/.test(key), 'Provide an Idempotency-Key header of 8–160 characters.', 428, 'idempotency_required');
@@ -210,6 +214,8 @@ export class ControlPlane {
   }
   async dispatch(actor, method, path, input = {}, context = {}) {
     const parts = path.split('/').filter(Boolean), [collection, id, action, detail] = parts, key = context.idempotencyKey;
+    if (collection === 'overview' && method === 'GET') return result(await overview(this, actor));
+    if (collection === 'file-archives') return fileArchives(this, actor, method, id, input, context);
     if (collection === 'mfa') return mfaRequest(this, actor, method, id, input);
     if (collection === 'session') {
       if (method === 'GET') return result({ owner: !!actor.owner, scopes: actor.owner ? SCOPES : actor.scopes, projectIds: actor.projectIds, expiresAt: actor.expiresAt });
@@ -244,11 +250,17 @@ export class ControlPlane {
         const fields = {};
         if (input.name !== undefined) fields.name = label(input.name, 63);
         if (input.rootDirectory !== undefined) fields.rootDirectory = relativePath(input.rootDirectory);
+        if (input.folderPath !== undefined) fields.folderPath = relativePath(input.folderPath);
         if (input.publishDirectory !== undefined) fields.publishDirectory = relativePath(input.publishDirectory);
         if (input.healthPath !== undefined) { ensure(typeof input.healthPath === 'string' && /^\/(?!\/)[^\r\n\0]{0,250}$/.test(input.healthPath), 'Enter a local HTTP health path.'); fields.healthPath = input.healthPath; }
         if (input.hostname !== undefined) { ensure(!input.hostname || /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(input.hostname), 'Enter a valid hostname.'); ensure(!app.activeReleaseId || !app.hostname || input.hostname === app.hostname, 'A serving hostname cannot be removed or renamed until its existing route is migrated by the administrator.', 409, 'route_migration_required'); fields.hostname = input.hostname || null; }
         if (input.port !== undefined) { ensure(Number.isInteger(input.port) && input.port >= 1024 && input.port <= 65535, 'Choose an application port between 1024 and 65535.'); fields.port = input.port; }
         if (input.framework !== undefined) { ensure(['node', 'static', 'php'].includes(input.framework), 'Choose a supported runtime.'); fields.framework = input.framework; }
+        if (input.nodeVersion !== undefined) { ensure(['22', '24'].includes(input.nodeVersion), 'Choose Node.js 22 or 24.'); fields.nodeVersion = input.nodeVersion; }
+        if (input.buildMode !== undefined) { ensure(['auto', 'dockerfile'].includes(input.buildMode), 'Choose automatic or Dockerfile packaging.'); fields.buildMode = input.buildMode; }
+        if (input.detectedFramework !== undefined) { ensure(['Node.js', 'Next.js', 'Static'].includes(input.detectedFramework), 'Choose a supported application type.'); fields.detectedFramework = input.detectedFramework; }
+        if (input.memoryMB !== undefined) { ensure(Number.isInteger(input.memoryMB) && input.memoryMB >= 64 && input.memoryMB <= 8192, 'Choose a memory limit between 64 and 8192 MiB.'); fields.memoryMB = input.memoryMB; }
+        if (input.restartOnFailure !== undefined) { ensure(typeof input.restartOnFailure === 'boolean', 'Choose whether to restart after failure.'); fields.restartOnFailure = input.restartOnFailure; }
         if (input.buildEnvironment !== undefined) {
           ensure(input.buildEnvironment && typeof input.buildEnvironment === 'object' && !Array.isArray(input.buildEnvironment) && Object.keys(input.buildEnvironment).length <= 30, 'Provide up to 30 public build variables.');
           for (const [key, value] of Object.entries(input.buildEnvironment)) { ensure(/^(?:NEXT_PUBLIC_|VITE_|PUBLIC_|REACT_APP_)[A-Z0-9_]+$/.test(key) && typeof value === 'string' && value.length <= 4096 && !/[\r\n\0]/.test(value), 'Build variables must have a public prefix and contain a single line. Keep secrets in Environment.'); }
@@ -286,20 +298,21 @@ export class ControlPlane {
         let bytes = context.raw;
         if (detail === 'folder') { const path = await this.filePath(id, input.path || '.'); bytes = createZip(await projectEntries(path)); }
         ensure(Buffer.isBuffer(bytes), 'Upload a source ZIP.', 400);
-        return result(await this.source(actor, id, bytes, detail === 'folder' ? 'folder' : 'zip'), 201);
+        return result(await this.source(actor, id, bytes, detail === 'folder' ? 'folder' : 'zip', { filename: context.filename }), 201);
       }
       if (action === 'files') {
         const path = await this.filePath(id, input.path || context.query?.get('path') || '.');
         if (method === 'POST' && detail === 'archive') {
-          ensure(Buffer.isBuffer(context.raw) && context.raw.length, 'Upload a project ZIP.');
+          const bytes = context.query?.get('artifact') ? await archiveBytes(this, actor, context.query.get('artifact'), app.projectId) : context.raw;
+          ensure(Buffer.isBuffer(bytes) && bytes.length, 'Upload a project ZIP.');
           ensure(path !== this.workspace(id), 'Extract into a new subfolder.');
           try { await lstat(path); throw new Problem(409, 'The extraction folder already exists. Choose a new folder.'); } catch (error) { if (error.code !== 'ENOENT') throw error; }
-          const archive = inspectZip(context.raw); try { await extractZip(archive, path); } catch (error) { await rm(path, { recursive: true, force: true }); throw error; }
+          const archive = inspectZip(bytes); try { await extractZip(archive, path); } catch (error) { await rm(path, { recursive: true, force: true }); throw error; }
           this.store.audit(actor, 'project.archive.extract', id); return result({ path: input.path || context.query.get('path'), files: archive.entries.length, deployRequired: true }, 201);
         }
         if (method === 'GET') {
           const stat = await lstat(path);
-          if (stat.isDirectory()) { const entries = []; for (const entry of await readdir(path, { withFileTypes: true })) if (!entry.isSymbolicLink() && entry.name !== '.env' && !entry.name.startsWith('.env.')) entries.push({ name: entry.name, kind: entry.isDirectory() ? 'directory' : 'file' }); return result({ path: input.path || context.query?.get('path') || '.', entries }); }
+          if (stat.isDirectory()) { const entries = []; for (const entry of await readdir(path, { withFileTypes: true })) if (!entry.isSymbolicLink() && entry.name !== '.env' && !entry.name.startsWith('.env.')) { const metadata = await lstat(join(path, entry.name)); entries.push({ name: entry.name, kind: entry.isDirectory() ? 'directory' : 'file', bytes: metadata.size, modifiedAt: metadata.mtime.toISOString() }); } return result({ path: input.path || context.query?.get('path') || '.', entries }); }
           ensure(stat.isFile() && stat.size <= 1024 * 1024, 'Only text files up to 1 MiB can be edited here.'); const bytes = await readFile(path); ensure(!bytes.includes(0), 'Use source upload for binary files.'); return result({ content: bytes.toString('utf8') });
         }
         if (method === 'PUT') { ensure(path !== this.workspace(id), 'Choose a file or subfolder.'); await mkdir(resolve(path, '..'), { recursive: true, mode: 0o700 }); if (input.directory) await mkdir(path, { recursive: true, mode: 0o700 }); else { ensure(typeof input.content === 'string' && Buffer.byteLength(input.content) <= 1024 * 1024, 'Enter text up to 1 MiB.'); await writeFile(path, input.content, { mode: 0o600 }); } this.store.audit(actor, 'project.file.write', id); return result({ saved: true, deployRequired: true }); }

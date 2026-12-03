@@ -5,10 +5,11 @@ import pathlib
 import subprocess
 import sys
 def main():
-    command=sys.argv[1]if len(sys.argv)==2 else'help'
+    command=sys.argv[1]if len(sys.argv)>=2 else'help'
     if command=='version':print(pathlib.Path('/opt/drevanta/current/VERSION').read_text().strip());return
-    if command not in ['claim','status','logs']:print('Drevanta commands:\n  drevanta claim    Generate a fresh link before setup is complete\n  drevanta status   Show installation state\n  drevanta version  Show the installed release\n  drevanta logs     Show recent service logs');return
+    if command not in ['claim','status','logs','update']:print('Drevanta commands:\n  drevanta claim    Generate a fresh link before setup is complete\n  drevanta status   Show installation state\n  drevanta version  Show the installed release\n  drevanta logs     Show recent service logs\n  drevanta update   Download and verify a supported update');return
     if os.geteuid()!=0:raise RuntimeError('Run this command in your root SSH session.')
+    if command=='update':os.execv('/usr/bin/python3',['python3','/opt/drevanta/current/deploy/release_payload.py','--upgrade',*sys.argv[2:]])
     if command=='logs':os.execv('/usr/bin/journalctl',['journalctl','-u','drevanta','-u','drevanta-agent','-u','drevanta-renew','-n','80','--no-pager'])
     install=json.loads(pathlib.Path('/etc/drevanta/install.json').read_text())
     if command=='claim'and install.get('phase')!='installed':raise RuntimeError('HTTPS setup is not finished. Rerun the one-command installer to resume.')

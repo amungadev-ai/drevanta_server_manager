@@ -52,11 +52,12 @@
   async function load() {
     if (!token) return;
     session = await request('/session');
-    const collections = [['projects', '/projects'], ['apps', '/applications'], ['databases', '/databases'], ['buckets', '/storage'], ['jobs', '/operations']];
+    const collections = [['projects', '/projects'], ['apps', '/applications'], ['databases', '/databases'], ['buckets', '/storage'], ['jobs', '/operations'], ['archives', '/file-archives']];
     const results = await Promise.allSettled(collections.map(([, path]) => request(path)));
     results.forEach((outcome, index) => { data[collections[index][0]] = outcome.status === 'fulfilled' ? outcome.value : []; });
     if (selectedProject && !data.projects.some(project => project.id === selectedProject)) selectedProject = '';
     if (!selectedProject && data.projects.length === 1) selectedProject = data.projects[0].id;
+    if (session.owner) { const results = await Promise.allSettled([request('/overview'), request('/integrations/github'), request('/tokens')]); data.overview = results[0].status === 'fulfilled' ? results[0].value : null; data.github = results[1].status === 'fulfilled' ? results[1].value : null; data.tokens = results[2].status === 'fulfilled' ? results[2].value : []; }
     revision++;
   }
   function appList() {
@@ -132,6 +133,10 @@
     if (!token) {
       if (status?.initialized) { main.innerHTML = `<div class="platform-workspace" data-platform-render="${escape(key)}"><div class="page-header"><div><h1>Connect your server</h1><p>Sign in to view your server’s applications and resources.</p></div></div>${connection()}</div>`; return; }
       if (!main.querySelector('#platform-connect-entry') && (path[0] === 'settings' || path[0] === 'developer')) { const section = document.createElement('div'); section.id = 'platform-connect-entry'; section.className = 'platform-workspace'; section.innerHTML = connection(); main.prepend(section); }
+      return;
+    }
+    if (window.DrevantaLiveWorkspace && !(path[0] === 'settings' && path[1] === 'infrastructure')) {
+      await window.DrevantaLiveWorkspace.present({ request, refresh, data, session, status, revision, endpoint, showJob });
       return;
     }
     const owned = ['overview', 'applications', 'databases', 'files', 'storage', 'deployments', 'developer'].includes(path[0] || 'overview') || path[0] === 'settings' && ['integrations', 'api', 'security', 'infrastructure'].includes(path[1]);

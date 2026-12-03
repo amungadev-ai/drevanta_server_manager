@@ -91,7 +91,8 @@ def download_asset(asset,target):
     if received!=size or digest.hexdigest()!=expected.split(':',1)[1]:raise ValueError('Release download integrity verification failed.')
     return digest.hexdigest()
 def main():
-    parser=argparse.ArgumentParser(description='Install packaged Drevanta. Account creation happens in your browser.');parser.add_argument('--version');parser.add_argument('--ip');parser.add_argument('--with-scanner',action='store_true');arguments=parser.parse_args()
+    parser=argparse.ArgumentParser(description='Install packaged Drevanta. Account creation happens in your browser.');parser.add_argument('--version');parser.add_argument('--ip');parser.add_argument('--with-scanner',action='store_true');parser.add_argument('--upgrade',action='store_true');arguments=parser.parse_args()
+    if arguments.upgrade and(arguments.ip or arguments.with_scanner):raise ValueError('An update preserves existing server configuration. Use --upgrade without installation options.')
     if os.geteuid()!=0:raise ValueError('Run the installation command in your root SSH session.')
     if os.uname().machine!='x86_64':raise ValueError('This release supports x86_64 Linux. Other architectures need a verified package.')
     tag=arguments.version
@@ -110,7 +111,9 @@ def main():
     with tempfile.TemporaryDirectory(prefix='drevanta-',dir='/var/tmp')as directory:
         archive=pathlib.Path(directory)/name;digest=download_asset(asset,archive);root=pathlib.Path(directory)/'package';metadata=safe_extract(archive,root)
         if metadata['version']!=version:raise ValueError('The package version does not match GitHub.')
-        print('Release verified. Preparing the server…',flush=True);command=[sys.executable,str(root/'deploy/install.py'),'--package',str(root),'--archive-sha',digest]
+        print('Release verified. Preparing the server…',flush=True)
+        if arguments.upgrade and not(root/'deploy/update.py').is_file():raise ValueError('This release does not provide a verified updater.')
+        command=[sys.executable,str(root/('deploy/update.py'if arguments.upgrade else'deploy/install.py')),'--package',str(root),'--archive-sha',digest]
         if arguments.ip:command+=['--ip',arguments.ip]
         if arguments.with_scanner:command+=['--with-scanner']
         subprocess.run(command,check=True)

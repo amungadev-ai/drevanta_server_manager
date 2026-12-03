@@ -1,6 +1,6 @@
 {
   "name": "drevanta-workspace",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "private": true,
   "engines": {
     "node": ">=24.0.0"
@@ -24,7 +24,10 @@
     "check:platform-ui": "node scripts/check-platform-ui.mjs",
     "check:onboarding": "node scripts/check-onboarding-ui.mjs",
     "release:build": "node scripts/build-release.mjs",
-    "installer:generate": "node scripts/generate-installer.mjs"
+    "installer:generate": "node scripts/generate-installer.mjs",
+    "predev": "node scripts/generate-workspace-controller.mjs",
+    "check:live-ui": "node scripts/check-live-ui.mjs",
+    "check:deployment-host": "node scripts/check-deployment-host.mjs"
   },
   "dependencies": {
     "next": "^16.0.0",

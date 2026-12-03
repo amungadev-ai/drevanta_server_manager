@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Drevanta control API",
-    "version": "0.3.1",
+    "version": "0.4.0",
     "description": "Single-VPS control API. Host operations require explicitly enabled Docker/SSH/scanner adapters. A queued operation is not a successful deployment."
   },
   "servers": [
@@ -3541,6 +3541,82 @@
                 ]
               }
             }
+          }
+        }
+      }
+    },
+    "/overview": {
+      "get": {
+        "summary": "Observed owner server metrics and workspace metadata",
+        "operationId": "get_overview",
+        "responses": {
+          "200": {
+            "description": "Current measurements; initial CPU percentage or unavailable measurements are null. No invented history is returned."
+          },
+          "403": {
+            "description": "Owner session required"
+          }
+        }
+      }
+    },
+    "/file-archives": {
+      "get": {
+        "summary": "List authorized saved File Manager ZIP metadata",
+        "operationId": "get_file_archives",
+        "responses": {
+          "200": {
+            "description": "Compact file counts and detected application roots, without file bytes or secret values"
+          }
+        }
+      },
+      "post": {
+        "summary": "Save a private project ZIP for File Manager extraction",
+        "operationId": "post_file_archives",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-File-Name",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/zip": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Saved ZIP metadata"
+          },
+          "403": {
+            "description": "Project or files scope denied"
+          },
+          "409": {
+            "description": "Archive limit, idempotency conflict or unsafe content"
           }
         }
       }

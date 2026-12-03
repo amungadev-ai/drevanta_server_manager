@@ -1,4 +1,14 @@
-# Drevanta 0.3.1 — correct Nginx listener detection
+# Drevanta 0.4.0 — original connected interface and application deployment
+
+Corrects the connected console's separate dashboard/forms by reusing the supplied prototype controllers and approved styles. Overview, application cards, tabs, the four-step deployment wizard and project File Manager keep their original component structure. Existing source assets remain unchanged; generated bridges expose controllers and the server workspace root. Server metrics replace sample values without inventing graph history.
+
+The native wizard now submits real ZIP, File Manager and GitHub-source jobs to the shared deployment worker. File Manager ZIPs are saved privately on the VPS, survive refresh, and extract under project authority before folder deployment. Existing environment/runtime forms submit revision-checked settings. Node 22/24, automatic build scripts, explicit Dockerfile mode, memory and restart choices reach the worker. GitHub uses the actual authorized repository/branch APIs; a real App installation and signed push still need owner acceptance.
+
+Adds a verified update from initialized packaged 0.3.0/0.3.1 installations with idle-job checks, a private metadata/key/config backup, a release switch and service health verification. The owner, MFA, existing data and serving application containers are retained. A failed update selects the previous release. Fresh installations retain the claim-based onboarding flow.
+
+Release checks include original-source differential scenarios, connected UI/API flows, persistent archive authority/integrity, update recovery, and real Docker build/readiness acceptance for the three ingestion paths. The GitHub archive in container acceptance is a fixture; it does not establish a live GitHub App connection or public hostname validation. Target-VPS and browser visual acceptance remain explicit steps. General DNS hosting, mail and the other service previews are not activated by this release.
+
+## Previous installation fix (0.3.1)
 
 Fixes an installation blocker on fresh Ubuntu/Debian Nginx configurations: commented examples such as `# listen 443 ssl default_server;` were incorrectly treated as active HTTPS listeners. The check now reads active directives, ignores comments and quoted examples, handles multiline directives and continues to preserve genuine existing listener/hostname owners.
 

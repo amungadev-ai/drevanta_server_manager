@@ -5,6 +5,7 @@ import { JSDOM,VirtualConsole } from 'jsdom';
 import { parse } from 'parse5';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import './generate-workspace-controller.mjs';
 
 const source=readFileSync('public/reference/prototype-v1.7.html','utf8');
 const manifest=JSON.parse(readFileSync('src/generated/unified-manifest.json','utf8'));
@@ -16,6 +17,8 @@ function collect(node){if(node.tagName==='script')originalScripts.push(source.sl
 collect(parse(source,{sourceCodeLocationInfo:true}));
 assert.equal(originalScripts.length,manifest.scripts.length);
 const preservedScripts=manifest.scripts.map((asset,index)=>{const code=readFileSync('public'+asset.path,'utf8');assert.equal(hash(code),asset.sha256);assert.equal(code,originalScripts[index]);return code;});
+const controllerScripts=manifest.scripts.map((asset,index)=>asset.path.endsWith('/workspace-runtime.js')?readFileSync('public/workspace-enhancements/workspace-controller.js','utf8'):asset.path.endsWith('/file-system.js')?readFileSync('public/workspace-enhancements/file-system-controller.js','utf8'):preservedScripts[index]);
+assert.equal(controllerScripts.at(-1).replace(/\n  \/\* BEGIN DREVANTA CONTROLLER BRIDGE \*\/[\s\S]*?\/\* END DREVANTA CONTROLLER BRIDGE \*\/\n/,''),preservedScripts.at(-1),'The runtime bridge may only expose existing controllers.');
 for(const asset of manifest.styles)assert.equal(hash(readFileSync('public'+asset.path,'utf8')),asset.sha256);
 const renderNode=(node,index)=>typeof node==='string'?node:React.createElement(node.tag,{...node.props,key:index},...node.children.map(renderNode));
 const restoredHtml=readFileSync('out/index.html','utf8');
@@ -53,7 +56,7 @@ function createWindow(html,scripts,firstRun=false){
   async function tick(ms=0){const until=now+ms;let safety=0;while(true){await settle();const due=[...timers.entries()].filter(([,t])=>t.due<=until).sort((a,b)=>a[1].due-b[1].due||a[0]-b[0])[0];if(!due)break;if(++safety>10000)throw Error('Timer loop in parity test');const [key,timer]=due;timers.delete(key);now=timer.due;if(timer.interval)timers.set(key,{...timer,due:now+timer.interval});if(typeof timer.fn==='function')timer.fn(...timer.args);else w.eval(String(timer.fn));}now=until;await settle();}
   return {w,dom,errors,clipboard,popups,tick,close(){for(const popup of popups)popup.window.close();dom.window.close();}};
 }
-const pair={original:createWindow(source,originalScripts),restored:createWindow(restoredHtml,preservedScripts)};
+const pair={original:createWindow(source,originalScripts),restored:createWindow(restoredHtml,controllerScripts)};
 function normalize(html){return html.replaceAll(/blob:drevanta-test-\d+/g,'blob:parity').replace(/\s+/g,' ').trim();}
 function snapshot(ctx){const d=ctx.w.document;return {title:d.title,hash:ctx.w.location.hash,main:normalize(d.querySelector('#main')?.innerHTML||''),modal:normalize(d.querySelector('#modal')?.innerHTML||''),modalOpen:!!d.querySelector('#modal')?.open,values:[...d.querySelectorAll('#main input,#main select,#main textarea,#modal input,#modal select,#modal textarea')].map(e=>({id:e.id,name:e.name,value:e.value,checked:e.checked,disabled:e.disabled})),state:ctx.w.localStorage.getItem('Drevanta-prototype-v1'),clipboard:ctx.clipboard,popups:ctx.popups.map(p=>normalize(p.window.document.body.innerHTML)),errors:ctx.errors};}
 async function check(name,action,verify){

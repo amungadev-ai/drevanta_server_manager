@@ -1,6 +1,7 @@
 import { readFileSync,writeFileSync,copyFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import ts from 'typescript';
+import './generate-workspace-controller.mjs';
 const manifest=JSON.parse(readFileSync('src/generated/unified-manifest.json','utf8'));
 const firstRun=readFileSync('public/unified-v1.7/first-run-source.html','utf8');
 if(createHash('sha256').update(firstRun).digest('hex')!==manifest.firstRun.sha256)throw Error('The setup baseline changed.');

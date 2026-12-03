@@ -40,7 +40,7 @@ Customers download a versioned UI, control API and compatible Node runtime. GitH
 
 MySQL/PostgreSQL run only when requested. For private document scanning at installation, append `| bash -s -- --with-scanner` in place of `| bash`. This adds ClamAV and its signatures; uploads otherwise remain quarantined. Scanning consumes additional memory and does not replace application authorization or document-retention rules. The AI provider and optional GitHub App are configured after setup. The installer does not install a one-click application catalog.
 
-To install a particular published version, pass `--version 0.3.1` with `bash -s --`. Use `--ip YOUR_PUBLIC_IPV4` only when automatic address detection needs correction. The installer fails if the verified release asset is unavailable; it does not switch to a source build. Releases include `SHA256SUMS`, runtime licenses and a per-file manifest. The download trusts the configured GitHub repository and HTTPS; independent artifact attestations are not implemented.
+To install a particular published version, pass `--version 0.4.0` with `bash -s --`. Use `--ip YOUR_PUBLIC_IPV4` only when automatic address detection needs correction. The installer fails if the verified release asset is unavailable; it does not switch to a source build. Releases include `SHA256SUMS`, runtime licenses and a per-file manifest. The download trusts the configured GitHub repository and HTTPS; independent artifact attestations are not implemented.
 
 ### Installation layout
 
@@ -118,7 +118,15 @@ Do not post environment files, PEM files or complete logs containing customer da
 
 Back up the metadata and original `master.key` together, plus source/object/SQL backup files, database volumes, `/etc/drevanta` and owned proxy/TLS configuration. Store encrypted copies off the VPS. Losing the key prevents decryption of stored secrets. For a consistent metadata copy, stop the service or use SQLite's online backup mechanism; copying only the active SQLite main file can omit WAL changes.
 
-Before a future upgrade, take this backup and record the installed version and source commit. This installer is for fresh or owned incomplete installations. Rerunning it on an initialized installation preserves the running server; it is not an upgrade command. Migration from the old source layout and unattended upgrades need a separately reviewed release/migration path. Restoring only application code is not a database restore. No automatic database restore is supplied.
+Version 0.4.0 supports an explicit update from initialized packaged 0.3.0/0.3.1 servers. Wait for queued/running operations to finish, then run:
+
+```bash
+curl -fsSL https://github.com/amungadev-ai/drevanta_server_manager/releases/latest/download/install.sh | bash -s -- --upgrade
+```
+
+The update verifies the package, stops the console briefly, saves a private SQLite/master-key/configuration backup under `/var/lib/drevanta-updates`, switches the packaged release and checks the console health endpoint. A failed check selects the previous release and restores its helper/configuration files. Customer databases, application containers, uploaded files, administrator account and MFA are retained. The existing customer metadata database is not automatically replaced during rollback. No new claim token is issued. Open the console again and sign in. After 0.4.0 is installed, `drevanta update` invokes the same verified update path.
+
+Running the normal installer without `--upgrade` still preserves initialized installations. The supported update is limited to this release transition; migration from the old source layout, arbitrary downgrades and unattended upgrades need separately reviewed paths. Keep an off-server backup before production changes. Restoring only application code is not a database restore.
 
 Interrupted running jobs become recovery_required after restart; they are not silently replayed. Inspect Docker, routes, data and job history before submitting a new idempotency key. A completed HTTP retry with the same key returns its original result; changed input is rejected.
 

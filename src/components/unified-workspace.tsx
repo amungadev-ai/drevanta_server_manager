@@ -21,11 +21,12 @@ export function UnifiedWorkspace({ children, initialRoute='' }:{children:ReactNo
     if (!window.__drevantaUnifiedBoot) {
       window.__drevantaUnifiedBoot=(async()=>{
         if (initialRoute && !location.hash) history.replaceState(null,'',location.pathname+location.search+'#'+initialRoute);
-        for (const asset of manifest.scripts) await loadScript(asset.path);
+        for (const asset of manifest.scripts) await loadScript(asset.path.endsWith('/workspace-runtime.js') ? '/workspace-enhancements/workspace-controller.js' : asset.path.endsWith('/file-system.js') ? '/workspace-enhancements/file-system-controller.js' : asset.path);
         await loadScript('/workspace-enhancements/domains.js');
         await loadScript('/workspace-enhancements/mail-preview.js');
         await loadScript('/workspace-enhancements/console.js');
         await loadScript('/workspace-enhancements/applications.js');
+        await loadScript('/workspace-enhancements/live-workspace.js');
         await loadScript('/workspace-enhancements/platform.js');
         const frame=document.getElementById('drevantaFirstRun');
         // The source claim bridge can load after the already-parsed setup iframe in a React host.

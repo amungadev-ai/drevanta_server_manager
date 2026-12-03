@@ -1,0 +1,195 @@
+/* Wire server records and operations into the supplied v1.7 controllers. */
+(() => {
+  'use strict';
+  const native = window.DrevantaWorkspaceController, fs = window.DrevantaFiles;
+  if (!native || !fs?.setRoot || window.DrevantaLiveWorkspace) return;
+  const main = document.getElementById('main'), modal = document.getElementById('modal'), $ = id => document.getElementById(id), e = native.escape, ic = native.icons;
+  let context, seenRevision = -1, zipFile, managerFile, operating = false, operationTimer, logKey = '', repositoriesLoaded = false, projectPromise;
+  const archives = new Map(), branchLists = new Map();
+  const route = () => location.hash.replace(/^#/, '').split('/');
+  const stateLabel = value => ({ draft: 'Pending', queued: 'Pending', running: 'Running', stopped: 'Stopped', succeeded: 'Ready', failed: 'Failed', blocked: 'Failed', canceled: 'Stopped', recovery_required: 'Failed' }[value] || 'Pending');
+  const age = value => value ? new Date(value).toLocaleString() : 'Never';
+  const gib = value => value == null ? '—' : (value / 1073741824).toFixed(1);
+  const actionButton = (text, action, id = '', tone = 'primary') => `<button class="button ${tone}" data-live-action="${action}" data-id="${e(id)}">${e(text)}</button>`;
+  const report = error => { if (context && document?.body) native.toast(error.message || String(error), 'error'); };
+  function errorIn(element, error) { let node = element?.querySelector('.field-error'); if (!node && element) { node = document.createElement('p'); node.className = 'field-error'; node.setAttribute('role', 'alert'); element.prepend(node); } if (node) node.textContent = error.message || String(error); else report(error); }
+  function sourceApp(path) { return context.data.apps.find(app => path === app.workspacePath || path.startsWith(app.workspacePath + '/')); }
+  function relative(app, path) { return path === app.workspacePath ? '.' : path.slice(app.workspacePath.length + 1); }
+  async function projectId() { if (context.data.projects[0]) return context.data.projects[0].id; if (!projectPromise) projectPromise = context.request('/projects', 'POST', { name: native.state.workspace.name || 'My workspace' }).then(project => { context.data.projects.push(project); return project.id; }).finally(() => { projectPromise = null; }); return projectPromise; }
+  async function createDraft(name, key) { const app = await context.request('/applications', 'POST', { projectId: await projectId(), name }, key ? { key } : {}); context.data.apps.push(app); return app; }
+  function sync() {
+    const data = context.data, state = native.state, root = data.overview?.workspaceRoot;
+    if (root && fs.ROOT !== root) { fs.setRoot(root); state.fileManager = fs.createStore(); native.ui.filePath = root; }
+    state.github = data.github?.status === 'connected';
+    state.workspace.apiTokens = (data.tokens || []).map(item => ({ ...item, revoked: !!item.revokedAt }));
+    if (data.overview?.administrator) { state.preferences.displayName = data.overview.administrator.username; state.preferences.contactEmail = data.overview.administrator.email || ''; }
+    state.serverName = data.overview?.server?.name || context.status?.setup?.serverIP || 'Drevanta server';
+    state.apps = data.apps.map(app => ({ id: app.id, name: app.name, source: app.source.kind, framework: app.detectedFramework || (app.framework === 'static' ? 'Static' : 'Node.js'), repo: app.source.repository || '', branch: app.source.branch || '', domain: app.activeRelease?.url?.replace(/^https:\/\//, '') || app.hostname || 'Address not configured', defaultDomain: app.hostname || '', status: stateLabel(app.observedState), time: age(app.lastDeploymentAt), commit: app.activeRelease ? 'Verified deployment' : 'No deployment yet', env: app.env.map(item => ({ key: item.key, value: '••••••••', protected: true })), nodeVersion: (app.nodeVersion || '24') + '.x', rootFolder: app.rootDirectory || '.', startCommand: app.startCommand, startMethod: 'command', startupFile: '', buildMode: app.buildMode || 'auto', serverPath: app.source.kind === 'folder' ? app.workspacePath + (app.folderPath ? '/' + app.folderPath : '') : '', autoDeploy: !!app.source.autoDeploy, runtimePolicy: { port: app.port, healthPath: app.healthPath || '/', memoryMB: app.memoryMB || 512, restartOnFailure: app.restartOnFailure !== false }, runtimeLogs: [], archive: { fileName: app.latestSource?.filename || app.source.filename || 'Project ZIP' } }));
+    const jobs = data.jobs.filter(job => job.type === 'deployment.create');
+    state.deployments = jobs.slice().reverse().map(job => ({ id: job.id, appId: job.resourceId, app: data.apps.find(app => app.id === job.resourceId)?.name || 'Application', branch: data.apps.find(app => app.id === job.resourceId)?.source.branch || '', source: data.apps.find(app => app.id === job.resourceId)?.source.kind || 'zip', hash: job.result?.sourceId?.slice(-7) || job.id.slice(-7), commit: job.error || job.result?.url || job.state.replaceAll('_', ' '), status: stateLabel(job.state), time: age(job.requestedAt), duration: job.finishedAt ? Math.max(0, Math.round((Date.parse(job.finishedAt) - Date.parse(job.requestedAt)) / 1000)) + 's' : '—', logs: (job.logs || []).map(line => line.message) }));
+    state.activity = data.jobs.slice(-15).reverse().map(job => ({ icon: job.type.startsWith('deployment') ? 'rocket' : 'activity', subject: data.apps.find(app => app.id === job.resourceId)?.name || job.type, text: job.state.replaceAll('_', ' '), detail: job.error || job.type, time: age(job.finishedAt || job.requestedAt) }));
+    state.jobs = []; state.media = []; state.domains = []; state.dns = []; state.domainZones = []; state.domainRoutes = []; state.storageKeys = [];
+    state.databases = []; state.databaseUsers = []; state.databaseServices = [];
+    const previous = state.fileManager?.entries || [], directories = previous.filter(entry => entry.path !== fs.ROOT && sourceApp(entry.path));
+    state.fileManager = { version: 1, root: fs.ROOT, entries: [{ id: 'workspace-root', kind: 'folder', name: 'projects', path: fs.ROOT, modified: new Date().toISOString() }, ...data.apps.map(app => ({ id: app.id, kind: 'folder', name: app.name, path: app.workspacePath, modified: app.updatedAt })), ...directories.filter(entry => !data.apps.some(app => app.workspacePath === entry.path))] };
+    for (const archive of data.archives || []) state.fileManager.entries.push({ id: archive.id, kind: 'archive', name: archive.name, path: fs.ROOT + '/' + archive.id + '.zip', size: archive.bytes, modified: archive.createdAt, archive: { resourceId: archive.id, files: Array(archive.fileCount), projects: archive.projects, projectErrors: archive.projectErrors, stripPrefix: '' } });
+    if (!fs.get(state.fileManager, native.ui.filePath)) native.ui.filePath = fs.ROOT;
+  }
+  function text(node, value) { if (node && node.textContent !== value) node.textContent = value; }
+  function decorateMain() {
+    const server = context.data.overview?.server;
+    if (route()[0] === 'overview' || !route()[0]) {
+      const description = main.querySelector('.banner-description');
+      if (description && server) { const spans = description.querySelectorAll('span:not(.separator)'); [server.name, server.cpuCount + ' vCPU', gib(server.memory.totalBytes) + ' GiB RAM', gib(server.disk?.totalBytes) + ' GB storage'].forEach((value, index) => text(spans[index], value)); }
+      const status = main.querySelector('.banner-status'); if (status) { const dot = status.querySelector('i'); if (status.dataset.liveStatus !== '1') { status.replaceChildren(...(dot ? [dot] : []), document.createTextNode('Control plane online')); status.dataset.liveStatus = '1'; } }
+      const cards = main.querySelectorAll('.metric-card');
+      const values = [server?.cpuPercent == null ? '—' : server.cpuPercent.toFixed(1), gib(server?.memory.usedBytes), gib(server?.disk?.usedBytes)];
+      const limits = [server ? server.cpuCount + ' vCPU' : 'Unavailable', server ? gib(server.memory.totalBytes) + ' GiB total' : 'Unavailable', server?.disk ? gib(server.disk.totalBytes) + ' GB total' : 'Unavailable'];
+      const notes = [server?.cpuPercent == null ? 'Waiting for the next CPU sample' : 'Measured CPU utilization', server ? (100 * server.memory.usedBytes / server.memory.totalBytes).toFixed(0) + '% of physical memory' : 'Measurement unavailable', server?.disk ? gib(server.disk.availableBytes) + ' GB available' : 'Measurement unavailable'];
+      cards.forEach((card, index) => { const value = card.querySelector('.metric-value'); if (value?.firstChild?.nodeType === 3 && value.firstChild.nodeValue !== values[index]) value.firstChild.nodeValue = values[index]; text(card.querySelector('.metric-limit'), limits[index]); const foot = card.querySelector('.metric-foot'); if (foot && foot.dataset.liveMetric !== notes[index]) { const icon = foot.querySelector('svg'); foot.replaceChildren(...(icon ? [icon] : []), document.createTextNode(notes[index])); foot.dataset.liveMetric = notes[index]; } card.querySelectorAll('.sparkline polygon,.sparkline polyline').forEach(node => { if (node.getAttribute('points') !== '0,36 100,36') node.setAttribute('points', '0,36 100,36'); }); });
+    }
+    const caption = main.querySelector('.fm-tree-caption'); if (caption?.firstChild?.nodeType === 3) caption.firstChild.nodeValue = 'Server workspace';
+    text(main.querySelector('.fm-bottom-bar span:last-child'), 'Files are stored in this server workspace.');
+    main.querySelectorAll('.fm-entry').forEach(row => { const entry = native.state.fileManager.entries.find(item => item.name.toLowerCase() === row.dataset.fileName && fs.parent(item.path) === native.ui.filePath); const label = row.querySelector('.cell-title strong'); if (entry?.kind === 'file' && label && label.dataset.liveFile !== '1') { label.dataset.liveFile = '1'; label.tabIndex = 0; label.setAttribute('role', 'button'); label.dataset.liveAction = 'edit-file'; label.dataset.id = entry.path; } });
+    main.querySelectorAll('[data-action="reveal-env"]').forEach(button => { button.title = 'Stored values stay protected. Replace a value to change it.'; });
+    const note = main.querySelector('.application-log-page .log-view-note'); if (note) text(note, native.ui.logSource === 'deployment' ? 'Observed build and deployment output from the server.' : 'Runtime log streaming will be connected separately. Deployment logs show actual operation output.');
+    main.querySelectorAll('.detail-stat').forEach(stat => { if (/CPU|Memory/.test(stat.querySelector('span')?.textContent || '')) text(stat.querySelector('strong'), '—'); });
+    if (route().join('/') === 'settings/api') { main.querySelectorAll('.info-strip,.mini-note').forEach(node => { if (/demo tokens|design previews|Demo only/.test(node.textContent)) text(node, 'Tokens authenticate the scoped API and can be revoked here. Store them in your agent’s protected environment.'); }); }
+    main.querySelectorAll('.terminal-bar span').forEach(node => { if (node.textContent.includes('simulated')) text(node, node.textContent.replace(' · simulated', '')); });
+  }
+  function decorateWizard() {
+    if (!context || !modal.open) return;
+    const wizard = native.wizard();
+    for (const archive of native.state.fileManager.entries.filter(entry => entry.kind === 'archive')) if (!archive.archive.resourceId && !archives.has(archive.id) && managerFile) {
+      const pending = { file: managerFile }; archives.set(archive.id, pending);
+      pending.promise = (async () => { const project = sourceApp(fs.parent(archive.path)), id = project?.projectId || await projectId(), saved = await context.request('/file-archives?projectId=' + encodeURIComponent(id), 'POST', pending.file, { type: 'application/zip', filename: pending.file.name, key: 'fm-archive:' + archive.id }), oldPath = archive.path; archive.archive.resourceId = saved.id; archive.path = fs.ROOT + '/' + saved.id + '.zip'; context.data.archives.push(saved); modal.querySelectorAll('[data-action="copy-value"]').forEach(button => { if (button.dataset.value === oldPath) button.dataset.value = archive.path; }); modal.querySelectorAll('.copy-box span').forEach(node => { if (node.textContent === oldPath) text(node, archive.path); }); native.render(); decorateWizard(); return saved; })(); pending.promise.catch(report);
+    }
+    if (!wizard) { modal.querySelectorAll('.mini-note').forEach(node => { if (node.dataset.liveArchiveNote || /browser|No files have been uploaded/.test(node.textContent)) { node.dataset.liveArchiveNote = '1'; const pending = native.state.fileManager.entries.some(entry => entry.kind === 'archive' && !entry.archive.resourceId); text(node, pending ? 'Uploading the ZIP privately to this server…' : 'The ZIP is saved privately on this server. Extract it to prepare the application folder.'); } }); return; }
+    const connect = modal.querySelector('[data-action="wizard-connect"]'); if (connect) text(connect, 'Connect GitHub');
+    if (wizard.step === 0 && wizard.source === 'github' && native.state.github) {
+      text(modal.querySelector('.source-detection-summary span'), 'Runtime settings are checked from your repository at build time.');
+      const line = modal.querySelector('.connected-line'); if (line?.childNodes[1]?.nodeType === 3) line.childNodes[1].nodeValue = ' GitHub App installation ';
+      const branches = branchLists.get(wizard.repo), select = $('deploy-branch');
+      if (select && branches) { const value = JSON.stringify(branches); if (select.dataset.liveBranches !== value) { select.innerHTML = branches.map(name => `<option ${name === wizard.branch ? 'selected' : ''}>${e(name)}</option>`).join(''); select.dataset.liveBranches = value; } }
+      if (!branchLists.has(wizard.repo) && wizard.repo) { branchLists.set(wizard.repo, []); context.request('/integrations/github/branches?repository=' + encodeURIComponent(wizard.repo)).then(values => { branchLists.set(wizard.repo, values.map(item => typeof item === 'string' ? item : item.name)); decorateWizard(); }).catch(error => errorIn(modal.querySelector('.wizard-body'), error)); }
+    }
+    modal.querySelectorAll('.mini-note').forEach(node => { const value = node.textContent; if (/Sample repositories/.test(value)) text(node, 'Only repositories granted to your GitHub App installation are listed.'); else if (/inspected in this browser/.test(value)) text(node, 'The ZIP is inspected here, then uploaded to this VPS when you deploy.'); else if (/Example URLs and SSL/.test(value)) text(node, 'A custom domain must point to this VPS. Without a domain, the verified release remains private.'); else if (/simulates the deployment/.test(value)) text(node, 'Deploying queues a real build. The current release remains active until the candidate passes its health check.'); });
+    if (wizard.step === 2) {
+      text(modal.querySelector('.automatic-url-intro h3'), 'Choose your application address.');
+      text(modal.querySelector('.automatic-url-intro p'), 'Connect a custom domain, or prepare a private release first.');
+      const suffix = modal.querySelector('.url-prefix-input span'); text(suffix, '.apps.your-domain');
+      const help = $('deploy-prefix')?.closest('.field')?.querySelector('small'); text(help, 'Automatic application domains are not configured on this server.');
+      text($('automatic-url-preview'), wizard.customEnabled && wizard.customDomain ? 'https://' + wizard.customDomain : 'Private release until a domain is connected');
+      text(modal.querySelector('.automatic-url-preview .badge'), 'Verification required');
+    }
+    if (wizard.step === 3) modal.querySelectorAll('.review-box .detail-row').forEach(row => { const name = row.querySelector('span')?.textContent; if (name === 'App URL') text(row.querySelector('strong'), wizard.customEnabled ? 'https://' + wizard.customDomain : 'Private release'); if (name === 'SSL') text(row.querySelector('strong'), wizard.customEnabled ? 'Verified before publication' : 'No public address'); });
+  }
+  async function directory(path, repaint = true) {
+    if (path === fs.ROOT) { native.ui.filePath = path; if (repaint) native.render(); return; }
+    const app = sourceApp(path); if (!app) throw Error('Choose a managed application workspace.');
+    const listing = await context.request(`/applications/${app.id}/files?path=${encodeURIComponent(relative(app, path))}`);
+    if (!listing.entries) throw Error('Choose a folder.');
+    const entries = native.state.fileManager.entries.filter(entry => fs.parent(entry.path) !== path || entry.path === path);
+    for (const item of listing.entries) entries.push({ id: app.id + ':' + path + '/' + item.name, kind: item.kind === 'directory' ? 'folder' : 'file', name: item.name, path: path + '/' + item.name, modified: item.modifiedAt || app.updatedAt, size: item.bytes || 0 });
+    native.state.fileManager.entries = entries;
+    if (listing.entries.some(item => item.name === 'package.json')) {
+      try { const response = await context.request(`/applications/${app.id}/files?path=${encodeURIComponent(relative(app, path + '/package.json'))}`), pkg = JSON.parse(response.content), names = listing.entries.map(item => item.name), startup = pkg.main || (names.includes('server.js') ? 'server.js' : 'index.js'); const folder = fs.get(native.state.fileManager, path); folder.project = { name: pkg.name || app.name, framework: pkg.dependencies?.next || pkg.devDependencies?.next ? 'Next.js' : 'Node.js', nodeVersion: /^\^?22/.test(pkg.engines?.node || '') ? '22.x' : '24.x', rootFolder: path, startMethod: pkg.scripts?.start ? 'command' : 'file', startCommand: pkg.scripts?.start ? 'npm start' : 'node ' + startup, startupFile: startup, files: [...names, startup] }; } catch { const folder = fs.get(native.state.fileManager, path); if (folder) folder.projectError = 'The package.json file could not be read. Check it before deploying.'; }
+    }
+    native.ui.filePath = path; if (repaint) native.render();
+  }
+  async function github() {
+    const outcome = await context.request('/integrations/github/manifest', 'POST', {}), element = document.createElement('form'), input = document.createElement('input'); element.method = 'POST'; element.action = outcome.action; element.target = '_blank'; input.type = 'hidden'; input.name = 'manifest'; input.value = JSON.stringify(outcome.manifest); element.append(input); document.body.append(element); element.submit(); element.remove();
+  }
+  function progress(job, appId) {
+    clearTimeout(operationTimer);
+    const terminal = ['succeeded', 'failed', 'blocked', 'canceled', 'recovery_required'].includes(job.state), success = job.state === 'succeeded';
+    const stages = ['Prepare source', 'Build image', 'Start container', 'Verify publication'];
+    native.setModal(success ? 'Deployment complete' : terminal ? 'Deployment needs attention' : 'Deploying application', success ? 'The server verified this release.' : 'Observed server operation · ' + job.state.replaceAll('_', ' '), `<div class="deploy-stage-list">${stages.map((name, index) => `<div class="deploy-stage ${success ? 'done' : !terminal && index === 0 ? 'running' : ''}">${ic(success ? 'check' : 'clock')}<span>${name}</span></div>`).join('')}</div><div class="progress-track"><span style="width:${success ? 100 : 0}%"></span></div><div class="deploy-current-status" aria-live="polite"><pre class="terminal-content">${e((job.logs || []).map(line => line.message).join('\n') || 'Waiting for the server worker…')}</pre></div>${job.error ? `<p class="field-error" role="alert">${e(job.error)}</p>` : ''}${success ? `<div class="review-box"><div class="detail-row"><span>Application URL</span><strong>${e(job.result?.url || 'Private release · no public hostname')}</strong></div></div>` : ''}`, terminal ? actionButton('Manage application', 'manage-app', appId) : actionButton('Close', 'close-operation', '', 'ghost'), true);
+    if (!terminal) operationTimer = setTimeout(async () => { try { const value = await context.request('/operations/' + job.id); if (modal.open) progress(value, appId); if (['succeeded', 'failed', 'blocked', 'canceled', 'recovery_required'].includes(value.state)) await context.refresh(); } catch (error) { report(error); } }, 1000);
+  }
+  async function deploy(existingId) {
+    const wizard = native.wizard(); if (wizard) native.captureWizard();
+    const settings = wizard || native.state.apps.find(app => app.id === existingId); if (!settings) throw Error('Open an application or deployment wizard.');
+    const key = settings._requestKey ||= 'ui-deployment:' + crypto.randomUUID();
+    let app = context.data.apps.find(value => value.id === (existingId || settings.updateId || settings._draftId));
+    if (!app && settings.source === 'folder') app = sourceApp(settings.serverPath || settings.rootFolder);
+    if (!app) { app = await createDraft(settings.name, key + ':application'); settings._draftId = app.id; }
+    app = await context.request('/applications/' + app.id);
+    const folder = settings.source === 'folder' ? settings.serverPath || settings.rootFolder : null;
+    if (folder && sourceApp(folder)?.id !== app.id) throw Error('Choose the prepared folder belonging to this application.');
+    const hostname = wizard ? settings.customEnabled ? settings.customDomain : app.hostname || null : app.hostname || null;
+    if (wizard) {
+      app = await context.request('/applications/' + app.id, 'PATCH', { expectedRevision: app.configRevision, name: settings.name, framework: 'node', detectedFramework: settings.framework === 'Next.js' ? 'Next.js' : 'Node.js', rootDirectory: folder ? '.' : settings.rootFolder || '.', ...(folder ? { folderPath: relative(app, folder) } : {}), nodeVersion: (settings.nodeVersion || '24.x').split('.')[0], buildMode: settings.buildMode || 'auto', startCommand: settings.startMethod === 'file' ? 'node ' + settings.startupFile : settings.startCommand || 'npm start', port: Number(settings.env.find(item => item.key === 'PORT')?.value || app.port || 3000), hostname, source: settings.source === 'github' ? { kind: 'github', repository: settings.repo, branch: settings.branch, autoDeploy: settings.autoDeploy } : { kind: settings.source } });
+      for (const variable of settings.env || []) if (variable.key && variable.value !== '••••••••') app = await context.request(`/applications/${app.id}/environment`, 'PUT', { expectedRevision: app.configRevision, key: variable.key, value: variable.value });
+    }
+    let source;
+    if (settings.source === 'zip' && wizard) { if (!zipFile) throw Error('Choose the ZIP again before deploying.'); source = await context.request(`/applications/${app.id}/sources`, 'POST', zipFile, { key: key + ':source', type: 'application/zip', filename: zipFile.name }); }
+    else if (folder) source = await context.request(`/applications/${app.id}/sources/folder`, 'POST', { path: relative(app, folder) }, { key: key + ':source' });
+    else if (settings.source !== 'github') { const sources = await context.request(`/applications/${app.id}/sources`); source = sources.at(-1); if (!source) throw Error('Upload a source ZIP first.'); }
+    const job = await context.request(`/applications/${app.id}/deployments`, 'POST', { expectedRevision: app.configRevision, ...(source ? { sourceId: source.id } : {}) }, { key: key + ':deploy' });
+    native.resetWizard(); zipFile = null; await context.refresh(); progress(job, app.id);
+  }
+  async function extract(form, values) {
+    const entry = native.state.fileManager.entries.find(entry => entry.id === form.dataset.id), pending = archives.get(form.dataset.id), saved = pending?.promise ? await pending.promise : null, artifact = saved?.id || entry?.archive?.resourceId; if (!artifact) throw Error('Wait for the ZIP upload to complete, or upload it again.');
+    const roots = entry?.archive?.projects.map(project => project.root) || [];
+    let app = sourceApp(values.path), path;
+    if (app) path = relative(app, values.path); else { app = await createDraft(fs.name(values.path)); path = 'project'; }
+    await context.request(`/applications/${app.id}/files/archive?path=${encodeURIComponent(path)}&artifact=${encodeURIComponent(artifact)}`, 'POST', {}); archives.delete(form.dataset.id); managerFile = null;
+    await context.refresh(); const destination = app.workspacePath + '/' + path; await directory(app.workspacePath, false); await directory(destination, false); const projects = [];
+    for (const root of roots) { const folder = root === '.' ? destination : destination + '/' + root; await directory(folder, false); if (fs.get(native.state.fileManager, folder)?.project) projects.push(folder); }
+    native.ui.filePath = destination; native.render(); native.closeModal();
+    native.setModal('Your files are ready', 'Choose the application folder and give it a home.', `<p class="small muted" style="margin-bottom:17px">Your files were extracted on this server.</p>${projects.map(folder => `<div class="fm-ready-project"><div><span class="badge">${ic('check')}Application folder</span><p>${e(folder)}</p></div><div>${actionButton('Copy path', 'copy-path', folder, '')}${actionButton('Create application', 'deploy-folder', folder)}</div></div>`).join('') || '<div class="info-strip neutral">No readable package.json was found. Browse the extracted files before deploying.</div>'}`, actionButton('View folder', 'view-folder', destination, 'ghost'), true);
+  }
+  async function editFile(path) { const app = sourceApp(path); if (!app) throw Error('Choose a managed project file.'); const response = await context.request(`/applications/${app.id}/files?path=${encodeURIComponent(relative(app, path))}`); native.setModal('Edit ' + fs.name(path), 'Save the source file, then deploy a new snapshot to update the running application.', `<form id="live-project-file" data-path="${e(path)}"><div class="field"><label for="live-file-contents">File contents</label><textarea id="live-file-contents" name="content" rows="18" class="mono" spellcheck="false">${e(response.content)}</textarea></div></form>`, '<button class="button primary" type="submit" form="live-project-file">Save file</button>', true); }
+  async function click(action, target) {
+    const id = target.dataset.id;
+    if (action === 'new-app') { zipFile = null; return false; }
+    if (action === 'wizard-deploy' || action === 'redeploy') { await deploy(action === 'redeploy' ? id : null); return true; }
+    if (['app-start', 'app-stop', 'app-restart'].includes(action)) { const job = await context.request(`/applications/${id}/${action === 'app-stop' ? 'stop' : 'restart'}`, 'POST', {}); await context.refresh(); progress(job, id); return true; }
+    if (action === 'wizard-connect' || action === 'github-toggle') { await github(); return true; }
+    if (action === 'fm-open') { await directory(target.dataset.path); return true; }
+    if (action === 'fm-new-app' || action === 'select-server-folder' || action === 'select-server-path') { const path = target.dataset.path || $('server-root-path')?.value; if (path) { await directory(path, false); if (action === 'fm-new-app') { native.startWizard(); native.wizard().source = 'folder'; native.selectServerFolder(path); } else native.selectServerFolder(path); } return true; }
+    if (action === 'sample-project') { zipFile = native.sampleProjectFile(); return false; }
+    if (action === 'fm-sample') { managerFile = native.sampleProjectFile(); return false; }
+    if (action === 'reveal-env') { native.toast('Values remain protected. Replace a variable to change it.'); return true; }
+    if (action === 'remove-env') { let app = await context.request('/applications/' + id); const variable = native.state.apps.find(value => value.id === id)?.env[Number(target.dataset.index)]; if (variable) await context.request(`/applications/${id}/environment`, 'PUT', { expectedRevision: app.configRevision, key: variable.key, remove: true }); await context.refresh(); return true; }
+    if (action === 'logout') { await context.request('/session', 'DELETE'); location.reload(); return true; }
+    if (action === 'api-token-revoke') { await context.request('/tokens/' + id, 'DELETE'); await context.refresh(); return true; }
+    if (/confirm-|^dns-delete|^cron-toggle|^storage-revoke|^app-delete|^sample-request/.test(action)) { native.toast('This service action has not been connected to the VPS yet.', 'error'); return true; }
+    return false;
+  }
+  const handled = new Set(['new-app', 'wizard-deploy', 'redeploy', 'app-start', 'app-stop', 'app-restart', 'wizard-connect', 'github-toggle', 'fm-open', 'fm-new-app', 'select-server-folder', 'select-server-path', 'sample-project', 'fm-sample', 'reveal-env', 'remove-env', 'logout', 'api-token-revoke']);
+  document.addEventListener('click', event => {
+    if (!context) return; const live = event.target.closest?.('[data-live-action]');
+    if (live) { event.preventDefault(); event.stopImmediatePropagation(); const action = live.dataset.liveAction; (async () => { if (action === 'edit-file') await editFile(live.dataset.id); else if (action === 'copy-path') await navigator.clipboard.writeText(live.dataset.id); else if (action === 'close-operation') { clearTimeout(operationTimer); native.closeModal(); } else if (action === 'manage-app') { native.closeModal(); location.hash = '#applications/' + live.dataset.id; } else if (action === 'view-folder') { native.closeModal(); native.openManagedFolder(live.dataset.id); } else if (action === 'deploy-folder') { native.closeModal(); await directory(live.dataset.id, false); native.startWizard(); native.wizard().source = 'folder'; native.selectServerFolder(live.dataset.id); } })().catch(report); return; }
+    const target = event.target.closest?.('[data-action]'); if (!target) return; const action = target.dataset.action;
+    if (['new-app', 'sample-project', 'fm-sample'].includes(action)) { if (action === 'new-app') zipFile = null; if (action === 'sample-project') zipFile = native.sampleProjectFile(); if (action === 'fm-sample') managerFile = native.sampleProjectFile(); return; }
+    if (!handled.has(action) && !/confirm-|^dns-delete|^cron-toggle|^storage-revoke|^app-delete|^sample-request/.test(action)) return;
+    event.preventDefault(); event.stopImmediatePropagation(); if (operating) return; operating = true;
+    if (action === 'wizard-deploy') { native.setBusy(true); target.disabled = true; const close = modal.querySelector('.modal-close'); if (close) close.disabled = true; }
+    Promise.resolve(click(action, target)).catch(error => errorIn(modal.open ? modal.querySelector('.modal-body') : null, error)).finally(() => { operating = false; native.setBusy(false); if (target.isConnected) target.disabled = false; const close = modal.querySelector('.modal-close'); if (close) close.disabled = false; decorateWizard(); });
+  }, true);
+  document.addEventListener('submit', event => {
+    if (!context) return; const form = event.target; if (form.matches('[data-platform-form]')) return;
+    if (['global-search-form', 'general-preferences-form', 'security-preferences-form'].includes(form.id)) return;
+    event.preventDefault(); event.stopImmediatePropagation(); if (operating) return; operating = true; const values = Object.fromEntries(new FormData(form));
+    (async () => {
+      if (form.id === 'fm-address-form') await directory(values.path);
+      else if (form.id === 'fm-extract-form') await extract(form, values);
+      else if (form.id === 'fm-folder-form') { const parent = form.dataset.parent || native.ui.filePath; if (parent === fs.ROOT) { const app = await createDraft(values.name); await context.refresh(); await directory(app.workspacePath); } else { const app = sourceApp(parent); await context.request(`/applications/${app.id}/files`, 'PUT', { path: relative(app, parent + '/' + values.name), directory: true }); await directory(parent); } native.closeModal(); }
+      else if (form.id === 'live-project-file') { const app = sourceApp(form.dataset.path); await context.request(`/applications/${app.id}/files`, 'PUT', { path: relative(app, form.dataset.path), content: values.content }); native.closeModal(); await directory(fs.parent(form.dataset.path)); }
+      else if (form.id === 'env-form') { const app = await context.request('/applications/' + form.dataset.id); await context.request(`/applications/${app.id}/environment`, 'PUT', { expectedRevision: app.configRevision, key: values.key, value: values.value }); form.reset(); native.closeModal(); await context.refresh(); }
+      else if (form.id === 'api-token-form') { const outcome = await context.request('/tokens', 'POST', { name: values.name, days: Number(values.days), scopes: new FormData(form).getAll('scopes'), projectIds: [await projectId()] }); native.setModal('API token created', 'Copy this token now. It will not be displayed again.', `<div class="api-token-output" data-ephemeral-token><div class="copy-box"><span>${e(outcome.token)}</span><button class="icon-button" data-action="copy-value" data-value="${e(outcome.token)}" aria-label="Copy API token">${ic('copy')}</button></div><p class="mini-note">${e(outcome.credential.scopes.join(' · '))}</p></div>`, '<button class="button primary" data-action="close-modal">Done</button>'); await context.refresh(); }
+      else if (form.id === 'runtime-settings') { const app = await context.request('/applications/' + form.dataset.id); await context.request('/applications/' + app.id, 'PATCH', { expectedRevision: app.configRevision, nodeVersion: (values.nodeVersion || '24.x').split('.')[0], startCommand: values.startMethod === 'file' ? 'node ' + values.startupFile : values.startCommand, ...(app.source.kind === 'folder' ? { folderPath: relative(app, values.rootFolder), rootDirectory: '.' } : { rootDirectory: values.rootFolder }) }); native.closeModal(); await context.refresh(); }
+      else if (['app-general-form', 'app-policy-form', 'app-settings'].includes(form.id)) { const app = await context.request('/applications/' + form.dataset.id); await context.request('/applications/' + app.id, 'PATCH', { expectedRevision: app.configRevision, ...(form.id === 'app-general-form' ? { name: values.name } : form.id === 'app-settings' ? { source: { kind: 'github', repository: values.repo, branch: values.branch, autoDeploy: !!values.autoDeploy } } : { port: Number(values.port), healthPath: values.healthPath, memoryMB: Number(values.memoryMB), restartOnFailure: values.restartOnFailure === 'on' }) }); await context.refresh(); native.toast('Application settings saved.'); }
+      else throw Error('This service form has not been connected to the VPS yet. Its settings were not changed.');
+    })().catch(error => errorIn(form, error)).finally(() => { operating = false; });
+  }, true);
+  document.addEventListener('change', event => { if (!context) return; if (event.target.id === 'project-upload') zipFile = event.target.files?.[0]; if (event.target.id === 'fm-upload') managerFile = event.target.files?.[0]; }, true);
+  document.addEventListener('drop', event => { if (!context) return; if (event.target.closest?.('#project-dropzone')) zipFile = event.dataTransfer?.files?.[0]; if (event.target.closest?.('#fm-dropzone')) managerFile = event.dataTransfer?.files?.[0]; }, true);
+  new MutationObserver(() => { if (context) decorateWizard(); }).observe(modal, { childList: true, subtree: true });
+  modal.addEventListener('close', () => modal.querySelectorAll('[data-ephemeral-token]').forEach(node => node.replaceChildren()));
+  window.DrevantaLiveWorkspace = Object.freeze({ async present(value) { context = value; if (seenRevision !== value.revision) { seenRevision = value.revision; sync(); native.render(); } decorateMain(); decorateWizard(); if (native.state.github && !repositoriesLoaded) { repositoriesLoaded = true; context.request('/integrations/github/repositories').then(repos => { native.repositories.splice(0, native.repositories.length, ...repos.map(repo => ({ name: repo.name.split('/').at(-1), repo: repo.name, framework: 'Node.js', description: repo.private ? 'Private repository' : 'Public repository', defaultBranch: repo.defaultBranch }))); const wizard = native.wizard(); if (wizard?.source === 'github' && wizard.step === 0) native.renderWizard(); }).catch(error => { repositoriesLoaded = false; report(error); }); } } });
+  const refreshTimer = setInterval(() => { if (context && !operating && !modal.open && document.visibilityState !== 'hidden' && !document.activeElement?.matches('input,textarea,select')) context.refresh().catch(report); }, 30000);
+  window.addEventListener('pagehide', () => { context = null; clearTimeout(operationTimer); clearInterval(refreshTimer); });
+})();
