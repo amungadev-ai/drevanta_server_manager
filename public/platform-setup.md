@@ -30,7 +30,9 @@ The first setup screen sends the claim token to the server, consumes it once, im
 
 A custom hostname is optional. In setup, point its A records at this VPS and choose **Check DNS**. This IPv4 release asks you to remove conflicting AAAA records for the console hostname. Drevanta verifies DNS, requests its certificate and checks the public HTTPS endpoint before accepting it. A queued TLS request is not a successful configuration. If verification fails, retain the IP address and finish setup there. The IP route and its renewal remain available when a custom domain is selected.
 
-If preparation pauses, inspect the stated error and `/var/log/drevanta-install.log`, correct the prerequisite and rerun the same command. An owned partial installation resumes with its data intact. HTTPS failure prints no claim link and requires the provider's ports/routing to be corrected. Unmanaged Drevanta files from the earlier source installer are preserved and require a reviewed migration; do not delete them to force installation.
+If preparation pauses, inspect the stated error and `/var/log/drevanta-install.log`, correct its cause and rerun the same command. An owned partial installation resumes with its data intact. HTTPS failure prints no claim link. The cause may be a real Nginx listener conflict, certificate validation or public connectivity; the terminal now includes the underlying error. Provider ports/routing need correction only when the error identifies a connectivity problem. Unmanaged Drevanta files from the earlier source installer are preserved and require a reviewed migration; do not delete them to force installation.
+
+Version 0.3.0 can incorrectly report “Another site owns the default HTTPS listener” when Nginx's default configuration contains commented SSL examples. Version 0.3.1 ignores commented/quoted examples and still refuses actual conflicting listeners. For an unfinished 0.3.0 installation, rerun the same installation command after the 0.3.1 release is published. Do not remove Nginx sites or disable a firewall to work around that false warning.
 
 ### Package choices and optional services
 
@@ -38,7 +40,7 @@ Customers download a versioned UI, control API and compatible Node runtime. GitH
 
 MySQL/PostgreSQL run only when requested. For private document scanning at installation, append `| bash -s -- --with-scanner` in place of `| bash`. This adds ClamAV and its signatures; uploads otherwise remain quarantined. Scanning consumes additional memory and does not replace application authorization or document-retention rules. The AI provider and optional GitHub App are configured after setup. The installer does not install a one-click application catalog.
 
-To install a particular published version, pass `--version 0.3.0` with `bash -s --`. Use `--ip YOUR_PUBLIC_IPV4` only when automatic address detection needs correction. The installer fails if the verified release asset is unavailable; it does not switch to a source build. Releases include `SHA256SUMS`, runtime licenses and a per-file manifest. The download trusts the configured GitHub repository and HTTPS; independent artifact attestations are not implemented.
+To install a particular published version, pass `--version 0.3.1` with `bash -s --`. Use `--ip YOUR_PUBLIC_IPV4` only when automatic address detection needs correction. The installer fails if the verified release asset is unavailable; it does not switch to a source build. Releases include `SHA256SUMS`, runtime licenses and a per-file manifest. The download trusts the configured GitHub repository and HTTPS; independent artifact attestations are not implemented.
 
 ### Installation layout
 

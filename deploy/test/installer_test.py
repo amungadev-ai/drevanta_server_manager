@@ -57,12 +57,18 @@ class InstallationContract(unittest.TestCase):
         output=self.install();self.assertIn('https://95.211.164.33/#claim=',output);commands=[' '.join(argv)for argv,_ in self.calls];self.assertFalse(any('npm 'in command or'git clone'in command for command in commands));apt=next(argv for argv,_ in self.calls if argv[:2]==['apt-get','install']);self.assertIn('--no-install-recommends',apt);self.assertNotIn('nodejs',apt);self.assertNotIn('npm',apt);self.assertEqual((self.target/'opt/drevanta').stat().st_mode&0o777,0o755);self.assertTrue((self.target/'opt/drevanta/current/runtime/bin/node').is_file());self.assertTrue(next(sensitive for argv,sensitive in self.calls if'claim'in argv));self.assertNotIn('OWNER_PASSWORD',(self.target/'etc/drevanta/server.env').read_text());self.assertIn('OnUnitActiveSec=1h',(self.target/'etc/systemd/system/drevanta-renew.timer').read_text())
     def test_tls_failure_does_not_issue_claim_and_retry_preserves_data(self):
         self.failed_tls=True
-        with self.assertRaisesRegex(RuntimeError,'HTTPS'):self.install()
-        self.assertFalse(any('claim'in argv for argv,_ in self.calls));sentinel=self.target/'var/lib/drevanta/control-plane/retained';sentinel.write_text('keep');self.failed_tls=False;self.assertIn('#claim=',self.install());self.assertEqual(sentinel.read_text(),'keep')
+        with self.assertRaisesRegex(RuntimeError,'HTTPS setup stopped: HTTP validation unreachable'):self.install()
+        self.assertFalse(any('claim'in argv for argv,_ in self.calls));sentinel=self.target/'var/lib/drevanta/control-plane/retained';sentinel.write_text('keep');self.failed_tls=False
+        (self.package/'release.json').write_text(json.dumps({'version':'0.3.1','sourceCommit':'c'*40}));self.assertIn('#claim=',self.install());self.assertEqual(sentinel.read_text(),'keep');self.assertEqual((self.target/'opt/drevanta/current').resolve().name,'0.3.1-linux-x64')
     def test_claimed_install_does_not_generate_another_claim(self):
         self.install();self.calls=[];self.owner=True;self.assertIn('already installed',self.install());self.assertEqual(self.calls,[])
     def test_unmanaged_installation_is_preserved(self):
         legacy=self.target/'opt/drevanta';legacy.mkdir(parents=True);(legacy/'customer-file').write_text('keep')
         with self.assertRaisesRegex(RuntimeError,'preserved'):self.install()
         self.assertEqual((legacy/'customer-file').read_text(),'keep');self.assertEqual(self.calls,[])
+    def test_https_command_preserves_the_actual_stderr_in_terminal_and_private_log(self):
+        value=installer.Installer(self.package,'b'*64,root=self.target);reason='Another site owns the default HTTPS listener (/etc/nginx/conf.d/customer.conf). Its configuration was preserved.'
+        with patch.object(installer.subprocess,'run',return_value=SimpleNamespace(returncode=1,stdout='',stderr=reason)):
+            with self.assertRaisesRegex(RuntimeError,'default HTTPS listener'):value.command(['python3','console_tls.py'],diagnostic=True)
+        self.assertIn(reason,value.log.read_text())
 if __name__=='__main__':unittest.main()

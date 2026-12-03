@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Drevanta control API",
-    "version": "0.3.0",
+    "version": "0.3.1",
     "description": "Single-VPS control API. Host operations require explicitly enabled Docker/SSH/scanner adapters. A queued operation is not a successful deployment."
   },
   "servers": [

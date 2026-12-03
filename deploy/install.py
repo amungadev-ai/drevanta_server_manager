@@ -80,13 +80,16 @@ class Installer:
         self.package=pathlib.Path(package).resolve();self.meta=json.loads((self.package/'release.json').read_text());self.sha=archive_sha;self.address=address;self.scanner=scanner;self.root=pathlib.Path(root).resolve();self.external_command=command;self.external_probe=probe
         self.log=self.path('/var/log/drevanta-install.log');self.log.parent.mkdir(parents=True,exist_ok=True);self.log.touch(mode=0o600,exist_ok=True);self.log.chmod(0o600)
     def path(self,value):return self.root/value.lstrip('/')
-    def command(self,argv,sensitive=False,timeout=900):
+    def command(self,argv,sensitive=False,timeout=900,diagnostic=False):
         if self.external_command:return self.external_command(argv,sensitive=sensitive)
         with self.log.open('a')as log:
             log.write('\n$ '+' '.join(argv)+'\n');log.flush()
-            result=subprocess.run(argv,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=log,timeout=timeout,env={**os.environ,'DEBIAN_FRONTEND':'noninteractive','NEEDRESTART_MODE':'a'},text=True,check=False)
+            result=subprocess.run(argv,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE if diagnostic else log,timeout=timeout,env={**os.environ,'DEBIAN_FRONTEND':'noninteractive','NEEDRESTART_MODE':'a'},text=True,check=False)
             if not sensitive:log.write(result.stdout)
-            if result.returncode:raise RuntimeError('A preparation step failed. Details: /var/log/drevanta-install.log')
+            if diagnostic and result.stderr:log.write(result.stderr)
+            if result.returncode:
+                if diagnostic and not sensitive:raise RuntimeError((result.stderr.strip()or result.stdout.strip()or'A preparation step failed.')[-1800:])
+                raise RuntimeError('A preparation step failed. Details: /var/log/drevanta-install.log')
             return result.stdout.strip()
     def probe(self,path):
         if self.external_probe:return self.external_probe(path)
@@ -169,8 +172,8 @@ class Installer:
         self.step('Preparing automatic IP HTTPS',lambda:self.command(['/usr/bin/docker','pull',agent['certbotImage']]))
         firewall=self.path('/usr/sbin/ufw')
         if firewall.exists()and'Status: active'in self.command([str(firewall),'status']):self.command([str(firewall),'allow','80/tcp']);self.command([str(firewall),'allow','443/tcp'])
-        try:self.step('Verifying public HTTPS',lambda:self.command(['/usr/bin/python3',str(library/'console_tls.py'),'configure-ip',self.address],timeout=420))
-        except Exception as error:raise RuntimeError('HTTPS could not be verified. Allow inbound TCP ports 80 and 443 at your VPS provider, then rerun the installer. Saved state was preserved. Details: /var/log/drevanta-install.log')from error
+        try:self.step('Verifying public HTTPS',lambda:self.command(['/usr/bin/python3',str(library/'console_tls.py'),'configure-ip',self.address],timeout=420,diagnostic=True))
+        except Exception as error:raise RuntimeError('HTTPS setup stopped: '+str(error)+'\nSaved state was preserved. Correct the reported cause, then rerun the installer. Details: /var/log/drevanta-install.log')from error
         self.command(['systemctl','enable','--now','drevanta-renew.timer']);existing['phase']='installed';atomic(marker,json.dumps(existing))
         claim=self.command(['runuser','-u','drevanta','--',str(current/'runtime/bin/node'),str(current/'server/setup-cli.mjs'),'claim','--directory','/var/lib/drevanta/control-plane','--server-ip',self.address,'--public-url',public_url],sensitive=True)
         if not claim.startswith(public_url+'/#claim=dv_claim_')or'\n'in claim:raise RuntimeError('The console is ready, but the claim link was not generated. Run “drevanta claim” over SSH.')

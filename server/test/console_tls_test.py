@@ -39,6 +39,30 @@ class ConsoleTLS(unittest.TestCase):
         path=self.nginx/'drevanta-console-ip.conf';path.write_text('unmanaged')
         with self.assertRaisesRegex(ValueError,'preserved'):tls.configure('95.211.164.33',True)
         self.assertEqual(path.read_text(),'unmanaged')
+    def test_commented_distribution_examples_do_not_reserve_https(self):
+        inventory='''# configuration file /etc/nginx/sites-enabled/default:
+server {
+ listen 80 default_server; # listen 443 ssl default_server;
+ # SSL configuration
+ # listen 443 ssl default_server;
+ # listen [::]:443 ssl default_server;
+ # server_name 95.211.164.33;
+ server_name _;
+ return 200 "example: listen 443 ssl default_server; # documentation";
+}
+'''
+        with patch.object(tls,'run',return_value=inventory):tls.assert_available('95.211.164.33',self.nginx/'drevanta-console-ip.conf',True)
+    def test_active_default_listeners_still_block_without_changing_their_configuration(self):
+        for directive in ['listen 443 ssl default_server;', 'listen [::]:443 ssl default_server;', 'listen 95.211.164.33:443 ssl default_server;', 'listen "443"\n ssl\n default_server;']:
+            with self.subTest(directive=directive),patch.object(tls,'run',return_value='# configuration file /etc/nginx/conf.d/customer.conf:\nserver { '+directive+' }'),patch.object(tls,'certbot')as request:
+                with self.assertRaisesRegex(ValueError,'default HTTPS listener.*customer.conf'):tls.configure('95.211.164.33',True)
+                request.assert_not_called();self.assertFalse((self.nginx/'drevanta-console-ip.conf').exists())
+    def test_only_the_owned_file_is_exempt_and_active_server_names_remain_protected(self):
+        owned=self.nginx/'drevanta-console-ip.conf';inventory=f'# configuration file {owned}:\nserver {{ listen 443 ssl default_server; server_name 95.211.164.33; }}\n'
+        with patch.object(tls,'run',return_value=inventory):tls.assert_available('95.211.164.33',owned,True)
+        inventory+='# configuration file /etc/nginx/conf.d/customer.conf:\nserver { server_name\n 95.211.164.33; }\n'
+        with patch.object(tls,'run',return_value=inventory):
+            with self.assertRaisesRegex(ValueError,'another Nginx site.*customer.conf'):tls.assert_available('95.211.164.33',owned,True)
     def test_renewal_selects_only_managed_certificates_and_continues_after_one_failure(self):
         self.config.write_text(json.dumps({'consoleCertificates':['drevanta-console-ip-95.211.164.33']}));routes=self.root/'metadata/routes';routes.mkdir(parents=True);(routes/'application_fixture.json').write_text(json.dumps({'hostname':'app.example.com'}));calls=[]
         def renew(args):

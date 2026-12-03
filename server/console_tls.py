@@ -5,6 +5,7 @@ import json
 import os
 import pathlib
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -70,13 +71,26 @@ server {{
  }}
 }}
 '''
-def assert_available(identifier,owned,is_ip=False):
-    inventory=run(['/usr/sbin/nginx','-T'],20);current=None
+def nginx_directives(inventory):
+    """Read active directives, keeping nginx -T source boundaries and quoted text."""
+    files=[(None,[])]
     for line in inventory.splitlines():
-        if line.startswith('# configuration file '):current=line[len('# configuration file '):].rstrip(':')
-        if current==str(owned):continue
-        if re.search(r'\bserver_name\b',line)and identifier in line.split('server_name',1)[1].split(';',1)[0].split():raise ValueError('This address belongs to another Nginx site. Its configuration was preserved.')
-        if is_ip and re.search(r'\blisten\s+(?:\[::\]:)?443\b[^;]*\bdefault_server\b',line):raise ValueError('Another site owns the default HTTPS listener. Its configuration was preserved.')
+        if line.startswith('# configuration file '):files.append((line[len('# configuration file '):].rstrip(':'),[]))
+        else:files[-1][1].append(line)
+    for source,lines in files:
+        lexer=shlex.shlex('\n'.join(lines),posix=True,punctuation_chars='{};');lexer.whitespace_split=True;lexer.commenters='#';words=[]
+        for token in lexer:
+            if all(character in '{};'for character in token):
+                if words:yield source,words
+                words=[]
+            else:words.append(token)
+        if words:yield source,words
+def assert_available(identifier,owned,is_ip=False):
+    inventory=run(['/usr/sbin/nginx','-T'],20)
+    for source,words in nginx_directives(inventory):
+        if source==str(owned):continue
+        if words[0]=='server_name'and identifier in words[1:]:raise ValueError(f'This address belongs to another Nginx site ({source}). Its configuration was preserved.')
+        if is_ip and words[0]=='listen'and len(words)>2 and words[1].rsplit(':',1)[-1]in ['443','https']and'default_server'in words[2:]:raise ValueError(f'Another site owns the default HTTPS listener ({source}). Its configuration was preserved.')
 class RecoveryRequired(RuntimeError):recovery_required=True
 def configure(identifier,is_ip=False):
     validate(identifier,is_ip);config=json.loads(CONFIG.read_text())

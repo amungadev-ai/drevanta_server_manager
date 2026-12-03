@@ -1,4 +1,12 @@
-# Drevanta 0.3.0 — packaged installation and live onboarding
+# Drevanta 0.3.1 — correct Nginx listener detection
+
+Fixes an installation blocker on fresh Ubuntu/Debian Nginx configurations: commented examples such as `# listen 443 ssl default_server;` were incorrectly treated as active HTTPS listeners. The check now reads active directives, ignores comments and quoted examples, handles multiline directives and continues to preserve genuine existing listener/hostname owners.
+
+HTTPS setup failures now show the actual adapter error in the terminal and keep it in the private installation log, rather than attributing every failure to firewall ports. An unfinished 0.3.0 packaged installation can resume with this release using the same one-command installer. Saved state is retained. Removing default Nginx sites or disabling firewalls is unnecessary for this bug. Initialized installations remain protected from automatic upgrades.
+
+Regression coverage includes the reported distribution configuration, real IPv4/IPv6 default listeners, quoted and multiline directives, configuration ownership, error propagation and resuming a partial installation with a newer patch package.
+
+## Packaged installation and live onboarding
 
 This release introduces the one-command installation flow. It is an early self-hosted release for a single trusted server owner; live VPS acceptance and broader platform hardening remain necessary before relying on it for production workloads.
 
