@@ -1,0 +1,38 @@
+{
+  "name": "drevanta-workspace",
+  "version": "0.1.0",
+  "private": true,
+  "engines": { "node": ">=24.0.0" },
+  "scripts": {
+    "dev": "next dev --hostname 0.0.0.0",
+    "build": "node scripts/build-console-enhancements.mjs && next build --webpack",
+    "typecheck": "tsc --noEmit",
+    "check:tokens": "node scripts/check-tokens.mjs",
+    "tokens": "node scripts/generate-tokens.mjs && node scripts/generate-unified-design.mjs",
+    "preserve:extract": "node scripts/extract-unified.mjs && node scripts/generate-unified-design.mjs",
+    "check:parity": "node scripts/check-unified-parity.mjs",
+    "check:export": "node scripts/check-export.mjs",
+    "parity:notes": "node scripts/write-parity-notes.mjs",
+    "check:domains": "node scripts/check-domain-views.mjs",
+    "check:console": "node scripts/check-console-review.mjs",
+    "control:start": "node server/main.mjs",
+    "control:test": "node --test server/test/*.test.mjs",
+    "control:cli": "node server/cli.mjs",
+    "control:mcp": "node server/mcp.mjs",
+    "check:platform-ui": "node scripts/check-platform-ui.mjs"
+  },
+  "dependencies": {
+    "next": "^16.0.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "lucide-react": "^0.468.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "typescript": "^5.9.0",
+    "jsdom": "26.1.0",
+    "parse5": "7.3.0"
+  }
+}

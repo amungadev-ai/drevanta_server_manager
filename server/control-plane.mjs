@@ -1,0 +1,417 @@
+import { randomUUID, randomBytes } from 'node:crypto';
+import { mkdir, writeFile, readFile, readdir, lstat, realpath, unlink, rm, rename } from 'node:fs/promises';
+import { join, resolve, sep } from 'node:path';
+import { gunzipSync } from 'node:zlib';
+import { Store } from './store.mjs';
+import { Problem, ensure, label, databaseName, relativePath, allow, owner, issueCredential, publicCredential, passwordHash, passwordMatches, newSecret, digest, SCOPES, githubRepository, sshPublicKey } from './security.mjs';
+import { inspectZip, extractZip, createZip, projectEntries, SOURCE_LIMITS } from './archive.mjs';
+import { GitHubIntegration } from './github.mjs';
+
+const now = () => new Date().toISOString();
+const terminal = new Set(['succeeded', 'failed', 'canceled', 'blocked', 'recovery_required']);
+const envName = value => ensure(/^[_A-Za-z][_A-Za-z0-9]{0,99}$/.test(value || ''), 'Enter a valid environment variable name.');
+const result = (body, status = 200) => ({ body, status });
+export class ControlPlane {
+  constructor(options) {
+    this.options = options; this.store = new Store(options.directory); this.driver = options.driver; this.running = new Map();
+    this.github = new GitHubIntegration(this.store, options);
+    for (const operation of this.store.list('operation').filter(item => item.state === 'running')) this.store.put('operation', { ...operation, state: 'recovery_required', finishedAt: now(), error: 'The worker restarted during execution. Inspect the observed resources before retrying.' });
+  }
+  async initialize(username, password) {
+    if (this.store.get('owner', 'owner')) return;
+    ensure(password, 'Set DREVANTA_OWNER_PASSWORD for the first start. It is not needed after the owner is created.');
+    this.store.put('owner', { id: 'owner', username: label(username || 'admin', 50), passwordHash: await passwordHash(password) });
+  }
+  async login(username, password) {
+    const account = this.store.get('owner', 'owner');
+    ensure(account && username === account.username && await passwordMatches(password, account.passwordHash), 'Incorrect username or password.', 401, 'authentication_required');
+    const token = newSecret('dv_session'), credential = this.store.create('credential', { name: 'Owner session', owner: true, scopes: [], projectIds: [], hash: digest(token), kind: 'session', suffix: token.slice(-6), expiresAt: new Date(Date.now() + 8 * 3600_000).toISOString(), revokedAt: null });
+    this.store.audit(credential, 'session.login', credential.id); return { token, expiresAt: credential.expiresAt, username: account.username };
+  }
+  resource(actor, kind, id, scope) { const item = this.store.get(kind, id); ensure(item, 'Resource not found.', 404); allow(actor, scope, item.projectId || (kind === 'project' ? item.id : null)); return item; }
+  visible(actor, kind, scope) { ensure(actor.owner || actor.scopes.includes(scope), `Permission required: ${scope}.`, 403); return this.store.list(kind).filter(item => actor.owner || actor.projectIds.includes(item.projectId || item.id)); }
+  safeApplication(app) { return { ...app, env: app.env.map(entry => ({ key: entry.key, configured: true })), workspacePath: this.workspace(app.id) }; }
+  safeDatabase(db) { const { passwordRef, caRef, ...safe } = db; return safe; }
+  workspace(appId) { return join(this.store.directory, 'projects', appId); }
+  async filePath(appId, value) {
+    const root = this.workspace(appId); await mkdir(root, { recursive: true, mode: 0o700 });
+    const path = relativePath(value), target = resolve(root, path); ensure(target === root || target.startsWith(root + sep), 'Path leaves the application workspace.');
+    let position = root;
+    for (const part of path.split('/').filter(part => part !== '.')) {
+      ensure(!['.git', '.ssh', 'node_modules', '.env'].includes(part) && !/^\.env\.(?!example$|sample$)/.test(part), 'Use Environment for secrets; repository and system internals are not editable here.');
+      position = join(position, part);
+      try { ensure(!(await lstat(position)).isSymbolicLink(), 'Symbolic links are not allowed in managed project paths.'); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    }
+    return target;
+  }
+  async source(actor, appId, bytes, kind = 'zip', extra = {}) {
+    const app = this.resource(actor, 'application', appId, 'sources:write');
+    return this.persistSource(app, bytes, kind, extra);
+  }
+  async persistSource(app, bytes, kind, extra = {}) {
+    const archive = extra.inspected || inspectZip(bytes), id = `source_${randomUUID()}`;
+    const directory = join(this.store.directory, 'sources', id); await extractZip(archive, directory);
+    const source = this.store.put('source', { id, appId: app.id, projectId: app.projectId, kind, sha256: archive.sha256, bytes: bytes.length, files: archive.entries.length, directory, createdAt: now(), ...(extra.commit ? { commit: extra.commit, repository: extra.repository } : {}) });
+    const { directory: hidden, ...safe } = source; return safe;
+  }
+  safeSource(source) { const { directory, ...safe } = source; return safe; }
+  enqueue(actor, type, resource, input, key, permission) {
+    allow(actor, permission, resource.projectId);
+    ensure(key && /^[\w.:/-]{8,160}$/.test(key), 'Provide a unique Idempotency-Key header of 8–160 characters.', 428, 'idempotency_required');
+    const fingerprint = digest(JSON.stringify({ type, id: resource.id, input }));
+    return this.store.transaction(() => {
+      const previous = this.store.db.prepare('SELECT * FROM idempotency WHERE actor=? AND key=?').get(actor.id, key);
+      if (previous) { ensure(previous.digest === fingerprint, 'That idempotency key was already used for different input.', 409, 'idempotency_conflict'); return this.store.get('operation', previous.operation_id); }
+      const job = this.store.create('operation', { type, resourceId: resource.id, projectId: resource.projectId, actorId: actor.id, permission, input, state: 'queued', logs: [], requestedAt: now() });
+      this.store.db.prepare('INSERT INTO idempotency(actor,key,digest,operation_id) VALUES(?,?,?,?)').run(actor.id, key, fingerprint, job.id);
+      this.store.audit(actor, type, resource.id); return job;
+    });
+  }
+  log(jobId, message) { const job = this.store.get('operation', jobId); if (job) this.store.put('operation', { ...job, logs: [...job.logs.slice(-399), { at: now(), message: this.store.redact(message) }] }); }
+  async runNext() {
+    if (this.running.size) return false;
+    const job = this.store.list('operation').find(item => item.state === 'queued'); if (!job) return false;
+    const controller = new AbortController(); let deploymentSource; this.running.set(job.id, controller);
+    this.store.put('operation', { ...job, state: 'running', startedAt: now() });
+    try {
+      const actor = this.store.get('credential', job.actorId);
+      ensure(actor && !actor.revokedAt && Date.parse(actor.expiresAt) > Date.now(), 'The credential was revoked or expired before this operation started.', 403);
+      allow(actor, job.permission, job.projectId);
+      const app = this.store.get('application', job.resourceId), database = this.store.get('database', job.resourceId);
+      if (app && job.input.expectedRevision !== undefined) ensure(app.configRevision === job.input.expectedRevision, 'Application configuration changed after this operation was queued. Review and submit again.', 409, 'stale_revision');
+      const log = message => this.log(job.id, message), context = { job, app, database, store: this.store, signal: controller.signal, log, options: this.options };
+      if (job.type === 'ai.run') {
+        ensure(this.options.ai, 'The AI provider adapter is not enabled.', 503);
+        const response = await this.options.ai.handle(this, actor, 'POST', 'runs', null, { projectId: job.projectId, provider: job.input.provider, applicationId: job.input.applicationId, prompt: this.store.reveal(job.input.promptRef) }, { executing: true, signal: controller.signal });
+        this.finish(job, 'succeeded', response.body);
+      } else if (job.type === 'deployment.create') {
+        let source = this.store.get('source', job.input.sourceId);
+        if (job.input.githubCommit || (!source && app.source?.kind === 'github')) {
+          log('Fetching the exact authorized GitHub revision.');
+          const archive = await this.github.archive(app.source.repository, job.input.githubCommit || app.source.branch);
+          const saved = await this.persistSource(app, archive.bytes, 'github', archive); source = this.store.get('source', saved.id);
+        }
+        ensure(source && source.appId === app.id, 'Choose a source snapshot for this application.', 409);
+        deploymentSource = source;
+        const root = resolve(source.directory, app.rootDirectory); ensure(root === source.directory || root.startsWith(source.directory + sep), 'Invalid application root.');
+        ensure((await lstat(root)).isDirectory(), 'The selected project root is not a directory.');
+        for (const binding of app.bindings) { const dependency = this.store.get(binding.kind, binding.resourceId); ensure(dependency?.state === 'ready', 'A connected database or storage resource is not ready.', 409, 'dependency_not_ready'); }
+        ensure(this.driver?.deploy, 'The VPS execution adapter is not enabled. Configure the host worker before deploying.', 503, 'host_not_configured');
+        if (source.kind === 'github') await this.feedback(source, 'pending', 'Deployment in progress', log);
+        const release = await this.driver.deploy({ ...context, source, root, environment: this.environment(app) });
+        if (!release.publicationCommitted) controller.signal.throwIfAborted();
+        const record = this.store.create('release', { appId: app.id, projectId: app.projectId, sourceId: source.id, configRevision: app.configRevision, configuration: { env: app.env, bindings: app.bindings, port: app.port, startCommand: app.startCommand, rootDirectory: app.rootDirectory }, ...release });
+        const current = this.store.get('application', app.id); this.store.put('application', { ...current, activeReleaseId: record.id, observedState: 'running', lastDeploymentAt: now() });
+        await this.driver.retirePrevious?.({ ...context, release });
+        if (source.kind === 'github') await this.feedback(source, 'success', 'Verified release is serving', log);
+        this.finish(job, 'succeeded', { releaseId: record.id, sourceId: source.id, url: release.url });
+      } else if (job.type === 'application.restart' || job.type === 'application.stop') {
+        ensure(this.driver?.lifecycle, 'The host execution adapter is not enabled.', 503, 'host_not_configured');
+        const observed = await this.driver.lifecycle(context);
+        this.store.put('application', { ...app, observedState: observed.state }); this.finish(job, 'succeeded', observed);
+      } else if (job.type === 'database.provision') {
+        ensure(this.driver?.database, 'The database host adapter is not enabled.', 503, 'host_not_configured');
+        let observed;
+        try { observed = await this.driver.database(context); } catch (error) { if (error.status !== 503) error.partial = true; throw error; }
+        this.store.put('database', { ...database, ...observed, state: 'ready' }); this.finish(job, 'succeeded', { databaseId: database.id });
+      } else if (job.type === 'database.import' || job.type === 'database.backup' || job.type === 'database.test') {
+        const action = job.type.split('.')[1]; ensure(this.driver?.[action], 'The database operation adapter is not enabled.', 503, 'host_not_configured');
+        const observed = await this.driver[action](context);
+        if (action === 'import') this.store.put('database', { ...database, hasData: true, lastImportAt: now() });
+        if (action === 'test') this.store.put('database', { ...database, state: 'ready', testedAt: now() });
+        this.finish(job, 'succeeded', observed);
+      } else if (job.type === 'storage.scan') {
+        ensure(this.driver?.scan, 'A malware scanner is not configured. The file remains quarantined.', 503, 'scanner_not_configured');
+        const object = this.store.get('object', job.resourceId), observed = await this.driver.scan({ ...context, object });
+        this.store.put('object', { ...object, state: observed.clean ? 'ready' : 'rejected', scannedAt: now() });
+        ensure(observed.clean, 'The uploaded file did not pass its scan.', 422); this.finish(job, 'succeeded', { objectId: object.id });
+      } else if (job.type === 'ssh.reconcile') {
+        ensure(this.driver?.ssh, 'The managed SSH account is not configured on this host.', 503, 'host_not_configured');
+        const observed = await this.driver.ssh(context); this.finish(job, 'succeeded', observed);
+      } else throw new Problem(400, 'Unsupported operation.');
+    } catch (error) {
+      const state = error.partial ? 'recovery_required' : controller.signal.aborted ? 'canceled' : error.status === 503 ? 'blocked' : 'failed';
+      this.log(job.id, error.message || 'Operation failed.'); this.finish(job, state, null, this.store.redact(error.message || 'Operation failed.'));
+      if (job.type === 'database.provision') { const db = this.store.get('database', job.resourceId); if (db) this.store.put('database', { ...db, state }); }
+      const source = deploymentSource || this.store.get('source', job.input.sourceId); if (source?.kind === 'github') await this.feedback(source, error.partial ? 'error' : 'failure', error.partial ? 'Publication needs administrator review' : 'Deployment did not publish a new release', message => this.log(job.id, message));
+    } finally { if (job.type === 'ai.run') this.store.forget(job.input.promptRef); this.running.delete(job.id); }
+    return true;
+  }
+  finish(job, state, outcome, error) {
+    const latest = this.store.get('operation', job.id); this.store.put('operation', { ...latest, state, ...(outcome ? { result: outcome } : {}), ...(error ? { error } : {}), finishedAt: now() });
+    this.store.audit({ id: job.actorId }, job.type, job.resourceId, state);
+  }
+  async feedback(source, state, description, log) { try { await this.github.status(source.repository, source.commit, state, description, this.options.publicURL ? `${this.options.publicURL}/#deployments` : null); } catch (error) { log('GitHub status delivery failed: ' + error.message); } }
+  environment(app) {
+    const env = Object.fromEntries(app.env.map(entry => [entry.key, this.store.reveal(entry.secretRef)]));
+    for (const binding of app.bindings) {
+      const resource = this.store.get(binding.kind, binding.resourceId); if (!resource) continue;
+      if (binding.kind === 'database') {
+        const protocol = resource.engine === 'mysql' ? 'mysql' : 'postgresql';
+        const host = resource.host || `drevanta-${resource.engine}`, password = this.store.reveal(resource.passwordRef), port = resource.port || (resource.engine === 'mysql' ? 3306 : 5432), ssl = resource.external ? { rejectUnauthorized: true, ...(resource.caRef ? { ca: this.store.reveal(resource.caRef) } : {}) } : undefined;
+        env[binding.variable] = `${protocol}://${encodeURIComponent(resource.username)}:${encodeURIComponent(password)}@${host.includes(':') ? '[' + host + ']' : host}:${port}/${resource.database}${resource.external && resource.engine === 'postgres' ? '?sslmode=verify-full' : ''}`;
+        env[binding.variable + '_CONFIG'] = JSON.stringify({ host, port, database: resource.database, user: resource.username, password, ...(ssl ? { ssl } : {}) });
+      } else if (binding.kind === 'bucket') {
+        env[binding.variable] = this.store.reveal(binding.credentialRef);
+        ensure(this.options.publicURL?.startsWith('https://'), 'A storage-bound backend needs the control plane’s reachable HTTPS address. Configure DREVANTA_PUBLIC_URL before deploying this binding.', 409, 'storage_endpoint_required');
+        env[binding.variable + '_URL'] = `${this.options.publicURL}/api/v1/storage/${resource.id}/objects`;
+      }
+    }
+    return env;
+  }
+  async webhook(bytes, headers) {
+    this.github.verify(bytes, headers['x-hub-signature-256']); const delivery = headers['x-github-delivery'];
+    ensure(typeof delivery === 'string' && /^[a-zA-Z0-9-]{1,120}$/.test(delivery), 'Missing GitHub delivery identifier.');
+    const previous = this.store.db.prepare('SELECT * FROM deliveries WHERE id=?').get(delivery), hash = digest(bytes);
+    if (previous) { ensure(previous.digest === hash, 'Delivery identifier reused for another payload.', 409); return JSON.parse(previous.result); }
+    const payload = JSON.parse(bytes.toString()), config = this.github.config();
+    ensure(String(payload.installation?.id) === config.installationId, 'The event belongs to another GitHub installation.', 403);
+    const jobs = [];
+    if (headers['x-github-event'] === 'installation' && ['deleted', 'suspend'].includes(payload.action)) {
+      this.store.put('integration', { ...config, status: 'disconnected' });
+      for (const actor of this.store.list('credential').filter(item => item.kind === 'github')) this.store.put('credential', { ...actor, revokedAt: now() });
+    }
+    if (headers['x-github-event'] === 'push' && !payload.deleted) {
+      ensure(config.status !== 'disconnected', 'The GitHub App installation is disconnected. Reconnect and test it before accepting deployments.', 403);
+      ensure(/^[a-f0-9]{40}$/.test(payload.after || ''), 'Missing exact GitHub commit.');
+      for (const app of this.store.list('application').filter(item => item.source?.kind === 'github' && item.source.autoDeploy && item.source.repository === payload.repository?.full_name && payload.ref === `refs/heads/${item.source.branch}`)) {
+        let actor = this.store.get('credential', `github_${app.id}`);
+        if (!actor || actor.revokedAt) actor = this.store.put('credential', { id: `github_${app.id}`, kind: 'github', owner: false, scopes: ['apps:read', 'sources:write', 'deployments:write'], projectIds: [app.projectId], expiresAt: '2099-01-01T00:00:00.000Z', hash: digest(randomBytes(32)), revokedAt: null });
+        for (const pending of this.store.list('operation').filter(item => item.resourceId === app.id && item.state === 'queued' && item.type === 'deployment.create' && item.input.githubCommit)) this.finish(pending, 'canceled', { reason: 'Superseded by a newer GitHub push.' });
+        jobs.push(this.enqueue(actor, 'deployment.create', app, { githubCommit: payload.after, expectedRevision: app.configRevision }, `github:${delivery}:${app.id}`, 'deployments:write').id);
+      }
+    }
+    const response = { accepted: true, operationIds: jobs };
+    this.store.db.prepare('INSERT INTO deliveries(id,digest,result) VALUES(?,?,?)').run(delivery, hash, JSON.stringify(response)); return response;
+  }
+  async handle(actor, method, path, input = {}, context = {}) {
+    const create = method === 'POST' && (['/projects', '/applications', '/databases', '/storage', '/ai/runs'].includes(path) || /^\/applications\/[^/]+\/(?:sources(?:\/folder)?|files\/archive)$/.test(path) || /^\/storage\/[^/]+\/objects$/.test(path));
+    if (!create) return this.dispatch(actor, method, path, input, context);
+    const key = context.idempotencyKey;
+    ensure(key && /^[\w.:/-]{8,160}$/.test(key), 'Provide an Idempotency-Key header of 8–160 characters.', 428, 'idempotency_required');
+    const id = digest(actor.id + ':' + key), fingerprint = digest(JSON.stringify({ method, path, input, ...(context.raw ? { raw: digest(context.raw) } : {}), ...(context.query?.size ? { query: context.query.toString() } : {}) })), previous = this.store.get('request', id);
+    if (previous) {
+      ensure(previous.fingerprint === fingerprint, 'That request key was already used for different input.', 409, 'idempotency_conflict');
+      if (previous.response) return previous.response;
+      if (previous.error) throw new Problem(previous.error.status, previous.error.message, previous.error.code);
+      throw new Problem(409, 'The original request is still pending or needs recovery. Inspect existing resources before submitting a new request.', 'request_pending');
+    }
+    this.store.put('request', { id, fingerprint, state: 'pending', at: now() });
+    try { const response = await this.dispatch(actor, method, path, input, context); this.store.put('request', { id, fingerprint, state: 'complete', response }); return response; }
+    catch (error) { this.store.put('request', { id, fingerprint, state: 'failed', error: { status: error.status || 500, message: this.store.redact(error.message), code: error.code || 'request_failed' } }); throw error; }
+  }
+  async dispatch(actor, method, path, input = {}, context = {}) {
+    const parts = path.split('/').filter(Boolean), [collection, id, action, detail] = parts, key = context.idempotencyKey;
+    if (collection === 'session') {
+      if (method === 'GET') return result({ owner: !!actor.owner, scopes: actor.owner ? SCOPES : actor.scopes, projectIds: actor.projectIds, expiresAt: actor.expiresAt });
+      if (method === 'DELETE') { this.store.put('credential', { ...actor, revokedAt: now() }); return result({ signedOut: true }); }
+    }
+    if (collection === 'projects') {
+      if (method === 'GET') return result(this.visible(actor, 'project', 'apps:read'));
+      owner(actor);
+      if (method === 'POST') { const record = this.store.create('project', { name: label(input.name), aiPolicy: { allowDeploy: false } }); this.store.audit(actor, 'project.create', record.id); return result(record, 201); }
+      if (method === 'PATCH') { const project = this.store.get('project', id); ensure(project, 'Project not found.', 404); const updated = this.store.put('project', { ...project, ...(input.name ? { name: label(input.name) } : {}), ...(input.aiPolicy ? { aiPolicy: { allowDeploy: input.aiPolicy.allowDeploy === true } } : {}) }); this.store.audit(actor, 'project.configure', id); return result(updated); }
+    }
+    if (collection === 'tokens') {
+      owner(actor);
+      if (method === 'GET') return result(this.store.list('credential').filter(value => value.kind === 'agent').map(publicCredential));
+      if (method === 'POST') return result(issueCredential(this.store, actor, input), 201);
+      if (method === 'DELETE') { const token = this.store.get('credential', id); ensure(token?.kind === 'agent', 'Token not found.', 404); this.store.put('credential', { ...token, revokedAt: now() }); this.store.audit(actor, 'credential.revoke', id); return result({ revoked: true }); }
+    }
+    if (collection === 'audit' && method === 'GET') { owner(actor); return result(this.store.audits()); }
+    if (collection === 'applications') {
+      if (!id && method === 'GET') return result(this.visible(actor, 'application', 'apps:read').map(app => this.safeApplication(app)));
+      if (!id && method === 'POST') {
+        this.resource(actor, 'project', input.projectId, 'apps:write');
+        ensure(this.store.list('application').filter(app => app.projectId === input.projectId).length < 50, 'This project has reached its application limit.', 409);
+        const app = this.store.create('application', { projectId: input.projectId, name: label(input.name, 63), framework: 'node', rootDirectory: '.', port: 3000, buildCommand: '', startCommand: 'npm start', source: { kind: 'zip' }, env: [], bindings: [], configRevision: 1, observedState: 'draft', activeReleaseId: null });
+        await mkdir(this.workspace(app.id), { recursive: true, mode: 0o700 }); this.store.audit(actor, 'application.create', app.id); return result(this.safeApplication(app), 201);
+      }
+      const readScope = ['sources', 'files', 'logs'].includes(action) ? action === 'files' ? 'files:read' : action === 'logs' ? 'logs:read' : 'apps:read' : 'apps:read';
+      const app = this.resource(actor, 'application', id, method === 'GET' ? readScope : action === 'sources' ? 'sources:write' : action === 'files' ? 'files:write' : action === 'deployments' || ['restart', 'stop'].includes(action) ? 'deployments:write' : 'apps:write');
+      if (!action && method === 'GET') return result(this.safeApplication(app));
+      if (!action && method === 'PATCH') {
+        ensure(input.expectedRevision === app.configRevision, 'The application changed. Refresh before saving.', 409, 'stale_revision');
+        const fields = {};
+        if (input.name !== undefined) fields.name = label(input.name, 63);
+        if (input.rootDirectory !== undefined) fields.rootDirectory = relativePath(input.rootDirectory);
+        if (input.publishDirectory !== undefined) fields.publishDirectory = relativePath(input.publishDirectory);
+        if (input.healthPath !== undefined) { ensure(typeof input.healthPath === 'string' && /^\/(?!\/)[^\r\n\0]{0,250}$/.test(input.healthPath), 'Enter a local HTTP health path.'); fields.healthPath = input.healthPath; }
+        if (input.hostname !== undefined) { ensure(!input.hostname || /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(input.hostname), 'Enter a valid hostname.'); ensure(!app.activeReleaseId || !app.hostname || input.hostname === app.hostname, 'A serving hostname cannot be removed or renamed until its existing route is migrated by the administrator.', 409, 'route_migration_required'); fields.hostname = input.hostname || null; }
+        if (input.port !== undefined) { ensure(Number.isInteger(input.port) && input.port >= 1024 && input.port <= 65535, 'Choose an application port between 1024 and 65535.'); fields.port = input.port; }
+        if (input.framework !== undefined) { ensure(['node', 'static', 'php'].includes(input.framework), 'Choose a supported runtime.'); fields.framework = input.framework; }
+        if (input.buildEnvironment !== undefined) {
+          ensure(input.buildEnvironment && typeof input.buildEnvironment === 'object' && !Array.isArray(input.buildEnvironment) && Object.keys(input.buildEnvironment).length <= 30, 'Provide up to 30 public build variables.');
+          for (const [key, value] of Object.entries(input.buildEnvironment)) { ensure(/^(?:NEXT_PUBLIC_|VITE_|PUBLIC_|REACT_APP_)[A-Z0-9_]+$/.test(key) && typeof value === 'string' && value.length <= 4096 && !/[\r\n\0]/.test(value), 'Build variables must have a public prefix and contain a single line. Keep secrets in Environment.'); }
+          fields.buildEnvironment = input.buildEnvironment;
+        }
+        for (const field of ['buildCommand', 'startCommand']) if (input[field] !== undefined) { ensure(typeof input[field] === 'string' && input[field].length <= 500 && !input[field].includes('\0'), 'Invalid application command.'); fields[field] = input[field]; }
+        if (input.source) { ensure(['github', 'zip', 'folder'].includes(input.source.kind), 'Choose GitHub, ZIP or File Manager.'); fields.source = input.source.kind === 'github' ? { kind: 'github', repository: githubRepository(input.source.repository), branch: label(input.source.branch || 'main', 200), autoDeploy: input.source.autoDeploy === true } : { kind: input.source.kind }; }
+        const updated = this.store.put('application', { ...app, ...fields, configRevision: app.configRevision + 1 }); this.store.audit(actor, 'application.configure', id); return result(this.safeApplication(updated));
+      }
+      if (action === 'environment' && method === 'PUT') {
+        ensure(input.expectedRevision === app.configRevision, 'Refresh the application before changing its environment.', 409);
+        envName(input.key); ensure(!['DREVANTA_MASTER_KEY', 'DREVANTA_OWNER_PASSWORD'].includes(input.key), 'That variable is reserved.');
+        ensure(!app.bindings.some(binding => [binding.variable, binding.variable + '_CONFIG', binding.variable + '_URL'].includes(input.key)), 'This variable is supplied by a resource binding. Choose a different name.', 409);
+        const existing = app.env.find(entry => entry.key === input.key); const env = app.env.filter(entry => entry.key !== input.key);
+        if (!input.remove) { ensure(typeof input.value === 'string' && input.value.length <= 16000, 'Enter a value of at most 16,000 characters.'); env.push({ key: input.key, secretRef: this.store.secret(input.value) }); }
+        const updated = this.store.put('application', { ...app, env, configRevision: app.configRevision + 1 }); this.store.audit(actor, 'application.environment', id); return result(this.safeApplication(updated));
+      }
+      if (action === 'bindings' && method === 'POST') {
+        ensure(['database', 'bucket'].includes(input.kind), 'Choose a database or private storage resource.');
+        const dependency = this.resource(actor, input.kind, input.resourceId, input.kind === 'database' ? 'databases:read' : 'storage:read'); ensure(dependency.projectId === app.projectId, 'Resources must belong to the same project.', 403);
+        const variable = input.variable || (input.kind === 'database' ? 'DATABASE_URL' : 'DREVANTA_MEDIA_TOKEN'); envName(variable);
+        ensure(!app.env.some(entry => [variable, variable + '_CONFIG', variable + '_URL'].includes(entry.key)), 'Remove colliding manual environment values before binding this variable.', 409);
+        const old = app.bindings.find(item => item.variable === variable);
+        if (old?.kind === input.kind && old.resourceId === dependency.id && input.rotate !== true) return result(this.safeApplication(app));
+        const binding = { kind: input.kind, resourceId: dependency.id, variable };
+        if (input.kind === 'bucket') {
+          const token = newSecret('dv_media'); binding.credentialRef = this.store.secret(token);
+          const credential = this.store.create('mediaCredential', { hash: digest(token), appId: app.id, projectId: app.projectId, bucketId: dependency.id, revokedAt: null }); binding.credentialId = credential.id;
+        }
+        const updated = this.store.put('application', { ...app, bindings: [...app.bindings.filter(item => item.variable !== variable), binding], configRevision: app.configRevision + 1 }); this.store.audit(actor, 'application.bind', id);
+        return result(this.safeApplication(updated), 201);
+      }
+      if (action === 'sources' && method === 'GET') return result(this.store.list('source').filter(item => item.appId === id).map(item => this.safeSource(item)));
+      if (action === 'sources' && method === 'POST') {
+        let bytes = context.raw;
+        if (detail === 'folder') { const path = await this.filePath(id, input.path || '.'); bytes = createZip(await projectEntries(path)); }
+        ensure(Buffer.isBuffer(bytes), 'Upload a source ZIP.', 400);
+        return result(await this.source(actor, id, bytes, detail === 'folder' ? 'folder' : 'zip'), 201);
+      }
+      if (action === 'files') {
+        const path = await this.filePath(id, input.path || context.query?.get('path') || '.');
+        if (method === 'POST' && detail === 'archive') {
+          ensure(Buffer.isBuffer(context.raw) && context.raw.length, 'Upload a project ZIP.');
+          ensure(path !== this.workspace(id), 'Extract into a new subfolder.');
+          try { await lstat(path); throw new Problem(409, 'The extraction folder already exists. Choose a new folder.'); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+          const archive = inspectZip(context.raw); try { await extractZip(archive, path); } catch (error) { await rm(path, { recursive: true, force: true }); throw error; }
+          this.store.audit(actor, 'project.archive.extract', id); return result({ path: input.path || context.query.get('path'), files: archive.entries.length, deployRequired: true }, 201);
+        }
+        if (method === 'GET') {
+          const stat = await lstat(path);
+          if (stat.isDirectory()) { const entries = []; for (const entry of await readdir(path, { withFileTypes: true })) if (!entry.isSymbolicLink() && entry.name !== '.env' && !entry.name.startsWith('.env.')) entries.push({ name: entry.name, kind: entry.isDirectory() ? 'directory' : 'file' }); return result({ path: input.path || context.query?.get('path') || '.', entries }); }
+          ensure(stat.isFile() && stat.size <= 1024 * 1024, 'Only text files up to 1 MiB can be edited here.'); const bytes = await readFile(path); ensure(!bytes.includes(0), 'Use source upload for binary files.'); return result({ content: bytes.toString('utf8') });
+        }
+        if (method === 'PUT') { ensure(path !== this.workspace(id), 'Choose a file or subfolder.'); await mkdir(resolve(path, '..'), { recursive: true, mode: 0o700 }); if (input.directory) await mkdir(path, { recursive: true, mode: 0o700 }); else { ensure(typeof input.content === 'string' && Buffer.byteLength(input.content) <= 1024 * 1024, 'Enter text up to 1 MiB.'); await writeFile(path, input.content, { mode: 0o600 }); } this.store.audit(actor, 'project.file.write', id); return result({ saved: true, deployRequired: true }); }
+        if (method === 'DELETE') { ensure(path !== this.workspace(id), 'The application workspace itself cannot be removed.'); const trash = join(this.store.directory, 'trash', randomUUID()); await mkdir(resolve(trash, '..'), { recursive: true, mode: 0o700 }); await rename(path, trash); this.store.audit(actor, 'project.file.trash', id); return result({ removed: true, retainedInTrash: true, deployRequired: true }); }
+      }
+      if (action === 'deployments' && method === 'GET') return result(this.store.list('operation').filter(item => item.resourceId === id && item.type === 'deployment.create'));
+      if (action === 'logs' && method === 'GET') return result(this.store.list('operation').filter(item => item.resourceId === id).flatMap(item => item.logs.map(line => ({ operationId: item.id, ...line }))).slice(-400));
+      if (action === 'deployments' && method === 'POST') {
+        ensure(input.expectedRevision === app.configRevision, 'Refresh the application and provide its current expectedRevision.', 409, 'stale_revision');
+        const source = input.sourceId && this.store.get('source', input.sourceId); ensure(source?.appId === id || (!input.sourceId && app.source.kind === 'github'), 'Choose an existing source snapshot or configured GitHub source.');
+        return result(this.enqueue(actor, 'deployment.create', app, { ...(source ? { sourceId: source.id } : {}), expectedRevision: app.configRevision }, key, 'deployments:write'), 202);
+      }
+      if (['restart', 'stop'].includes(action) && method === 'POST') return result(this.enqueue(actor, `application.${action}`, app, { expectedRevision: app.configRevision }, key, 'deployments:write'), 202);
+    }
+    if (collection === 'databases') {
+      if (!id && method === 'GET') return result(this.visible(actor, 'database', 'databases:read').map(db => this.safeDatabase(db)));
+      if (!id && method === 'POST') {
+        this.resource(actor, 'project', input.projectId, 'databases:write'); ensure(['mysql', 'postgres'].includes(input.engine), 'Choose MySQL or PostgreSQL.');
+        const name = databaseName(input.database); ensure(!this.store.list('database').some(db => !db.external && db.engine === input.engine && db.database === name), 'That managed database name is already in use.', 409);
+        const external = input.external === true; if (external) owner(actor);
+        const password = external ? input.password : newSecret('db'); ensure(typeof password === 'string' && password.length >= 1 && password.length <= 200, 'Enter the external database password.');
+        const database = this.store.create('database', { projectId: input.projectId, engine: input.engine, database: name, username: external ? label(input.username, 100) : `u_${randomBytes(10).toString('hex')}`, passwordRef: this.store.secret(password), external, ...(external ? { host: label(input.host, 253), port: Number(input.port || (input.engine === 'mysql' ? 3306 : 5432)), ...(input.ca ? { caRef: this.store.secret(input.ca) } : {}) } : {}), state: external ? 'unverified' : 'pending', hasData: external });
+        const job = this.enqueue(actor, external ? 'database.test' : 'database.provision', database, {}, key, 'databases:write'); return result({ database: this.safeDatabase(database), operation: job }, 202);
+      }
+      const database = this.resource(actor, 'database', id, method === 'GET' ? 'databases:read' : 'databases:write');
+      if (!action && method === 'GET') return result(this.safeDatabase(database));
+      if (action === 'test' && method === 'POST') return result(this.enqueue(actor, 'database.test', database, {}, key, 'databases:write'), 202);
+      if (action === 'backups' && method === 'POST') { ensure(!database.external, 'Back up an external database using its hosting provider first.'); return result(this.enqueue(actor, 'database.backup', database, {}, key, 'databases:write'), 202); }
+      if (action === 'imports' && method === 'POST') {
+        ensure(!database.external && database.state === 'ready', 'Choose a ready database managed by Drevanta.', 409);
+        ensure(key && /^[\w.:/-]{8,160}$/.test(key), 'Provide an Idempotency-Key header of 8–160 characters.', 428, 'idempotency_required');
+        let bytes = context.raw; ensure(bytes?.length, 'Upload an SQL dump.'); if (bytes[0] === 0x1f && bytes[1] === 0x8b) { try { bytes = gunzipSync(bytes, { maxOutputLength: 100 * 1024 * 1024 }); } catch { throw new Problem(400, 'The compressed SQL dump is corrupt or exceeds 100 MiB.'); } }
+        ensure(bytes.length <= 100 * 1024 * 1024 && !bytes.includes(0), 'Upload a text SQL dump of at most 100 MiB.');
+        const sql = bytes.toString('utf8');
+        ensure(!/^\s*\\(?!\.$|N(?:\t|$)|(?:un)?restrict [a-zA-Z0-9]+$)/m.test(sql) && !/^\s*(system|source|tee|pager)\s/im.test(sql), 'Client-side commands are not accepted in SQL imports. Export a database-only SQL dump.');
+        ensure(!/\b(?:CREATE\s+USER|ALTER\s+USER|GRANT\s|REVOKE\s|INTO\s+OUTFILE|INSTALL\s+PLUGIN|LOAD\s+DATA\s+LOCAL)\b/i.test(sql), 'Remove server accounts, global grants and filesystem commands from the dump.');
+        const sha256 = digest(bytes), prior = this.store.db.prepare('SELECT operation_id FROM idempotency WHERE actor=? AND key=?').get(actor.id, key);
+        if (prior) { const operation = this.store.get('operation', prior.operation_id); ensure(operation?.type === 'database.import' && operation.resourceId === id && operation.input.sha256 === sha256, 'That idempotency key was already used for different input.', 409, 'idempotency_conflict'); return result(operation, 202); }
+        const backupId = context.query?.get('backup'), backup = this.store.get('operation', backupId), overwriteAuthorized = !!(actor.owner && context.query?.get('confirm') === database.database && backup?.type === 'database.backup' && backup.resourceId === id && backup.state === 'succeeded');
+        if (database.hasData) ensure(overwriteAuthorized, 'Confirm the target database name and create a successful backup before importing into existing data.', 409);
+        const artifactId = `import_${randomUUID()}`, path = join(this.store.directory, 'imports', artifactId + '.sql'); await mkdir(resolve(path, '..'), { recursive: true, mode: 0o700 }); await writeFile(path, bytes, { mode: 0o600, flag: 'wx' });
+        return result(this.enqueue(actor, 'database.import', database, { artifactId, sha256, overwriteAuthorized, ...(overwriteAuthorized ? { backupId } : {}) }, key, 'databases:write'), 202);
+      }
+    }
+    if (collection === 'storage') return this.storageRequest(actor, method, id, action, detail, input, { ...context, subaction: parts[4] });
+    if (collection === 'operations') {
+      if (!id && method === 'GET') return result(this.visible(actor, 'operation', 'jobs:read').slice(-100).reverse());
+      const job = this.resource(actor, 'operation', id, method === 'GET' ? 'jobs:read' : 'jobs:cancel');
+      if (method === 'GET') return result(job);
+      if (method === 'DELETE') { ensure(!terminal.has(job.state), 'This operation has already finished.', 409); this.store.audit(actor, 'operation.cancel', id); if (job.state === 'queued') this.finish(job, 'canceled', { reason: 'Canceled before execution.' }); else { this.running.get(id)?.abort(); this.store.put('operation', { ...job, cancelRequestedAt: now() }); } return result({ cancelRequested: true }); }
+    }
+    if (collection === 'integrations' && id === 'github') {
+      owner(actor);
+      if (method === 'GET' && !action) return result(this.github.publicConfig());
+      if (method === 'PUT') { const data = this.github.save(input); this.store.audit(actor, 'github.configure', 'github'); return result(data); }
+      if (method === 'POST' && action === 'test') return result(await this.github.test());
+      if (method === 'GET' && action === 'repositories') return result(await this.github.repositories());
+      if (method === 'GET' && action === 'branches') return result(await this.github.branches(context.query?.get('repository')));
+      if (method === 'POST' && action === 'manifest') return result(this.github.manifest(actor));
+    }
+    if (collection === 'ssh-keys') {
+      owner(actor);
+      if (method === 'GET') return result({ account: this.options.sshAccount || null, configured: !!this.options.sshHome, keys: this.store.list('sshKey').map(({ key: hidden, ...record }) => record) });
+      if (method === 'POST') { const parsed = sshPublicKey(input.publicKey); ensure(!this.store.list('sshKey').some(record => record.fingerprint === parsed.fingerprint && !record.revokedAt), 'This key is already registered.', 409); const record = this.store.create('sshKey', { name: label(input.name), ...parsed, revokedAt: null }); const job = this.enqueue(actor, 'ssh.reconcile', { id: 'ssh', projectId: null }, {}, key, 'apps:write'); this.store.audit(actor, 'ssh.key.add', record.id); return result({ key: { id: record.id, name: record.name, fingerprint: record.fingerprint }, operation: job }, 202); }
+      if (method === 'DELETE') { const record = this.store.get('sshKey', id); ensure(record, 'SSH key not found.', 404); this.store.put('sshKey', { ...record, revokedAt: now() }); this.store.audit(actor, 'ssh.key.revoke', id); return result(this.enqueue(actor, 'ssh.reconcile', { id: 'ssh', projectId: null }, {}, key, 'apps:write'), 202); }
+    }
+    if (collection === 'ai' && this.options.ai) return this.options.ai.handle(this, actor, method, id, action, input, context);
+    throw new Problem(404, 'API operation not found.');
+  }
+  async storageRequest(actor, method, bucketId, action, objectId, input, context) {
+    if (!bucketId && method === 'GET') return result(this.visible(actor, 'bucket', 'storage:read'));
+    if (!bucketId && method === 'POST') { this.resource(actor, 'project', input.projectId, 'storage:write'); const bucket = this.store.create('bucket', { projectId: input.projectId, name: label(input.name), purpose: ['photos', 'documents', 'general'].includes(input.purpose) ? input.purpose : 'general', state: 'ready', access: 'private' }); this.store.audit(actor, 'storage.create', bucket.id); return result(bucket, 201); }
+    let bucket;
+    if (actor.media) { bucket = this.store.get('bucket', bucketId); ensure(bucket && actor.bucketId === bucketId && !actor.revokedAt, 'This storage credential cannot access that bucket.', 403); }
+    else bucket = this.resource(actor, 'bucket', bucketId, method === 'GET' ? 'storage:read' : 'storage:write');
+    if (action === 'credentials') {
+      ensure(!actor.media, 'Use a project management credential to manage backend storage access.', 403);
+      if (method === 'GET') return result(this.store.list('mediaCredential').filter(item => item.bucketId === bucket.id).map(({ hash, ...safe }) => safe));
+      if (method === 'DELETE') { const credential = this.store.get('mediaCredential', objectId); ensure(credential?.bucketId === bucket.id, 'Storage credential not found.', 404); this.store.put('mediaCredential', { ...credential, revokedAt: now() }); this.store.audit(actor, 'storage.credential.revoke', credential.id); return result({ revoked: true }); }
+    }
+    if (action === 'grants') {
+      if (method === 'GET') return result(this.store.list('grant').filter(grant => grant.bucketId === bucket.id).map(({ hash, ...safe }) => safe));
+      if (method === 'POST') {
+        const object = this.store.get('object', input.objectId); ensure(object?.bucketId === bucket.id && object.state === 'ready', 'Choose a scanned file in this storage area.', 409);
+        const seconds = Number(input.seconds || 300); ensure(Number.isInteger(seconds) && seconds >= 30 && seconds <= 900, 'Access links must expire in 30–900 seconds.');
+        const token = newSecret('dv_download'), grant = this.store.create('grant', { bucketId: bucket.id, objectId: object.id, projectId: bucket.projectId, hash: digest(token), expiresAt: new Date(Date.now() + seconds * 1000).toISOString(), singleUse: input.singleUse !== false, consumedAt: null, revokedAt: null });
+        this.store.audit(actor, 'storage.grant.create', grant.id);
+        return result({ grant: { id: grant.id, expiresAt: grant.expiresAt, singleUse: grant.singleUse }, accessPath: `/api/v1/media/grants/${token}` }, 201);
+      }
+      if (method === 'DELETE') { const grant = this.store.get('grant', objectId); ensure(grant?.bucketId === bucket.id, 'Grant not found.', 404); this.store.put('grant', { ...grant, revokedAt: now() }); this.store.audit(actor, 'storage.grant.revoke', grant.id); return result({ revoked: true }); }
+    }
+    if (action === 'objects' && !objectId && method === 'GET') return result(this.store.list('object').filter(item => item.bucketId === bucket.id).map(({ path, ...safe }) => safe));
+    if (action === 'objects' && !objectId && method === 'POST') {
+      const bytes = context.raw; ensure(bytes?.length > 0 && bytes.length <= 20 * 1024 * 1024, 'Choose a file between 1 byte and 20 MiB.');
+      const type = bytes.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff])) ? 'image/jpeg' : bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) ? 'image/png' : bytes.subarray(0, 4).toString() === '%PDF' ? 'application/pdf' : bytes.subarray(0, 4).toString() === 'RIFF' && bytes.subarray(8, 12).toString() === 'WEBP' ? 'image/webp' : null;
+      ensure(type && (!context.contentType || context.contentType.split(';')[0] === type || context.contentType === 'application/octet-stream'), 'Only matching JPEG, PNG, WebP and PDF uploads are accepted.');
+      ensure(bucket.purpose !== 'photos' || type.startsWith('image/'), 'This bucket accepts photographs only.');
+      const name = label(context.filename || 'upload', 160), id = `object_${randomUUID()}`, path = join(this.store.directory, 'objects', id);
+      await mkdir(resolve(path, '..'), { recursive: true, mode: 0o700 }); await writeFile(path, bytes, { mode: 0o600, flag: 'wx' });
+      const object = this.store.put('object', { id, projectId: bucket.projectId, bucketId: bucket.id, name, type, bytes: bytes.length, sha256: digest(bytes), path, state: 'quarantined', createdAt: now() });
+      let scanningActor = actor;
+      if (actor.media) { scanningActor = this.store.get('credential', `scanner_${bucket.id}`) || this.store.put('credential', { id: `scanner_${bucket.id}`, kind: 'scanner', scopes: ['storage:write'], projectIds: [bucket.projectId], expiresAt: '2099-01-01T00:00:00.000Z', revokedAt: null }); }
+      const operation = this.enqueue(scanningActor, 'storage.scan', object, {}, `scan:${id}`, 'storage:write');
+      const { path: hidden, ...safe } = object; return result({ object: safe, operation }, 202);
+    }
+    if (action === 'objects' && objectId) {
+      const object = this.store.get('object', objectId); ensure(object?.bucketId === bucket.id, 'File not found.', 404);
+      if (method === 'POST' && context.subaction === 'scan') { ensure(!actor.media && object.state === 'quarantined', 'Use a project management credential to rescan a quarantined file.', 409); return result(this.enqueue(actor, 'storage.scan', object, {}, context.idempotencyKey, 'storage:write'), 202); }
+      if (method === 'GET') { ensure(object.state === 'ready', 'This file has not passed its required scan.', 423, 'file_quarantined'); this.store.audit(actor, 'storage.object.read', object.id); return { status: 200, file: object.path, type: object.type, filename: object.name }; }
+      if (method === 'DELETE') { ensure(!actor.media, 'Use a project management credential to remove a stored file.', 403); await unlink(object.path); this.store.remove('object', object.id); for (const grant of this.store.list('grant').filter(item => item.objectId === object.id)) this.store.remove('grant', grant.id); this.store.audit(actor, 'storage.object.delete', object.id); return result({ deleted: true }); }
+    }
+    throw new Problem(404, 'Storage operation not found.');
+  }
+  accessGrant(token) {
+    return this.store.transaction(() => {
+      const grant = this.store.list('grant').find(item => item.hash === digest(token));
+      ensure(grant && !grant.revokedAt && Date.parse(grant.expiresAt) > Date.now() && (!grant.singleUse || !grant.consumedAt), 'The access link is invalid, expired, consumed or revoked.', 403, 'grant_denied');
+      const object = this.store.get('object', grant.objectId); ensure(object?.state === 'ready', 'File unavailable.', 404);
+      if (grant.singleUse) this.store.put('grant', { ...grant, consumedAt: now() });
+      this.store.audit({ id: grant.id }, 'storage.grant.read', object.id); return { status: 200, file: object.path, type: object.type, filename: object.name };
+    });
+  }
+  close() { for (const controller of this.running.values()) controller.abort(); this.store.close(); }
+}

@@ -1,0 +1,2966 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Drevanta control API",
+    "version": "0.2.0",
+    "description": "Single-VPS control API. Host operations require explicitly enabled Docker/SSH/scanner adapters. A queued operation is not a successful deployment."
+  },
+  "servers": [
+    {
+      "url": "/api/v1"
+    }
+  ],
+  "security": [
+    {
+      "bearer": []
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "bearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  },
+  "paths": {
+    "/status": {
+      "get": {
+        "summary": "Control-plane capability status",
+        "operationId": "get_status",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "security": []
+      }
+    },
+    "/login": {
+      "post": {
+        "summary": "Create an eight-hour owner session",
+        "operationId": "post_login",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 160
+            },
+            "description": "Use a stable unique key for one intended operation. Required for resource creation and queued jobs."
+          }
+        ],
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/session": {
+      "get": {
+        "summary": "Inspect current authority",
+        "operationId": "get_session",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        }
+      },
+      "delete": {
+        "summary": "Revoke current session",
+        "operationId": "delete_session",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        }
+      }
+    },
+    "/projects": {
+      "get": {
+        "summary": "List permitted projects",
+        "operationId": "get_projects",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        }
+      },
+      "post": {
+        "summary": "Create a project (owner)",
+        "operationId": "post_projects",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 160
+            },
+            "description": "Use a stable unique key for one intended operation. Required for resource creation and queued jobs."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{id}": {
+      "patch": {
+        "summary": "Configure a project and standing AI policy (owner)",
+        "operationId": "patch_projects_id",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 160
+            },
+            "description": "Use a stable unique key for one intended operation. Required for resource creation and queued jobs."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tokens": {
+      "get": {
+        "summary": "List agent credential metadata (owner)",
+        "operationId": "get_tokens",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        }
+      },
+      "post": {
+        "summary": "Issue a scoped agent token once (owner)",
+        "operationId": "post_tokens",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 160
+            },
+            "description": "Use a stable unique key for one intended operation. Required for resource creation and queued jobs."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tokens/{id}": {
+      "delete": {
+        "summary": "Revoke an agent token (owner)",
+        "operationId": "delete_tokens_id",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/applications": {
+      "get": {
+        "summary": "List permitted applications",
+        "operationId": "get_applications",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        }
+      },
+      "post": {
+        "summary": "Create an application draft",
+        "operationId": "post_applications",
+        "responses": {
+          "200": {
+            "description": "Observed result"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Project, scope or origin denied"
+          },
+          "409": {
+            "description": "Stale input or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 160
+            }
+          }
+        ],
+        "x-required-scope": "apps:write",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "projectId": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "projectId",
+                  "name"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/applications/{id}": {
+      "get": {
+        "summary": "Read configuration metadata",
+        "operationId": "get_applications_id",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "patch": {
+        "summary": "Update configuration against its current revision",
+        "operationId": "patch_applications_id",
+        "responses": {
+          "200": {
+            "description": "Observed result"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Project, scope or origin denied"
+          },
+          "409": {
+            "description": "Stale input or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 160
+            }
+          }
+        ],
+        "x-required-scope": "apps:write",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "expectedRevision": {
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "framework": {
+                    "enum": [
+                      "node",
+                      "static",
+                      "php"
+                    ]
+                  },
+                  "rootDirectory": {
+                    "type": "string"
+                  },
+                  "publishDirectory": {
+                    "type": "string"
+                  },
+                  "healthPath": {
+                    "type": "string"
+                  },
+                  "hostname": {
+                    "type": "string"
+                  },
+                  "port": {
+                    "type": "integer",
+                    "minimum": 1024,
+                    "maximum": 65535
+                  },
+                  "buildCommand": {
+                    "type": "string"
+                  },
+                  "startCommand": {
+                    "type": "string"
+                  },
+                  "buildEnvironment": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  },
+                  "source": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "enum": [
+                          "github",
+                          "zip",
+                          "folder"
+                        ]
+                      },
+                      "repository": {
+                        "type": "string"
+                      },
+                      "branch": {
+                        "type": "string"
+                      },
+                      "autoDeploy": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "expectedRevision"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/applications/{id}/environment": {
+      "put": {
+        "summary": "Set or remove an encrypted environment value",
+        "operationId": "put_applications_id_environment",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 160
+            },
+            "description": "Use a stable unique key for one intended operation. Required for resource creation and queued jobs."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/applications/{id}/bindings": {
+      "post": {
+        "summary": "Bind a project database or bucket; rotate a bucket credential optionally",
+        "operationId": "post_applications_id_bindings",
+        "responses": {
+          "200": {
+            "description": "Observed result"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Project, scope or origin denied"
+          },
+          "409": {
+            "description": "Stale input or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 160
+            }
+          }
+        ],
+        "x-required-scope": "apps:write",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "database",
+                      "bucket"
+                    ]
+                  },
+                  "resourceId": {
+                    "type": "string"
+                  },
+                  "variable": {
+                    "type": "string"
+                  },
+                  "rotate": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "resourceId"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/applications/{id}/sources": {
+      "get": {
+        "summary": "List immutable source snapshots",
+        "operationId": "get_applications_id_sources",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "summary": "Upload a bounded immutable source ZIP",
+        "operationId": "post_applications_id_sources",
+        "responses": {
+          "200": {
+            "description": "Observed result"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Project, scope or origin denied"
+          },
+          "409": {
+            "description": "Stale input or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 160
+            }
+          }
+        ],
+        "x-required-scope": "sources:write",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/zip": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/applications/{id}/sources/folder": {
+      "post": {
+        "summary": "Snapshot a managed project folder",
+        "operationId": "post_applications_id_sources_folder",
+        "responses": {
+          "200": {
+            "description": "Observed result"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Project, scope or origin denied"
+          },
+          "409": {
+            "description": "Stale input or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 160
+            }
+          }
+        ],
+        "x-required-scope": "sources:write",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  }
+                },
+                "required": [],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/applications/{id}/files": {
+      "get": {
+        "summary": "List a directory or read a bounded text file",
+        "operationId": "get_applications_id_files",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "put": {
+        "summary": "Save a project file or create a folder",
+        "operationId": "put_applications_id_files",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 160
+            },
+            "description": "Use a stable unique key for one intended operation. Required for resource creation and queued jobs."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/applications/{id}/deployments": {
+      "get": {
+        "summary": "Read deployment history",
+        "operationId": "get_applications_id_deployments",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "summary": "Queue the exact reviewed source and configuration revision",
+        "operationId": "post_applications_id_deployments",
+        "responses": {
+          "202": {
+            "description": "Queued operation; observe its terminal state"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Project, scope or origin denied"
+          },
+          "409": {
+            "description": "Stale input or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 160
+            }
+          }
+        ],
+        "x-required-scope": "deployments:write",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "sourceId": {
+                    "type": "string"
+                  },
+                  "expectedRevision": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "expectedRevision"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/applications/{id}/logs": {
+      "get": {
+        "summary": "Read redacted operation logs",
+        "operationId": "get_applications_id_logs",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/applications/{id}/restart": {
+      "post": {
+        "summary": "Queue a runtime restart",
+        "operationId": "post_applications_id_restart",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 160
+            },
+            "description": "Use a stable unique key for one intended operation. Required for resource creation and queued jobs."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/applications/{id}/stop": {
+      "post": {
+        "summary": "Queue a runtime stop",
+        "operationId": "post_applications_id_stop",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 160
+            },
+            "description": "Use a stable unique key for one intended operation. Required for resource creation and queued jobs."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/databases": {
+      "get": {
+        "summary": "List managed and external database metadata",
+        "operationId": "get_databases",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        }
+      },
+      "post": {
+        "summary": "Create a managed database or configure an external database",
+        "operationId": "post_databases",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 160
+            },
+            "description": "Use a stable unique key for one intended operation. Required for resource creation and queued jobs."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/databases/{id}": {
+      "get": {
+        "summary": "Read a database",
+        "operationId": "get_databases_id",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/databases/{id}/test": {
+      "post": {
+        "summary": "Queue private or verified-TLS connectivity verification",
+        "operationId": "post_databases_id_test",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 160
+            },
+            "description": "Use a stable unique key for one intended operation. Required for resource creation and queued jobs."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/databases/{id}/backups": {
+      "post": {
+        "summary": "Queue a private SQL backup",
+        "operationId": "post_databases_id_backups",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 160
+            },
+            "description": "Use a stable unique key for one intended operation. Required for resource creation and queued jobs."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/databases/{id}/imports": {
+      "post": {
+        "summary": "Queue a target-scoped SQL import; actual target contents are checked",
+        "operationId": "post_databases_id_imports",
+        "responses": {
+          "202": {
+            "description": "Queued operation; observe its terminal state"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Project, scope or origin denied"
+          },
+          "409": {
+            "description": "Stale input or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 160
+            }
+          },
+          {
+            "in": "query",
+            "name": "confirm",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Required for nonempty targets; owner confirmation and successful matching backup"
+          },
+          {
+            "in": "query",
+            "name": "backup",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Required for nonempty targets; owner confirmation and successful matching backup"
+          }
+        ],
+        "x-required-scope": "databases:write",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/sql": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/storage": {
+      "get": {
+        "summary": "List permitted private storage",
+        "operationId": "get_storage",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        }
+      },
+      "post": {
+        "summary": "Create private storage",
+        "operationId": "post_storage",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 160
+            },
+            "description": "Use a stable unique key for one intended operation. Required for resource creation and queued jobs."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/storage/{id}/objects": {
+      "get": {
+        "summary": "List private object metadata",
+        "operationId": "get_storage_id_objects",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "summary": "Upload bounded private media into quarantine",
+        "operationId": "post_storage_id_objects",
+        "responses": {
+          "202": {
+            "description": "Queued operation; observe its terminal state"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Project, scope or origin denied"
+          },
+          "409": {
+            "description": "Stale input or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 160
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-File-Name",
+            "schema": {
+              "type": "string"
+            },
+            "description": "URI-encoded filename"
+          }
+        ],
+        "x-required-scope": "storage:write",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/storage/{id}/objects/{objectId}": {
+      "get": {
+        "summary": "Read an authorized, scanned file",
+        "operationId": "get_storage_id_objects_objectId",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "objectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "delete": {
+        "summary": "Delete an authorized file",
+        "operationId": "delete_storage_id_objects_objectId",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "objectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/operations": {
+      "get": {
+        "summary": "List permitted jobs",
+        "operationId": "get_operations",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        }
+      }
+    },
+    "/operations/{id}": {
+      "get": {
+        "summary": "Observe durable operation state",
+        "operationId": "get_operations_id",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "delete": {
+        "summary": "Request cancellation",
+        "operationId": "delete_operations_id",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/integrations/github": {
+      "get": {
+        "summary": "Read GitHub App connection metadata",
+        "operationId": "get_integrations_github",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        }
+      },
+      "put": {
+        "summary": "Save encrypted GitHub App credentials",
+        "operationId": "put_integrations_github",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 160
+            },
+            "description": "Use a stable unique key for one intended operation. Required for resource creation and queued jobs."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/integrations/github/test": {
+      "post": {
+        "summary": "Verify App installation access",
+        "operationId": "post_integrations_github_test",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 160
+            },
+            "description": "Use a stable unique key for one intended operation. Required for resource creation and queued jobs."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/integrations/github/repositories": {
+      "get": {
+        "summary": "List installed repositories",
+        "operationId": "get_integrations_github_repositories",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        }
+      }
+    },
+    "/integrations/github/branches": {
+      "get": {
+        "summary": "List branches for repository query parameter",
+        "operationId": "get_integrations_github_branches",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        }
+      }
+    },
+    "/integrations/github/manifest": {
+      "post": {
+        "summary": "Begin owner-authorized GitHub App registration",
+        "operationId": "post_integrations_github_manifest",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 160
+            },
+            "description": "Use a stable unique key for one intended operation. Required for resource creation and queued jobs."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/github/webhook": {
+      "post": {
+        "summary": "Verify and deduplicate GitHub webhook deliveries",
+        "operationId": "post_github_webhook",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 160
+            },
+            "description": "Use a stable unique key for one intended operation. Required for resource creation and queued jobs."
+          }
+        ],
+        "security": [],
+        "description": "Authenticated by HMAC-SHA256 over the exact request bytes and the configured GitHub App webhook secret.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/github/manifest/callback": {
+      "get": {
+        "summary": "Complete a one-time GitHub App manifest handshake",
+        "operationId": "get_github_manifest_callback",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "security": []
+      }
+    },
+    "/github/setup": {
+      "get": {
+        "summary": "Verify a GitHub App installation handshake",
+        "operationId": "get_github_setup",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "security": []
+      }
+    },
+    "/ssh-keys": {
+      "get": {
+        "summary": "Read configured SSH account and key fingerprints",
+        "operationId": "get_ssh-keys",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        }
+      },
+      "post": {
+        "summary": "Register a public key and queue authorized_keys reconciliation",
+        "operationId": "post_ssh-keys",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 160
+            },
+            "description": "Use a stable unique key for one intended operation. Required for resource creation and queued jobs."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ssh-keys/{id}": {
+      "delete": {
+        "summary": "Revoke a public key and queue reconciliation",
+        "operationId": "delete_ssh-keys_id",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/ai/providers": {
+      "get": {
+        "summary": "Read protected provider metadata",
+        "operationId": "get_ai_providers",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        }
+      }
+    },
+    "/ai/providers/{provider}": {
+      "put": {
+        "summary": "Configure a protected provider key and model",
+        "operationId": "put_ai_providers_provider",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 160
+            },
+            "description": "Use a stable unique key for one intended operation. Required for resource creation and queued jobs."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Test provider credentials and selected model",
+        "operationId": "post_ai_providers_provider",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 160
+            },
+            "description": "Use a stable unique key for one intended operation. Required for resource creation and queued jobs."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Remove a provider",
+        "operationId": "delete_ai_providers_provider",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/ai/runs": {
+      "post": {
+        "summary": "Queue a bounded AI run; poll the operation for its result",
+        "operationId": "post_ai_runs",
+        "responses": {
+          "202": {
+            "description": "Queued operation; observe its terminal state"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Project, scope or origin denied"
+          },
+          "409": {
+            "description": "Stale input or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 160
+            }
+          }
+        ],
+        "x-required-scope": "ai:run",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "projectId": {
+                    "type": "string"
+                  },
+                  "provider": {
+                    "enum": [
+                      "deepseek",
+                      "openai"
+                    ]
+                  },
+                  "prompt": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 12000
+                  },
+                  "applicationId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "projectId",
+                  "prompt"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/audit": {
+      "get": {
+        "summary": "Read owner audit records",
+        "operationId": "get_audit",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        }
+      }
+    },
+    "/applications/{id}/files/archive": {
+      "post": {
+        "summary": "Extract source ZIP into a new project subfolder; query path required",
+        "operationId": "post_applications_id_files_archive",
+        "responses": {
+          "200": {
+            "description": "Observed result"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Project, scope or origin denied"
+          },
+          "409": {
+            "description": "Stale input or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 160
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-required-scope": "files:write",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/zip": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/storage/{id}/objects/{objectId}/scan": {
+      "post": {
+        "summary": "Retry a quarantined file scan after configuring the scanner",
+        "operationId": "post_storage_id_objects_objectId_scan",
+        "responses": {
+          "202": {
+            "description": "Queued operation; observe its terminal state"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Project, scope or origin denied"
+          },
+          "409": {
+            "description": "Stale input or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "objectId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 160
+            }
+          }
+        ],
+        "x-required-scope": "storage:write"
+      }
+    },
+    "/storage/{id}/grants": {
+      "get": {
+        "summary": "List private-object access grant metadata",
+        "operationId": "get_storage_id_grants",
+        "responses": {
+          "200": {
+            "description": "Observed result"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Project, scope or origin denied"
+          },
+          "409": {
+            "description": "Stale input or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-required-scope": "storage:read"
+      },
+      "post": {
+        "summary": "Create a short-lived object access capability",
+        "operationId": "post_storage_id_grants",
+        "responses": {
+          "200": {
+            "description": "Observed result"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Project, scope or origin denied"
+          },
+          "409": {
+            "description": "Stale input or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 160
+            }
+          }
+        ],
+        "x-required-scope": "storage:write",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "objectId": {
+                    "type": "string"
+                  },
+                  "seconds": {
+                    "type": "integer",
+                    "minimum": 30,
+                    "maximum": 900,
+                    "default": 300
+                  },
+                  "singleUse": {
+                    "type": "boolean",
+                    "default": true
+                  }
+                },
+                "required": [
+                  "objectId"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/storage/{id}/grants/{grantId}": {
+      "delete": {
+        "summary": "Revoke an access capability",
+        "operationId": "delete_storage_id_grants_grantId",
+        "responses": {
+          "200": {
+            "description": "Observed result"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Project, scope or origin denied"
+          },
+          "409": {
+            "description": "Stale input or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "grantId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-required-scope": "storage:write"
+      }
+    },
+    "/storage/{id}/credentials": {
+      "get": {
+        "summary": "List backend storage credential metadata",
+        "operationId": "get_storage_id_credentials",
+        "responses": {
+          "200": {
+            "description": "Observed result"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Project, scope or origin denied"
+          },
+          "409": {
+            "description": "Stale input or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-required-scope": "storage:read"
+      }
+    },
+    "/storage/{id}/credentials/{credentialId}": {
+      "delete": {
+        "summary": "Immediately revoke a backend storage credential",
+        "operationId": "delete_storage_id_credentials_credentialId",
+        "responses": {
+          "200": {
+            "description": "Observed result"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Project, scope or origin denied"
+          },
+          "409": {
+            "description": "Stale input or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "credentialId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-required-scope": "storage:write"
+      }
+    },
+    "/media/grants/{token}": {
+      "get": {
+        "summary": "Consume a permitted temporary download capability",
+        "operationId": "get_media_grants_token",
+        "responses": {
+          "200": {
+            "description": "Observed result"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Project, scope or origin denied"
+          },
+          "409": {
+            "description": "Stale input or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": []
+      }
+    }
+  }
+}

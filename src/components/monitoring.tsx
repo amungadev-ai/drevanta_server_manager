@@ -1,0 +1,17 @@
+'use client';
+
+import { useState } from 'react';
+import { Server, ShieldCheck, Clock3 } from 'lucide-react';
+import { Badge, Card, PageHeading, SegmentedControl } from './ui';
+import { MetricCards } from './metrics';
+
+const samples: Record<string, number[]> = { '1h': [8, 10, 9, 13, 12, 10, 16, 14, 11, 12, 17, 15, 13, 12, 10, 9, 14, 12, 11, 15, 13, 11, 10, 12], '24h': [5, 6, 6, 4, 5, 8, 12, 15, 11, 13, 18, 24, 16, 14, 20, 17, 15, 13, 18, 12, 11, 14, 10, 12], '7d': [9, 14, 8, 19, 24, 13, 11, 20, 16, 31, 19, 12, 21, 29, 18, 12, 26, 22, 14, 17, 27, 16, 11, 12] };
+export function Monitoring() {
+  const [range, setRange] = useState('24h'), [metric, setMetric] = useState('cpu'); const data = samples[range].map(v => metric === 'cpu' ? v : 16 + v / 3);
+  const average = Math.round(data.reduce((a, b) => a + b, 0) / data.length), points = data.map((v, i) => `${50 + i / (data.length - 1) * 820},${195 - v / 50 * 165}`).join(' ');
+  const labels = range === '1h' ? ['60m ago', '45m ago', '30m ago', '15m ago', 'Now'] : range === '24h' ? ['00:00', '06:00', '12:00', '18:00', '24:00'] : ['7d ago', '5d ago', '3d ago', '1d ago', 'Now'];
+  return <div className="page-stack"><PageHeading title="Monitoring" description="A clear view of your server’s health."><SegmentedControl label="Monitoring time range" value={range} onChange={setRange} options={['1h', '24h', '7d'].map(v => ({ value: v, label: v }))} /></PageHeading><MetricCards />
+    <Card><div className="section-heading"><div><h2>Resource usage</h2><p className="field-help">Sample measurements · {range === '24h' ? '24 hours' : range === '1h' ? '1 hour' : '7 days'}</p></div><SegmentedControl label="Chart resource" value={metric} onChange={setMetric} options={[{ value: 'cpu', label: 'CPU' }, { value: 'memory', label: 'Memory' }]} /></div><div className="chart-summary"><strong>{average}<span>%</span></strong><span>average {metric === 'cpu' ? 'CPU' : 'memory'} usage</span><Badge tone="success">Healthy</Badge></div><div className="resource-chart"><svg viewBox="0 0 900 240" role="img" aria-label={`Sample ${metric} usage over ${range}, average ${average} percent`}><title>{`Sample ${metric} usage over ${range}`}</title>{[0, 10, 20, 30, 40, 50].map(v => <g key={v}><line x1="50" x2="870" y1={195 - v / 50 * 165} y2={195 - v / 50 * 165} className="chart-grid" /><text x="0" y={200 - v / 50 * 165}>{v}%</text></g>)}<polygon points={`50,195 ${points} 870,195`} fill="currentColor" opacity=".06" /><polyline points={points} fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />{labels.map((v, i) => <text key={v} x={50 + i / 4 * 820} y="226" textAnchor={i === 0 ? 'start' : i === 4 ? 'end' : 'middle'}>{v}</text>)}</svg></div><details className="chart-data"><summary>View sample data</summary><p>Percent usage, in chronological order: {data.map(v => `${Math.round(v)}%`).join(', ')}.</p></details></Card>
+    <div className="three-column">{[{ icon: Server, title: 'Server', value: 'Leaseweb VPS', detail: 'Amsterdam · Ubuntu 24.04' }, { icon: ShieldCheck, title: 'Network', value: 'All checks passing', detail: 'Sample uptime · 99.98%' }, { icon: Clock3, title: 'Last restart', value: '12 days ago', detail: 'Sample server history' }].map(s => <Card key={s.title}><div className="label inline-icon"><s.icon size={16} />{s.title}</div><h3 className="summary-value">{s.value}</h3><p className="field-help">{s.detail}</p></Card>)}</div>
+  </div>;
+}

@@ -1,0 +1,20 @@
+[Unit]
+Description=Drevanta single-VPS control plane and worker
+After=network-online.target docker.service
+[Service]
+User=drevanta
+Group=drevanta
+SupplementaryGroups=docker
+WorkingDirectory=/opt/drevanta
+EnvironmentFile=/etc/drevanta/server.env
+ExecStart=/usr/bin/node /opt/drevanta/server/main.mjs
+Restart=on-failure
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/drevanta
+MemoryMax=1G
+[Install]
+WantedBy=multi-user.target

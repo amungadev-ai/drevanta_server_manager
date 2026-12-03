@@ -1,0 +1,55 @@
+.dv-unified .platform-workspace{font-family:var(--font-ui);color:var(--text)}
+.dv-unified .platform-panel{margin:14px 0;padding:16px;min-width:0}
+.dv-unified .platform-panel-heading,.dv-unified .platform-dialog-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
+.dv-unified .platform-panel-heading h2,.dv-unified .platform-dialog h2{font-size:15px;font-weight:600;line-height:1.4;margin:0;color:var(--text)}
+.dv-unified .platform-panel-heading p,.dv-unified .platform-dialog p{font-size:13px;line-height:1.5;color:var(--muted);margin:4px 0 0}
+.dv-unified .platform-connection{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:0 0 14px;padding:10px 12px;background:var(--surface-selected);border:1px solid var(--border);border-radius:9px}
+.dv-unified .platform-connection strong,.dv-unified .platform-connection span{display:block;font-size:12px}
+.dv-unified .platform-connection span{color:var(--muted);margin-top:3px;overflow-wrap:anywhere}
+.dv-unified .platform-connection>div:last-child,.dv-unified .platform-row-actions{display:flex;gap:6px;flex-wrap:wrap}
+.dv-unified .platform-project-filter{display:flex;gap:8px;align-items:end;margin:12px 0}
+.dv-unified .platform-project-filter .field{min-width:220px;max-width:320px;margin:0}
+.dv-unified .platform-fields,.dv-unified .platform-two-columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.dv-unified .platform-two-columns>.platform-panel{margin-top:0}
+.dv-unified .platform-workspace .field,.dv-unified .platform-dialog .field{display:flex;flex-direction:column;gap:5px;min-width:0;margin-bottom:12px}
+.dv-unified .platform-workspace .field label,.dv-unified .platform-dialog .field label{font-size:12px;font-weight:500;color:var(--text)}
+.dv-unified .platform-workspace .field small,.dv-unified .platform-dialog .field small{font-size:12px;line-height:1.45;color:var(--muted)}
+.dv-unified .platform-workspace input:not([type=checkbox]),.dv-unified .platform-workspace select,.dv-unified .platform-workspace textarea,.dv-unified .platform-dialog input:not([type=checkbox]),.dv-unified .platform-dialog select,.dv-unified .platform-dialog textarea{box-sizing:border-box;max-width:100%;width:100%;min-height:34px;padding:7px 10px;color:var(--text);background:var(--paper);border:1px solid var(--border);border-radius:7px;font:inherit;font-size:13px}
+.dv-unified .platform-workspace textarea,.dv-unified .platform-dialog textarea{resize:vertical;min-height:90px;font-family:var(--font-code)}
+.dv-unified .platform-workspace :is(input,select,textarea):focus-visible,.dv-unified .platform-dialog :is(input,select,textarea):focus-visible{outline:2px solid var(--focus-ring,var(--link));outline-offset:2px}
+.dv-unified .platform-workspace .button,.dv-unified .platform-dialog .button{white-space:nowrap;min-height:32px;padding:6px 11px;font-size:12px}
+.dv-unified .platform-workspace .button.small{min-height:28px;padding:4px 9px}
+.dv-unified .platform-form+.platform-form{border-top:1px solid var(--border);padding-top:12px;margin-top:12px}
+.dv-unified .platform-error{color:var(--danger,#b42318)!important;font-size:13px;line-height:1.45;margin:8px 0;overflow-wrap:anywhere}
+.dv-unified .platform-error:empty{display:none}
+.dv-unified .platform-form-actions{display:flex;align-items:center;gap:8px;margin-top:8px}
+.dv-unified .platform-state{font-size:11px;font-weight:500;display:inline-flex;align-items:center;gap:6px;color:var(--muted);white-space:nowrap}
+.dv-unified .platform-state:before{content:"";width:6px;height:6px;flex:none;border-radius:50%;background:var(--muted)}
+.dv-unified .platform-state:is([data-state=ready],[data-state=running],[data-state=succeeded],[data-state=connected],[data-state=active],[data-state=applied]):before{background:var(--success,#16845b)}
+.dv-unified .platform-state:is([data-state=failed],[data-state=recovery_required],[data-state=rejected]):before{background:var(--danger,#b42318)}
+.dv-unified .platform-state:is([data-state=blocked],[data-state=quarantined],[data-state=queued],[data-state=pending]):before{background:var(--warning,#b97715)}
+.dv-unified .platform-status-row{display:flex;align-items:center;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin:10px 0 14px}
+.dv-unified .platform-resource-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--border);font-size:12px}
+.dv-unified .platform-resource-row strong{font-weight:500;overflow-wrap:anywhere}
+.dv-unified .platform-resource-row small,.dv-unified .platform-workspace td small{display:block;color:var(--muted);font-size:11px;margin-top:3px;overflow-wrap:anywhere}
+.dv-unified .platform-resource-row:last-child{border-bottom:0}
+.dv-unified .platform-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:14px 0}
+.dv-unified .platform-summary>div{padding:12px;border:1px solid var(--border);border-radius:9px;background:var(--paper)}
+.dv-unified .platform-summary strong{display:block;font-size:24px;font-weight:600;line-height:1.2;margin-bottom:5px}
+.dv-unified .platform-summary span{font-size:12px;color:var(--muted)}
+.dv-unified .platform-empty{padding:18px 4px;text-align:center;color:var(--muted);font-size:13px}
+.dv-unified .platform-empty .button{margin-top:10px}
+.dv-unified .platform-disclosure{border:1px solid var(--border);border-radius:8px;padding:12px;margin:14px 0}
+.dv-unified .platform-disclosure>summary{font-size:13px;font-weight:500;cursor:pointer}
+.dv-unified .platform-disclosure[open]>summary{margin-bottom:14px}
+.dv-unified .platform-dialog{width:min(680px,calc(100vw - 32px));max-height:85vh;box-sizing:border-box;border:1px solid var(--border);border-radius:12px;background:var(--paper);color:var(--text);padding:18px;box-shadow:0 20px 70px #0003}
+.dv-unified .platform-dialog::backdrop{background:#10181966}
+.dv-unified .platform-dialog-heading{position:sticky;top:-18px;padding:4px 0 10px;background:var(--paper);z-index:1}
+.dv-unified .platform-dialog-body{min-width:0}
+.dv-unified .platform-log,.dv-unified .platform-secret{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.6 var(--font-code);padding:12px;background:var(--surface-selected);border:1px solid var(--border);border-radius:8px;max-height:360px;overflow:auto}
+.dv-unified .platform-secret{user-select:all}
+.dv-unified .platform-permissions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:12px;border:1px solid var(--border);border-radius:8px}
+.dv-unified .platform-permissions legend{font-size:12px;padding:0 5px}
+.dv-unified .platform-prototype-note{font-size:12px;color:var(--muted);padding:9px 12px;border-left:2px solid var(--border);line-height:1.5}
+@media(max-width:900px){.dv-unified .platform-two-columns{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.dv-unified .platform-fields{grid-template-columns:minmax(0,1fr)}.dv-unified .platform-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.dv-unified .platform-connection{align-items:flex-start;flex-direction:column}.dv-unified .platform-project-filter .field{min-width:0;flex:1}.dv-unified .platform-panel{padding:12px}.dv-unified .platform-permissions{grid-template-columns:minmax(0,1fr)}}

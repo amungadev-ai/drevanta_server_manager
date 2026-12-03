@@ -1,0 +1,11 @@
+'use client';
+
+import { useState } from 'react';
+import { Database } from 'lucide-react';
+import { Badge, Button, Card, Dialog, PageHeading } from './ui';
+
+const databases = [{ name: 'storefront-db', engine: 'MySQL 8.0', database: 'storefront', app: 'storefront', size: '128 MB', port: '3306', host: 'mysql.internal' }, { name: 'api-database', engine: 'PostgreSQL 16', database: 'api_data', app: 'api-service', size: '64 MB', port: '5432', host: 'postgres.internal' }];
+export function Databases() {
+  const [selected, setSelected] = useState<string | null>(null), db = databases.find(d => d.name === selected);
+  return <div className="page-stack"><PageHeading title="Databases" description="A home for the data behind your applications." /><div className="inline-summary"><span><Database size={16} /><strong>2</strong> databases</span><span>192 MB used</span><span>Private network</span></div><Card padded={false}><div className="table-wrap" role="region" tabIndex={0} aria-label="Databases"><table><thead><tr><th>Database</th><th>Engine</th><th>Application</th><th>Storage</th><th>Status</th><th><span className="sr-only">Connection details</span></th></tr></thead><tbody>{databases.map(d => <tr key={d.name}><td><span className="table-app"><span className="infrastructure-icon"><Database size={18} /></span><strong>{d.name}</strong></span></td><td>{d.engine}</td><td>{d.app}</td><td>{d.size}</td><td><Badge tone="success">Running</Badge></td><td><Button size="small" onClick={() => setSelected(d.name)} aria-label={`View ${d.name} details`}>Details</Button></td></tr>)}</tbody></table></div></Card><p className="supporting-note">Database records are illustrative. Provisioning, users, privileges, and real connections remain in the next conversion slice.</p><Dialog open={!!db} onClose={() => setSelected(null)} title={db?.name || 'Database'} description="Sample connection reference" footer={<Button onClick={() => setSelected(null)}>Close</Button>}>{db && <div className="details-list">{[['Engine', db.engine], ['Database', db.database], ['Internal hostname', db.host], ['Port', db.port], ['Application', db.app]].map(([label, value]) => <div key={label}><span>{label}</span><code>{value}</code></div>)}</div>}</Dialog></div>;
+}

@@ -1,0 +1,748 @@
+{
+  "fixedFormsCompared": 36,
+  "missingFixedFormHandlers": [],
+  "sourceLimitations": [
+    {
+      "action": "access-management",
+      "location": "settings/security",
+      "reason": "The original settings renderer overwrites its earlier MFA/member-management block. The handler is preserved but its control is not reachable in the original UI."
+    },
+    {
+      "action": "mfa-setup",
+      "location": "settings/security",
+      "reason": "The original settings renderer overwrites its earlier MFA/member-management block. The handler is preserved but its control is not reachable in the original UI."
+    }
+  ],
+  "sourceSha256": "350302ff3eb03823b3c09742790fa9589a1a2dbaa51eac59c2780f537a221e35",
+  "verbatimScripts": 8,
+  "verbatimStyles": 5,
+  "sourceInventory": {
+    "pages": 15,
+    "actionBranches": 138,
+    "forms": 36,
+    "setupScreens": 7
+  },
+  "differentialScenarios": 155,
+  "actionsExercised": [
+    "add-env",
+    "ai-assistant",
+    "api-token-new",
+    "app-delete",
+    "app-start",
+    "app-stop",
+    "backup-create",
+    "close-modal",
+    "confirm-reset",
+    "cron-assign",
+    "db-assign-user",
+    "db-detail-tab",
+    "db-link-app",
+    "db-main-tab",
+    "db-new-user",
+    "db-password",
+    "db-permissions",
+    "db-user-access",
+    "deployment-source",
+    "dns-add-record",
+    "dns-apply-change",
+    "domain-add-subdomain",
+    "domain-destination",
+    "domain-zone-tab",
+    "file-section",
+    "finish-deploy",
+    "fm-extract",
+    "fm-new-app",
+    "fm-new-folder",
+    "fm-sample",
+    "help",
+    "media-link",
+    "new-app",
+    "new-cron",
+    "new-db",
+    "new-domain",
+    "notifications",
+    "reset-demo",
+    "run-cron",
+    "sample-project",
+    "server-register",
+    "service-plan",
+    "sidebar-collapse",
+    "ssl-custom",
+    "ssl-fill-sample",
+    "ssl-select-all",
+    "storage-api",
+    "storage-revoke",
+    "toggle-cron",
+    "website-create",
+    "wizard-add-env",
+    "wizard-back",
+    "wizard-deploy",
+    "wizard-next"
+  ],
+  "formsSubmitted": [
+    "api-token-form",
+    "app-delete-form",
+    "app-general-form",
+    "app-policy-form",
+    "app-settings",
+    "change-password-form",
+    "cron-assign-form",
+    "db-assign-form",
+    "db-link-form",
+    "db-password-form",
+    "db-permission-form",
+    "db-user-access-form",
+    "db-user-form",
+    "dns-infrastructure-form",
+    "dns-record-form",
+    "domain-destination-form",
+    "domain-routing-form",
+    "domain-settings-form",
+    "env-form",
+    "fm-address-form",
+    "fm-extract-form",
+    "fm-folder-form",
+    "general-preferences-form",
+    "media-link-form",
+    "new-cron-form",
+    "new-db-form",
+    "new-domain-form",
+    "remote-mysql",
+    "runtime-settings",
+    "security-preferences-form",
+    "server-settings",
+    "ssl-custom-form",
+    "ssl-request-form",
+    "storage-key-form",
+    "subdomain-form",
+    "workspace-general-form",
+    "workspace-webhook-form"
+  ],
+  "results": [
+    {
+      "name": "Initial overview, source shell and navigation",
+      "status": "passed"
+    },
+    {
+      "name": "Page: overview",
+      "status": "passed"
+    },
+    {
+      "name": "Page: websites",
+      "status": "passed"
+    },
+    {
+      "name": "Page: applications",
+      "status": "passed"
+    },
+    {
+      "name": "Page: files",
+      "status": "passed"
+    },
+    {
+      "name": "Page: databases",
+      "status": "passed"
+    },
+    {
+      "name": "Page: domains",
+      "status": "passed"
+    },
+    {
+      "name": "Page: cron",
+      "status": "passed"
+    },
+    {
+      "name": "Page: deployments",
+      "status": "passed"
+    },
+    {
+      "name": "Page: services",
+      "status": "passed"
+    },
+    {
+      "name": "Page: servers",
+      "status": "passed"
+    },
+    {
+      "name": "Page: monitoring",
+      "status": "passed"
+    },
+    {
+      "name": "Page: security",
+      "status": "passed"
+    },
+    {
+      "name": "Page: backups",
+      "status": "passed"
+    },
+    {
+      "name": "Page: developer",
+      "status": "passed"
+    },
+    {
+      "name": "Page: settings",
+      "status": "passed"
+    },
+    {
+      "name": "Page: storage",
+      "status": "passed"
+    },
+    {
+      "name": "Application detail tab: overview",
+      "status": "passed"
+    },
+    {
+      "name": "Application detail tab: deployments",
+      "status": "passed"
+    },
+    {
+      "name": "Application detail tab: logs",
+      "status": "passed"
+    },
+    {
+      "name": "Application detail tab: environment",
+      "status": "passed"
+    },
+    {
+      "name": "Application detail tab: domains",
+      "status": "passed"
+    },
+    {
+      "name": "Application detail tab: settings",
+      "status": "passed"
+    },
+    {
+      "name": "Workspace settings section: general",
+      "status": "passed"
+    },
+    {
+      "name": "Workspace settings section: infrastructure",
+      "status": "passed"
+    },
+    {
+      "name": "Workspace settings section: security",
+      "status": "passed"
+    },
+    {
+      "name": "Workspace settings section: integrations",
+      "status": "passed"
+    },
+    {
+      "name": "Workspace settings section: api",
+      "status": "passed"
+    },
+    {
+      "name": "Workspace settings section: account",
+      "status": "passed"
+    },
+    {
+      "name": "Database collection tab: users",
+      "status": "passed"
+    },
+    {
+      "name": "Database collection tab: remote",
+      "status": "passed"
+    },
+    {
+      "name": "Database collection tab: databases",
+      "status": "passed"
+    },
+    {
+      "name": "Database detail: db-store",
+      "status": "passed"
+    },
+    {
+      "name": "Database detail: db-api",
+      "status": "passed"
+    },
+    {
+      "name": "Database detail subtab: users",
+      "status": "passed"
+    },
+    {
+      "name": "Database detail subtab: connections",
+      "status": "passed"
+    },
+    {
+      "name": "Database detail subtab: remote",
+      "status": "passed"
+    },
+    {
+      "name": "Database detail subtab: overview",
+      "status": "passed"
+    },
+    {
+      "name": "Four-stage deployment opens with three sources",
+      "status": "passed"
+    },
+    {
+      "name": "GitHub source → configure",
+      "status": "passed"
+    },
+    {
+      "name": "Configure validation is retained",
+      "status": "passed"
+    },
+    {
+      "name": "Configure variables and advanced runtime fields",
+      "status": "passed"
+    },
+    {
+      "name": "Automatic URL plus optional custom domain",
+      "status": "passed"
+    },
+    {
+      "name": "Back retains configured values",
+      "status": "passed"
+    },
+    {
+      "name": "Deploy review",
+      "status": "passed"
+    },
+    {
+      "name": "Deployment stages, completion and state mutation",
+      "status": "passed"
+    },
+    {
+      "name": "Complete deployment management handoff",
+      "status": "passed"
+    },
+    {
+      "name": "ZIP source and real bundled sample inspection",
+      "status": "passed"
+    },
+    {
+      "name": "ZIP detected project → configuration",
+      "status": "passed"
+    },
+    {
+      "name": "ZIP wizard cancellation",
+      "status": "passed"
+    },
+    {
+      "name": "File manager sample archive upload",
+      "status": "passed"
+    },
+    {
+      "name": "File extraction review",
+      "status": "passed"
+    },
+    {
+      "name": "Extract archive into existing server file store",
+      "status": "passed"
+    },
+    {
+      "name": "Server-folder deployment opens with detected project",
+      "status": "passed"
+    },
+    {
+      "name": "Server-folder runtime configuration",
+      "status": "passed"
+    },
+    {
+      "name": "Server-folder URL review",
+      "status": "passed"
+    },
+    {
+      "name": "Server-folder deployment preserves its file-manager reference",
+      "status": "passed"
+    },
+    {
+      "name": "Server-folder deployment completion",
+      "status": "passed"
+    },
+    {
+      "name": "Create folder modal",
+      "status": "passed"
+    },
+    {
+      "name": "Create folder validates path",
+      "status": "passed"
+    },
+    {
+      "name": "Create folder persists",
+      "status": "passed"
+    },
+    {
+      "name": "Database creation flow",
+      "status": "passed"
+    },
+    {
+      "name": "Database and user created together",
+      "status": "passed"
+    },
+    {
+      "name": "Database connection modal close",
+      "status": "passed"
+    },
+    {
+      "name": "Database users and privileges editor",
+      "status": "passed"
+    },
+    {
+      "name": "Save database access",
+      "status": "passed"
+    },
+    {
+      "name": "Add domain flow",
+      "status": "passed"
+    },
+    {
+      "name": "Add managed domain",
+      "status": "passed"
+    },
+    {
+      "name": "Domain detail tab: subdomains",
+      "status": "passed"
+    },
+    {
+      "name": "Domain detail tab: dns",
+      "status": "passed"
+    },
+    {
+      "name": "Domain detail tab: nameservers",
+      "status": "passed"
+    },
+    {
+      "name": "Domain detail tab: email",
+      "status": "passed"
+    },
+    {
+      "name": "Domain detail tab: ssl",
+      "status": "passed"
+    },
+    {
+      "name": "Domain detail tab: settings",
+      "status": "passed"
+    },
+    {
+      "name": "Domain detail tab: overview",
+      "status": "passed"
+    },
+    {
+      "name": "Add subdomain flow",
+      "status": "passed"
+    },
+    {
+      "name": "Create subdomain preserves destination setup",
+      "status": "passed"
+    },
+    {
+      "name": "DNS record editor",
+      "status": "passed"
+    },
+    {
+      "name": "DNS change review before commit",
+      "status": "passed"
+    },
+    {
+      "name": "DNS commit updates only reviewed record",
+      "status": "passed"
+    },
+    {
+      "name": "Cron creation flow",
+      "status": "passed"
+    },
+    {
+      "name": "Invalid cron rejected",
+      "status": "passed"
+    },
+    {
+      "name": "Cron creation persists",
+      "status": "passed"
+    },
+    {
+      "name": "Cron pause",
+      "status": "passed"
+    },
+    {
+      "name": "Cron run result",
+      "status": "passed"
+    },
+    {
+      "name": "Environment variable creation",
+      "status": "passed"
+    },
+    {
+      "name": "Stop application",
+      "status": "passed"
+    },
+    {
+      "name": "Start application",
+      "status": "passed"
+    },
+    {
+      "name": "Logs from same application runtime",
+      "status": "passed"
+    },
+    {
+      "name": "Application deletion confirmation and invalid name",
+      "status": "passed"
+    },
+    {
+      "name": "Cancel deletion retains application",
+      "status": "passed"
+    },
+    {
+      "name": "API token creation flow",
+      "status": "passed"
+    },
+    {
+      "name": "Scoped API token creation",
+      "status": "passed"
+    },
+    {
+      "name": "API token close",
+      "status": "passed"
+    },
+    {
+      "name": "Original preview remains explicit: website-create",
+      "status": "passed"
+    },
+    {
+      "name": "Original preview remains explicit: service-plan",
+      "status": "passed"
+    },
+    {
+      "name": "Original preview remains explicit: server-register",
+      "status": "passed"
+    },
+    {
+      "name": "Original preview remains explicit: backup-create",
+      "status": "passed"
+    },
+    {
+      "name": "Original preview remains explicit: ai-assistant",
+      "status": "passed"
+    },
+    {
+      "name": "Original preview remains explicit: help",
+      "status": "passed"
+    },
+    {
+      "name": "Original preview remains explicit: notifications",
+      "status": "passed"
+    },
+    {
+      "name": "Original preview remains explicit: access-management",
+      "status": "passed"
+    },
+    {
+      "name": "Original preview remains explicit: mfa-setup",
+      "status": "passed"
+    },
+    {
+      "name": "File manager path/address form",
+      "status": "passed"
+    },
+    {
+      "name": "Database user creation",
+      "status": "passed"
+    },
+    {
+      "name": "Database grant existing user",
+      "status": "passed"
+    },
+    {
+      "name": "Database scoped privilege editing",
+      "status": "passed"
+    },
+    {
+      "name": "Database password reset",
+      "status": "passed"
+    },
+    {
+      "name": "Database application connection variable",
+      "status": "passed"
+    },
+    {
+      "name": "Database service remote-access form",
+      "status": "passed"
+    },
+    {
+      "name": "Domain routing assignment",
+      "status": "passed"
+    },
+    {
+      "name": "Subdomain destination assignment",
+      "status": "passed"
+    },
+    {
+      "name": "Nameserver infrastructure form",
+      "status": "passed"
+    },
+    {
+      "name": "Per-domain DNS hosting preference",
+      "status": "passed"
+    },
+    {
+      "name": "SSL selection and automatic request form",
+      "status": "passed"
+    },
+    {
+      "name": "Custom SSL sample form rejects arbitrary certificate material",
+      "status": "passed"
+    },
+    {
+      "name": "Custom SSL sample-only submission",
+      "status": "passed"
+    },
+    {
+      "name": "Custom SSL modal closes and clears sample inputs",
+      "status": "passed"
+    },
+    {
+      "name": "Storage API scoped credential creation",
+      "status": "passed"
+    },
+    {
+      "name": "Storage API credential revocation",
+      "status": "passed"
+    },
+    {
+      "name": "Storage API dialog close",
+      "status": "passed"
+    },
+    {
+      "name": "Stored-file expiring link generation",
+      "status": "passed"
+    },
+    {
+      "name": "Stored-file link close",
+      "status": "passed"
+    },
+    {
+      "name": "Application source preferences",
+      "status": "passed"
+    },
+    {
+      "name": "Application runtime configuration",
+      "status": "passed"
+    },
+    {
+      "name": "Application health, network and limits",
+      "status": "passed"
+    },
+    {
+      "name": "Application rename preserves automatic URL",
+      "status": "passed"
+    },
+    {
+      "name": "Workspace identity form",
+      "status": "passed"
+    },
+    {
+      "name": "General profile and regional preferences",
+      "status": "passed"
+    },
+    {
+      "name": "Server identity form",
+      "status": "passed"
+    },
+    {
+      "name": "Security preference form",
+      "status": "passed"
+    },
+    {
+      "name": "Webhook preferences stay local",
+      "status": "passed"
+    },
+    {
+      "name": "Account password mismatch feedback",
+      "status": "passed"
+    },
+    {
+      "name": "Account password preview validation",
+      "status": "passed"
+    },
+    {
+      "name": "Delete application typed confirmation and dependent resources",
+      "status": "passed"
+    },
+    {
+      "name": "Paused orphan cron job reassignment",
+      "status": "passed"
+    },
+    {
+      "name": "Source palette cycle",
+      "status": "passed"
+    },
+    {
+      "name": "Source dark-mode toggle",
+      "status": "passed"
+    },
+    {
+      "name": "Sidebar collapse preference",
+      "status": "passed"
+    },
+    {
+      "name": "Reset confirmation does not reset immediately",
+      "status": "passed"
+    },
+    {
+      "name": "Reset returns original sample state",
+      "status": "passed"
+    },
+    {
+      "name": "Original setup completion handoff",
+      "status": "passed"
+    },
+    {
+      "name": "Original missing-resource behavior: not-a-page",
+      "status": "passed"
+    },
+    {
+      "name": "Original missing-resource behavior: applications/not-an-app",
+      "status": "passed"
+    },
+    {
+      "name": "Original missing-resource behavior: domains/not-a-domain",
+      "status": "passed"
+    },
+    {
+      "name": "Original missing-resource behavior: databases/not-a-db",
+      "status": "passed"
+    },
+    {
+      "name": "Setup: invalid claim token",
+      "status": "passed"
+    },
+    {
+      "name": "Setup: token claim → admin creation",
+      "status": "passed"
+    },
+    {
+      "name": "Setup: account validation",
+      "status": "passed"
+    },
+    {
+      "name": "Setup: administrator creation",
+      "status": "passed"
+    },
+    {
+      "name": "Setup: MFA validation",
+      "status": "passed"
+    },
+    {
+      "name": "Setup: MFA enabled",
+      "status": "passed"
+    },
+    {
+      "name": "Setup: custom domain choice",
+      "status": "passed"
+    },
+    {
+      "name": "Setup: DNS check and review",
+      "status": "passed"
+    },
+    {
+      "name": "Setup: finish installation",
+      "status": "passed"
+    }
+  ],
+  "limits": [
+    "DOM-level differential tests use the same dialog, clipboard, clock and browser API polyfills for both versions.",
+    "Actual browser rendering, native focus/dialog integration, responsive layout, file-picker and assistive-technology behavior remain unverified.",
+    "Preserving original preview behavior does not implement the prototype’s planned backend or missing standalone pages."
+  ]
+}

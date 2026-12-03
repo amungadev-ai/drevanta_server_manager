@@ -1,0 +1,10 @@
+html.dv-unified body{background:var(--raised);color:var(--text);font-family:var(--font-ui)}
+.dv-unified .top{background:var(--sidebar-bg);color:var(--sidebar-text)}
+.dv-unified .top small{color:var(--sidebar-muted)}
+.dv-unified .box{background:var(--overlay);border-color:var(--border);color:var(--text)}
+.dv-unified .nav button{color:var(--secondary)}
+.dv-unified .nav button:first-child{background:var(--surface-selected);color:var(--on-selected)}
+.dv-unified .mail{border-color:var(--border)}
+.dv-unified .mail small,.dv-unified .hint{color:var(--muted)}
+.dv-unified .reader p{color:var(--secondary)}
+.dv-unified .tag{background:var(--warning-bg);color:var(--warning)}

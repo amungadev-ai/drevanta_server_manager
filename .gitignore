@@ -1,0 +1,15 @@
+node_modules/
+.next/
+out/
+.sites-runtime/
+*.tsbuildinfo
+*.tgz
+.env*
+var/
+*.key
+*.pem
+*.p12
+*.pfx
+!server/.env.example
+__pycache__/
+*.pyc

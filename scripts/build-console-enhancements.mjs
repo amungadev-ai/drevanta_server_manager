@@ -1,0 +1,20 @@
+import { readFileSync,writeFileSync,copyFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import ts from 'typescript';
+const manifest=JSON.parse(readFileSync('src/generated/unified-manifest.json','utf8'));
+const firstRun=readFileSync('public/unified-v1.7/first-run-source.html','utf8');
+if(createHash('sha256').update(firstRun).digest('hex')!==manifest.firstRun.sha256)throw Error('The setup baseline changed.');
+const onboarding=firstRun.replace('<html lang="en">','<html lang="en" class="dv-unified dv-onboarding">').replace('</head>','<link rel="stylesheet" href="/workspace-enhancements/fonts.css"><link rel="stylesheet" href="/unified-v1.7/design-tokens.css"><link rel="stylesheet" href="/workspace-enhancements/onboarding.css"><script src="/workspace-enhancements/onboarding-theme.js"></script></head>');
+writeFileSync('public/workspace-enhancements/onboarding.html',onboarding);
+copyFileSync('src/styles/fonts.css','public/workspace-enhancements/fonts.css');
+const source=readFileSync('public/unified-v1.7/workspace-runtime.js','utf8');
+const ast=ts.createSourceFile('workspace-runtime.js',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);let original;
+function visit(node){if(ts.isFunctionDeclaration(node)&&node.name?.text==='openMailClient')original=node.getText(ast);ts.forEachChild(node,visit);}visit(ast);
+if(!original||!original.includes('<title>Drevanta Mail · ${e(domain)}</title>')||!original.includes('<small>${e(domain)} · Demo mailbox</small>'))throw Error('The original Mail preview changed.');
+const updated=original.replace('function openMailClient(domain)','function openMailClient(domain,mailbox)').replace('<title>Drevanta Mail · ${e(domain)}</title>','<title>Drevanta Mail · ${e(mailbox||domain)}</title>').replace('<small>${e(domain)} · Demo mailbox</small>','<small>${e(mailbox||domain)} · Demo mailbox</small>').replace('doc.close();',`doc.close();
+    const root=doc.documentElement;root.classList.add('dv-unified');root.classList.toggle('dark',document.documentElement.classList.contains('dark'));if(document.documentElement.dataset.palette)root.dataset.palette=document.documentElement.dataset.palette;
+    for(const href of ['/workspace-enhancements/fonts.css','/unified-v1.7/design-tokens.css','/workspace-enhancements/mail-preview.css']){const link=doc.createElement('link');link.rel='stylesheet';link.href=location.origin+href;doc.head.append(link);}
+    root.dataset.mailbox=mailbox||domain;`);
+const output=`/* Original v1.7 Mail preview, with selected mailbox context and shared theme styles. */\n(()=>{'use strict';const e=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));function toast(message){const region=document.getElementById('toast-region');if(!region)return;const node=document.createElement('div');node.className='toast error';node.setAttribute('role','alert');node.textContent=message;region.append(node);setTimeout(()=>node.remove(),6000);}\n${updated}\nwindow.DrevantaMailPreview=Object.freeze({open:openMailClient});})();\n`;
+writeFileSync('public/workspace-enhancements/mail-preview.js',output);
+console.log('Generated the themed setup from the original document and the mailbox-specific source preview.');

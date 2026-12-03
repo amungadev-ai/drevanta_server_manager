@@ -1,0 +1,231 @@
+import { spawn } from 'node:child_process';
+import { createReadStream, createWriteStream } from 'node:fs';
+import { finished } from 'node:stream/promises';
+import { createConnection } from 'node:net';
+import { mkdir, writeFile, readFile, lstat, rename, chmod, realpath, unlink } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { randomBytes, createHash } from 'node:crypto';
+import { ensure, Problem, digest, externalHost } from './security.mjs';
+
+export async function execute(command, args, { input, env, signal, timeout = 120000, log = () => {}, stdoutFile } = {}) {
+  return new Promise((resolvePromise, reject) => {
+    let text = '', settled = false, pendingLine = '';
+    const process = spawn(command, args, { stdio: ['pipe', 'pipe', 'pipe'], env: { ...globalThis.process.env, ...env }, signal });
+    const file = stdoutFile ? createWriteStream(stdoutFile, { flags: 'wx', mode: 0o600 }) : null;
+    if (file) { file.on('error', () => process.kill('SIGTERM')); process.stdout.pipe(file); }
+    const timer = setTimeout(() => process.kill('SIGTERM'), timeout);
+    const consume = bytes => { const value = bytes.toString('utf8'); text = (text + value).slice(-2 * 1024 * 1024); pendingLine += value; const lines = pendingLine.split(/\r?\n/); pendingLine = lines.pop(); for (const line of lines) log(line); if (pendingLine.length > 1000000) { process.kill('SIGTERM'); } };
+    if (!file) process.stdout.on('data', consume); process.stderr.on('data', consume);
+    process.on('error', error => { if (!settled) { settled = true; clearTimeout(timer); reject(error); } });
+    process.on('close', async code => { if (!settled) { settled = true; clearTimeout(timer); try { if (pendingLine) log(pendingLine); if (file) await finished(file); if (code === 0) resolvePromise(text.trim()); else { const error = new Problem(502, `The ${command} operation exited with status ${code}. Inspect its redacted job logs.`, 'host_operation_failed'); error.exitCode = code; reject(error); } } catch (error) { reject(error); } } });
+    process.stdin.on('error', () => {}); process.stdin.end(input);
+  });
+}
+const sqlName = value => { ensure(/^[a-z][a-z0-9_]{0,47}$/.test(value), 'Invalid managed database identifier.'); return value; };
+const quote = value => "'" + String(value).replace(/'/g, "''") + "'";
+const wait = signal => new Promise((resolvePromise, reject) => { const timer = setTimeout(resolvePromise, 500); signal?.addEventListener('abort', () => { clearTimeout(timer); reject(signal.reason); }, { once: true }); });
+export class HostDriver {
+  constructor(options = {}) { this.options = options; this.enabled = options.enabled === true; this.run = options.execute || execute; this.connect = options.createConnection || createConnection; }
+  requireHost() { ensure(this.enabled, 'Host execution is disabled. Enable the local worker after completing the VPS preflight.', 503, 'host_not_configured'); }
+  async docker(args, context, extra = {}) { this.requireHost(); try { return await this.run('docker', args, { signal: context.signal, log: context.log, ...extra }); } catch (error) { if (error.code === 'ENOENT') throw new Problem(503, 'Docker is not installed or available to this worker.', 'host_not_configured'); throw error; } }
+  async network(context) { try { await this.docker(['network', 'inspect', 'drevanta-private'], context, { log: () => {} }); } catch { await this.docker(['network', 'create', '--label', 'drevanta.managed=true', 'drevanta-private'], context); } }
+  async deploy(context) {
+    this.requireHost(); const { app, source, root, store, job, signal, log, environment } = context;
+    if (app.hostname) ensure(this.options.proxySocket, 'Configure the local reverse-proxy host agent before publishing a hostname.', 503, 'host_not_configured');
+    await this.network(context);
+    const image = `drevanta/app-${app.id.replaceAll('_', '-').toLowerCase()}:${source.sha256.slice(0, 16)}-${app.configRevision}`;
+    const name = `dv-${app.id}-${job.id.slice(-12)}`, directory = join(store.directory, 'builds', job.id);
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    let dockerfile = join(root, 'Dockerfile');
+    try { ensure((await lstat(dockerfile)).isFile(), 'Dockerfile must be a regular file.'); }
+    catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      ensure(app.framework !== 'php', 'PHP applications currently require their own production Dockerfile. A native PHP-FPM recipe is not enabled.', 409, 'runtime_configuration_required');
+      let install = '';
+      try { const pkg = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')); ensure(!pkg.packageManager || pkg.packageManager.startsWith('npm@'), 'Provide a Dockerfile for Yarn or pnpm projects.'); try { await lstat(join(root, 'package-lock.json')); install = 'RUN npm ci\n'; } catch { install = 'RUN npm install\n'; } } catch (error) { if (error.code !== 'ENOENT') throw error; ensure(app.framework === 'static', 'A Node application needs package.json or a Dockerfile.'); }
+      const build = app.buildCommand ? `RUN ${JSON.stringify(['sh', '-lc', app.buildCommand])}\n` : '';
+      const publicArguments = Object.keys(app.buildEnvironment || {}).map(key => `ARG ${key}\nENV ${key}=$${key}\n`).join('');
+      const base = `FROM node:24-bookworm-slim AS build\nWORKDIR /app\nCOPY --chown=node:node . .\nUSER node\n${publicArguments}${install}${build}`;
+      const content = app.framework === 'static' ? `${base}\nFROM caddy:2-alpine\nCOPY --from=build --chown=1000:1000 ${JSON.stringify(['/app/' + (app.publishDirectory || '.'), '/srv'])}\nUSER 1000:1000\nCMD ${JSON.stringify(['caddy', 'file-server', '--root', '/srv', '--listen', ':' + app.port])}\n` : `${base}\nENV NODE_ENV=production\nEXPOSE ${app.port}\nCMD ${JSON.stringify(['sh', '-lc', app.startCommand])}\n`;
+      dockerfile = join(directory, 'Dockerfile'); await writeFile(dockerfile, content, { mode: 0o600 });
+    }
+    log('Building the source snapshot. Existing application traffic remains on the prior release.');
+    await this.docker(['build', '--label', `drevanta.application=${app.id}`, '--label', `drevanta.source=${source.sha256}`, ...Object.entries(app.buildEnvironment || {}).flatMap(([key, value]) => ['--build-arg', `${key}=${value}`]), '--file', dockerfile, '--tag', image, root], context, { timeout: 15 * 60_000 });
+    signal.throwIfAborted();
+    const envFile = join(directory, 'runtime.env');
+    for (const value of Object.values(environment)) ensure(!/[\r\n\0]/.test(value), 'Multiline environment values require an application secret file adapter.');
+    await writeFile(envFile, Object.entries({ ...environment, PORT: String(app.port), NODE_ENV: environment.NODE_ENV || 'production' }).map(([key, value]) => `${key}=${value}`).join('\n'), { mode: 0o600 });
+    try {
+      await this.docker(['run', '--detach', '--name', name, '--label', `drevanta.application=${app.id}`, '--label', 'drevanta.managed=true', '--network', 'drevanta-private', '--add-host', 'host.docker.internal:host-gateway', '--publish', `127.0.0.1::${app.port}`, '--env-file', envFile, '--cpus', String(this.options.appCPUs || 1), '--memory', this.options.appMemory || '512m', '--pids-limit', '256', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--restart', 'unless-stopped', image], context);
+      const mapping = await this.docker(['port', name, `${app.port}/tcp`], context, { log: () => {} });
+      const match = /^127\.0\.0\.1:(\d+)$/m.exec(mapping); ensure(match, 'The candidate did not receive a private host port.', 502);
+      const port = Number(match[1]), health = app.healthPath || '/';
+      let ready = false;
+      for (let attempt = 0; attempt < 60; attempt++) {
+        signal.throwIfAborted();
+        try { const response = await fetch(`http://127.0.0.1:${port}${health}`, { redirect: 'manual', signal: AbortSignal.any([signal, AbortSignal.timeout(1500)]) }); if (response.status >= 200 && response.status < 400) { await response.body?.cancel(); ready = true; break; } await response.body?.cancel(); } catch { /* Readiness may wait for application initialization. */ }
+        await wait(signal);
+      }
+      if (!ready) { try { log(await this.docker(['logs', '--tail', '60', name], context, { log: () => {} })); } catch {} throw new Problem(502, 'The candidate failed its health check. The previous release is retained.', 'health_check_failed'); }
+      let publication = null;
+      if (app.hostname) {
+        log('The candidate passed readiness. Validating the owned Nginx route and HTTPS certificate.');
+        publication = await this.publish(app, port, signal);
+      }
+      log('The candidate passed its health check. Activating the release record.');
+      return { container: name, image, privatePort: port, url: publication?.url || null, publicationCommitted: !!publication, serving: publication ? 'https_proxy' : 'private_only', healthVerifiedAt: new Date().toISOString() };
+    } catch (error) { if (!error.partial) { try { await this.docker(['rm', '--force', name], { ...context, signal: undefined }, { log: () => {} }); } catch {} } else log('Publication is uncertain. The candidate was retained for reconciliation; inspect the local proxy agent before retrying.'); throw error; }
+    finally { await unlink(envFile).catch(() => {}); }
+  }
+  async publish(app, port, signal) {
+    signal.throwIfAborted();
+    return new Promise((resolvePromise, reject) => {
+      const socket = this.connect(this.options.proxySocket); let output = '', complete = false, submitted = false;
+      const timer = setTimeout(() => socket.destroy(Error('The reverse-proxy operation timed out.')), 240000);
+      const cleanup = () => clearTimeout(timer);
+      socket.on('connect', () => { submitted = true; socket.write(JSON.stringify({ action: 'proxy.publish', applicationId: app.id, hostname: app.hostname, port, healthPath: app.healthPath || '/' }) + '\n'); });
+      socket.on('data', chunk => { output += chunk.toString(); if (output.length > 16000) socket.destroy(Error('Invalid host-agent response.')); if (output.includes('\n') && !complete) { complete = true; cleanup(); socket.end(); try { const result = JSON.parse(output.split('\n')[0]); if (!result.ok || !result.tls || result.url !== `https://${app.hostname}`) { const error = new Problem(502, result.error || 'The host agent did not verify publication.'); error.partial = result.recoveryRequired; throw error; } resolvePromise(result); } catch (error) { if (error.partial === undefined) error.partial = submitted; reject(error); } } });
+      socket.on('error', error => { if (!complete) { complete = true; cleanup(); error.partial = submitted; reject(error); } });
+      socket.on('close', () => { if (!complete) { complete = true; cleanup(); const error = Error('The local host agent closed without a result.'); error.partial = submitted; reject(error); } });
+    });
+  }
+  async retirePrevious(context) {
+    const previous = context.app.activeReleaseId && context.store.get('release', context.app.activeReleaseId);
+    if (!previous?.container) return;
+    try { await this.docker(['rm', '--force', previous.container], context); } catch { context.log('The new release is active, but the old container needs cleanup.'); }
+  }
+  async lifecycle(context) {
+    const release = context.store.get('release', context.app.activeReleaseId); ensure(release?.container, 'This application has no active release.', 409);
+    const action = context.job.type === 'application.stop' ? 'stop' : 'restart';
+    await this.docker([action, release.container], context);
+    const actual = await this.docker(['inspect', '--format', '{{.State.Running}}', release.container], context, { log: () => {} });
+    ensure((actual === 'true') === (action === 'restart'), 'The observed runtime state did not match the operation.', 502);
+    return { state: actual === 'true' ? 'running' : 'stopped' };
+  }
+  async service(engine, context) {
+    this.requireHost(); await this.network(context);
+    const name = `drevanta-${engine}`, secretDirectory = join(context.store.directory, 'database-secrets', engine);
+    await mkdir(secretDirectory, { recursive: true, mode: 0o700 });
+    const saved = context.store.get('engine', engine);
+    let rootRef = saved?.passwordRef;
+    if (!rootRef) rootRef = context.store.secret(randomBytes(32).toString('base64url'));
+    const rootPassword = context.store.reveal(rootRef);
+    await writeFile(join(secretDirectory, 'root-password'), rootPassword, { mode: 0o600 });
+    if (engine === 'mysql') await writeFile(join(secretDirectory, 'root.cnf'), `[client]\nuser=root\npassword=${rootPassword}\n`, { mode: 0o600 });
+    let exists = false;
+    try { const label = await this.docker(['inspect', '--format', '{{index .Config.Labels "drevanta.database"}}', name], context, { log: () => {} }); ensure(label === engine, 'A database container with this name exists outside Drevanta.'); exists = true; } catch (error) { if (error.code !== 'host_operation_failed') throw error; }
+    if (!exists) {
+      const image = engine === 'mysql' ? this.options.mysqlImage || 'mysql:8.4' : this.options.postgresImage || 'postgres:17-alpine';
+      const environment = engine === 'mysql' ? ['--env', 'MYSQL_ROOT_PASSWORD_FILE=/run/drevanta/root-password'] : ['--env', 'POSTGRES_PASSWORD_FILE=/run/drevanta/root-password'];
+      await this.docker(['run', '--detach', '--name', name, '--label', `drevanta.database=${engine}`, '--network', 'drevanta-private', '--restart', 'unless-stopped', '--mount', `type=bind,src=${secretDirectory},dst=/run/drevanta,readonly`, '--mount', `type=volume,src=drevanta-${engine}-data,dst=${engine === 'mysql' ? '/var/lib/mysql' : '/var/lib/postgresql/data'}`, ...environment, image], context, { timeout: 5 * 60_000 });
+    } else await this.docker(['start', name], context, { log: () => {} });
+    context.store.put('engine', { id: engine, passwordRef: rootRef, container: name });
+    let ready = false;
+    for (let attempt = 0; attempt < 80; attempt++) {
+      try { await this.admin(engine, 'SELECT 1;', context, false); ready = true; break; } catch { await wait(context.signal); }
+    }
+    ensure(ready, 'The database service did not become ready.', 502); return name;
+  }
+  async admin(engine, sql, context, logOutput = true) {
+    const args = engine === 'mysql' ? ['exec', '-i', 'drevanta-mysql', 'mysql', '--defaults-extra-file=/run/drevanta/root.cnf', '--batch', '--skip-column-names'] : ['exec', '-i', '--user', 'postgres', 'drevanta-postgres', 'psql', '--no-psqlrc', '--username=postgres', '--set=ON_ERROR_STOP=1', '--tuples-only'];
+    return this.docker(args, context, { input: sql, ...(logOutput ? {} : { log: () => {} }) });
+  }
+  async database(context) {
+    const { database: db, store, log } = context; await this.service(db.engine, context);
+    const name = sqlName(db.database), username = sqlName(db.username), password = store.reveal(db.passwordRef);
+    if (db.engine === 'mysql') {
+      await this.admin(db.engine, `CREATE DATABASE IF NOT EXISTS \`${name}\` CHARACTER SET utf8mb4; CREATE USER IF NOT EXISTS ${quote(username)}@'%' IDENTIFIED BY ${quote(password)}; ALTER USER ${quote(username)}@'%' IDENTIFIED BY ${quote(password)}; GRANT SELECT,INSERT,UPDATE,DELETE ON \`${name}\`.* TO ${quote(username)}@'%';`, context, false);
+    } else {
+      const databases = await this.admin(db.engine, `SELECT datname FROM pg_database WHERE datname=${quote(name)};`, context, false);
+      if (!databases.trim()) await this.admin(db.engine, `CREATE DATABASE "${name}";`, context, false);
+      const roles = await this.admin(db.engine, `SELECT rolname FROM pg_roles WHERE rolname=${quote(username)};`, context, false);
+      await this.admin(db.engine, `${roles.trim() ? 'ALTER' : 'CREATE'} ROLE "${username}" LOGIN PASSWORD ${quote(password)}; GRANT CONNECT ON DATABASE "${name}" TO "${username}";`, context, false);
+      await this.docker(['exec', '-i', '--user', 'postgres', 'drevanta-postgres', 'psql', '--no-psqlrc', '--username=postgres', '--dbname', name, '--set=ON_ERROR_STOP=1'], context, { input: `GRANT USAGE ON SCHEMA public TO "${username}"; GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO "${username}"; GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA public TO "${username}"; ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT SELECT,INSERT,UPDATE,DELETE ON TABLES TO "${username}"; ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT USAGE,SELECT ON SEQUENCES TO "${username}";`, log: () => {} });
+    }
+    log('Database and application credentials were provisioned on the private Docker network. No database port was published.');
+    return { host: `drevanta-${db.engine}`, port: db.engine === 'mysql' ? 3306 : 5432 };
+  }
+  async backup(context) {
+    const db = context.database; ensure(!db.external, 'External backups require the source provider.');
+    const directory = join(context.store.directory, 'backups'); await mkdir(directory, { recursive: true, mode: 0o700 });
+    const args = db.engine === 'mysql' ? ['exec', 'drevanta-mysql', 'mysqldump', '--defaults-extra-file=/run/drevanta/root.cnf', '--single-transaction', '--routines', '--events', '--triggers', '--no-tablespaces', sqlName(db.database)] : ['exec', '--user', 'postgres', 'drevanta-postgres', 'pg_dump', '--username=postgres', '--format=plain', '--no-owner', '--no-privileges', sqlName(db.database)];
+    const id = context.job.id, path = join(directory, id + '.sql');
+    await this.docker(args, context, { log: () => {}, timeout: 15 * 60_000, stdoutFile: path });
+    let bytes = 0; const hash = createHash('sha256');
+    for await (const chunk of createReadStream(path)) { bytes += chunk.length; hash.update(chunk); }
+    ensure(bytes > 0, 'The database tool returned an empty backup.', 502);
+    context.log('A private SQL backup was written and checksummed. A restore test is still required.'); return { backupId: id, sha256: hash.digest('hex'), bytes, restoreVerified: false };
+  }
+  async import(context) {
+    const { database: db, store, job, log } = context, sql = await readFile(join(store.directory, 'imports', job.input.artifactId + '.sql'));
+    ensure(digest(sql) === job.input.sha256, 'The import artifact changed after review.', 409);
+    const count = db.engine === 'mysql' ? await this.admin('mysql', `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=${quote(db.database)};`, context, false) : await this.docker(['exec', '-i', '--user', 'postgres', 'drevanta-postgres', 'psql', '--no-psqlrc', '--username=postgres', '--dbname', sqlName(db.database), '--tuples-only', '--no-align', '--set=ON_ERROR_STOP=1'], context, { input: "SELECT COUNT(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg_toast%' AND c.relkind IN ('r','p','v','m','S','f');", log: () => {} });
+    ensure(/^\d+$/.test(count.trim()), 'Could not verify whether the target database is empty.', 502);
+    if (Number(count.trim()) > 0) {
+      const backup = store.get('operation', job.input.backupId);
+      ensure(job.input.overwriteAuthorized && backup?.type === 'database.backup' && backup.resourceId === db.id && backup.state === 'succeeded' && backup.result?.sha256, 'The database contains objects. Stop application writes, make a backup, and confirm this target as the owner before importing.', 409);
+      const hash = createHash('sha256'); for await (const chunk of createReadStream(join(store.directory, 'backups', backup.id + '.sql'))) hash.update(chunk);
+      ensure(hash.digest('hex') === backup.result.sha256, 'The recovery backup is unavailable or changed.', 409);
+    }
+    const username = `i_${randomBytes(10).toString('hex')}`, password = randomBytes(32).toString('base64url'), name = sqlName(db.database);
+    const secretDirectory = join(store.directory, 'database-secrets', db.engine), fileName = job.id + '.cnf';
+    try {
+      if (db.engine === 'mysql') {
+        await this.admin('mysql', `CREATE USER ${quote(username)}@'localhost' IDENTIFIED BY ${quote(password)}; GRANT ALL PRIVILEGES ON \`${name}\`.* TO ${quote(username)}@'localhost';`, context, false);
+        await writeFile(join(secretDirectory, fileName), `[client]\nuser=${username}\npassword=${password}\n`, { mode: 0o600 });
+        await this.docker(['exec', '-i', 'drevanta-mysql', 'mysql', `--defaults-extra-file=/run/drevanta/${fileName}`, '--binary-mode=1', '--database', name], context, { input: sql, log: () => {}, timeout: 15 * 60_000 });
+      } else {
+        await this.admin('postgres', `CREATE ROLE "${username}" LOGIN PASSWORD ${quote(password)}; GRANT CONNECT ON DATABASE "${name}" TO "${username}";`, context, false);
+        await this.docker(['exec', '-i', '--user', 'postgres', 'drevanta-postgres', 'psql', '--no-psqlrc', '--username=postgres', '--dbname', name, '--set=ON_ERROR_STOP=1'], context, { input: `GRANT USAGE,CREATE ON SCHEMA public TO "${username}";`, log: () => {} });
+        await this.docker(['exec', '-i', 'drevanta-postgres', 'psql', '--no-psqlrc', '--username', username, '--dbname', name, '--set=ON_ERROR_STOP=1'], context, { input: sql, log: () => {}, timeout: 15 * 60_000 });
+        await this.docker(['exec', '-i', '--user', 'postgres', 'drevanta-postgres', 'psql', '--no-psqlrc', '--username=postgres', '--dbname', name, '--set=ON_ERROR_STOP=1'], context, { input: `REASSIGN OWNED BY "${username}" TO postgres; DROP OWNED BY "${username}";`, log: () => {} });
+      }
+      await this.database(context);
+      log('The SQL tool completed the import. Verify application behavior, records and separately transferred files before switching production traffic.');
+      return { databaseId: db.id, sha256: job.input.sha256, applicationVerificationRequired: true };
+    } catch (error) { error.partial = true; throw error; }
+    finally {
+      try { await this.admin(db.engine, db.engine === 'mysql' ? `DROP USER IF EXISTS ${quote(username)}@'localhost';` : `DROP ROLE IF EXISTS "${username}";`, { ...context, signal: undefined }, false); } catch { log('The temporary import account needs administrator cleanup.'); }
+      await unlink(join(secretDirectory, fileName)).catch(() => {});
+    }
+  }
+  async test(context) {
+    const db = context.database;
+    if (!db.external) { await this.admin(db.engine, 'SELECT 1;', context, false); return { connected: true, transport: 'private' }; }
+    this.requireHost(); await externalHost(db.host, this.options.trustedDatabaseHosts || []);
+    ensure(Number.isInteger(db.port) && db.port > 0 && db.port <= 65535, 'Invalid database port.');
+    const directory = join(context.store.directory, 'connection-tests', context.job.id); await mkdir(directory, { recursive: true, mode: 0o700 });
+    const ca = db.caRef ? join(directory, 'ca.pem') : null; if (ca) await writeFile(ca, context.store.reveal(db.caRef), { mode: 0o600 });
+    try {
+      const password = context.store.reveal(db.passwordRef);
+      if (db.engine === 'mysql') {
+        ensure(!/[\r\n]/.test(password), 'The external client configuration does not support multiline passwords.');
+        const file = join(directory, 'client.cnf'); await writeFile(file, `[client]\nuser=${db.username}\npassword="${password.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"\nhost=${db.host}\nport=${db.port}\nssl-mode=VERIFY_IDENTITY\n${ca ? `ssl-ca=${ca}\n` : ''}`, { mode: 0o600 });
+        await this.run('mysql', [`--defaults-extra-file=${file}`, '--connect-timeout=8', '--database', db.database, '--execute', 'SELECT 1'], { signal: context.signal, log: () => {}, timeout: 15000 }); await unlink(file);
+      } else await this.run('psql', ['--no-psqlrc', '--set=ON_ERROR_STOP=1', '--command', 'SELECT 1'], { signal: context.signal, env: { PGHOST: db.host, PGPORT: String(db.port), PGDATABASE: db.database, PGUSER: db.username, PGPASSWORD: password, PGSSLMODE: 'verify-full', PGCONNECT_TIMEOUT: '8', ...(ca ? { PGSSLROOTCERT: ca } : {}) }, log: () => {}, timeout: 15000 });
+      context.log('External database credentials and the verified TLS connection passed SELECT 1.'); return { connected: true, transport: 'verified_tls' };
+    } finally { await unlink(join(directory, 'client.cnf')).catch(() => {}); if (ca) await unlink(ca).catch(() => {}); }
+  }
+  async scan(context) {
+    ensure(this.options.scanner === 'clamdscan', 'Configure clamdscan before private uploads can leave quarantine.', 503, 'scanner_not_configured');
+    try { await this.run('clamdscan', ['--fdpass', '--no-summary', context.object.path], { signal: context.signal, log: () => {}, timeout: 60000 }); context.log('The configured malware scanner accepted the file.'); return { clean: true }; }
+    catch (error) { if (error.code === 'ENOENT') throw new Problem(503, 'clamdscan is unavailable; the file remains quarantined.', 'scanner_not_configured'); if (error.exitCode === 1) return { clean: false }; throw error; }
+  }
+  async ssh(context) {
+    ensure(this.options.sshHome && this.options.sshAccount, 'Configure the managed SSH account and its home directory before applying keys.', 503, 'host_not_configured');
+    const home = await realpath(this.options.sshHome), directory = join(home, '.ssh'), target = join(directory, 'authorized_keys');
+    await mkdir(directory, { recursive: true, mode: 0o700 }); ensure(!(await lstat(directory)).isSymbolicLink(), 'The managed .ssh directory cannot be a symbolic link.');
+    let previous = '';
+    try { ensure(!(await lstat(target)).isSymbolicLink(), 'authorized_keys cannot be a symbolic link.'); previous = await readFile(target, 'utf8'); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    const start = '# BEGIN DREVANTA MANAGED KEYS', end = '# END DREVANTA MANAGED KEYS';
+    ensure((previous.includes(start) && previous.includes(end)) || (!previous.includes(start) && !previous.includes(end)), 'Repair the incomplete managed SSH key block before applying changes.');
+    const unmanaged = previous.replace(new RegExp(`${start}[\\s\\S]*?${end}\\n?`, 'g'), '').trimEnd();
+    const keys = context.store.list('sshKey').filter(key => !key.revokedAt);
+    const content = `${unmanaged}${unmanaged ? '\n' : ''}${start}\n${keys.map(key => key.key + ' drevanta:' + key.id).join('\n')}\n${end}\n`;
+    const temporary = join(directory, `.drevanta-${randomBytes(8).toString('hex')}`);
+    await writeFile(temporary, content, { mode: 0o600, flag: 'wx' }); await rename(temporary, target); await chmod(directory, 0o700); await chmod(target, 0o600);
+    for (const key of context.store.list('sshKey')) context.store.put('sshKey', { ...key, appliedAt: new Date().toISOString() });
+    context.log('Updated Drevanta’s key block while preserving unmanaged authorized keys. Existing shell sessions are not terminated.');
+    return { account: this.options.sshAccount, activeKeys: keys.length };
+  }
+}

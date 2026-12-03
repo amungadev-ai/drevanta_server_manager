@@ -1,0 +1,126 @@
+/* Annotation-driven console presentation. Original source models and action IDs are retained. */
+html.dv-unified body .search-field{display:flex;align-items:center;gap:8px;position:relative;min-width:0;min-height:36px;height:auto;padding:0 11px;border:1px solid var(--control-border);border-radius:6px;background:var(--overlay);color:var(--muted);box-shadow:none}
+html.dv-unified body .search-field>svg{position:static!important;inset:auto!important;transform:none!important;align-self:center;width:16px;height:16px;flex:0 0 16px;margin:0;pointer-events:none}
+html.dv-unified body .search-field input[type=search]{appearance:none;-webkit-appearance:none;display:block;flex:1;min-width:0;width:100%;height:34px!important;min-height:34px!important;max-height:none;padding:7px 0!important;margin:0;border:0!important;border-radius:0!important;outline:0!important;box-shadow:none!important;background:transparent!important;font-family:var(--font-ui);font-size:.875rem;line-height:20px;font-weight:400;color:var(--text)}
+html.dv-unified body .search-field:focus-within{outline:2px solid var(--focus-ring);outline-offset:2px;border-color:var(--control-border-hover)}
+html.dv-unified body .search-field input[type=search]::-webkit-search-decoration{display:none}
+html.dv-unified #main .search-field{min-height:36px;padding:0 11px;border-radius:6px;box-shadow:none}
+html.dv-unified body .domain-view-toggle{display:inline-flex;align-items:center;flex-shrink:0;gap:2px;padding:2px;border:1px solid var(--border);border-radius:6px;background:var(--sunken)}
+html.dv-unified body .domain-view-toggle>button{display:inline-flex;align-items:center;justify-content:center;gap:5px;min-width:58px;min-height:28px;height:28px;padding:3px 7px;border:1px solid transparent;border-radius:4px;background:transparent;color:var(--secondary);font:500 .875rem/20px var(--font-ui);white-space:nowrap;cursor:pointer}
+html.dv-unified body .domain-view-toggle>button>svg{width:14px;height:14px}
+html.dv-unified body .domain-view-toggle>button[aria-pressed=true]{background:var(--overlay);color:var(--text);border-color:var(--border);box-shadow:var(--shadow-sm)}
+html.dv-unified body .domain-view-toggle>button:hover{background:var(--surface-hover)}
+html.dv-unified body .domain-view-toggle>button:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px}
+html.dv-unified #main .domain-view-toggle{gap:2px;padding:2px;border-radius:6px}
+html.dv-unified #main .domain-view-toggle>button{min-width:58px;min-height:28px;height:28px;padding:3px 7px;font-size:.875rem;line-height:20px}
+html.dv-unified #main .domain-view-toggle>button>svg{width:14px;height:14px}
+html.dv-unified main.domain-workspace .domain-zone-card-top{grid-template-columns:32px minmax(0,1fr) auto;grid-template-areas:"icon identity manage";gap:8px 12px}
+html.dv-unified main.domain-workspace .domain-zone-card-top .domain-zone-icon{width:32px;height:32px;flex-basis:32px}
+html.dv-unified main.domain-workspace .domain-zone-primary{gap:6px 10px}
+html.dv-unified main.domain-workspace .domain-zone-card[data-connection-tone=connected] .domain-zone-icon{background:var(--success-bg);border-color:var(--success-border);color:var(--success)}
+html.dv-unified main.domain-workspace .domain-zone-card[data-connection-tone=attention] .domain-zone-icon{background:var(--warning-bg);border-color:var(--warning-border);color:var(--warning)}
+html.dv-unified main.domain-workspace .domain-zone-card[data-connection-tone=error] .domain-zone-icon{background:var(--danger-bg);border-color:var(--danger-border);color:var(--danger)}
+html.dv-unified main.domain-workspace .domain-zone-icon{position:relative;cursor:help}
+html.dv-unified main.domain-workspace .domain-zone-icon .domain-icon-tooltip{display:none;position:absolute;z-index:60;inset:auto auto calc(100% + 8px) 0;min-width:max-content;max-width:250px;padding:6px 8px;background:var(--tooltip-bg);color:var(--tooltip-text);border-radius:5px;box-shadow:var(--shadow-md);font-size:.75rem;line-height:18px;white-space:normal;pointer-events:none}
+html.dv-unified main.domain-workspace .domain-zone-icon:hover .domain-icon-tooltip,html.dv-unified main.domain-workspace .domain-zone-icon:focus .domain-icon-tooltip{display:block}
+html.dv-unified main.domain-workspace .domain-zone-card-top .domain-zone-meta{font-size:.75rem!important;line-height:18px}
+/* Tables across the console share compact rows; individual text sizes remain unchanged. */
+html.dv-unified body table th,html.dv-unified body table td{padding-top:6px!important;padding-bottom:6px!important}
+html.dv-unified #main table .cell-actions .icon-button,html.dv-unified #main table .cell-actions .button,html.dv-unified #main table .cell-actions .text-button{min-width:28px;min-height:28px;height:auto;padding-top:3px;padding-bottom:3px}
+html.dv-unified #main .domain-address-table{table-layout:fixed;min-width:420px;width:100%}
+html.dv-unified #main .domain-address-table col.domain-col-name{width:auto}
+html.dv-unified #main .domain-address-table col.domain-col-ssl{width:54px}
+html.dv-unified #main .domain-address-table col.domain-col-actions{width:146px}
+html.dv-unified #main .domain-address-table th:nth-child(2),html.dv-unified #main .domain-address-table .ssl-icon-cell{text-align:center}
+.dv-unified .address-connection-indicator{display:inline-block;position:relative;width:8px;height:8px;border-radius:50%;flex:0 0 8px;background:var(--warning);cursor:help}
+.dv-unified .address-connection-indicator[data-connection-tone=connected]{background:var(--success)}
+.dv-unified .address-connection-indicator[data-connection-tone=error]{background:var(--danger)}
+.dv-unified .address-connection-indicator:after{display:none;content:attr(data-tooltip);position:absolute;z-index:60;bottom:calc(100% + 10px);left:-8px;white-space:nowrap;padding:6px 8px;border-radius:5px;background:var(--tooltip-bg);color:var(--tooltip-text);font-size:.75rem;line-height:18px;box-shadow:var(--shadow-md)}
+.dv-unified .address-connection-indicator:hover:after,.dv-unified .address-connection-indicator:focus:after{display:block}
+.dv-unified .certificate-status{display:inline-grid;place-items:center;position:relative;min-width:26px;min-height:26px;color:var(--danger);border-radius:4px;cursor:help}
+.dv-unified .certificate-status[data-ssl-state=active]{color:var(--success)}
+.dv-unified .certificate-status:after{display:none;content:attr(data-tooltip);position:absolute;z-index:60;bottom:calc(100% + 6px);left:50%;transform:translateX(-50%);white-space:nowrap;padding:6px 8px;border-radius:5px;background:var(--tooltip-bg);color:var(--tooltip-text);font-size:.75rem;line-height:18px;box-shadow:var(--shadow-md)}
+.dv-unified .certificate-status:hover:after,.dv-unified .certificate-status:focus:after{display:block}
+.dv-unified .address-view-toolbar{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 14px;border-bottom:1px solid var(--border)}
+.dv-unified .address-view-count{font-size:.75rem;line-height:18px;color:var(--muted)}
+.dv-unified .address-view-region[data-address-view=grid]{overflow:visible;background:var(--raised);padding:12px}
+html.dv-unified #main table[data-address-view=grid]{display:block;min-width:0;border:0;background:transparent}
+html.dv-unified #main table[data-address-view=grid]>colgroup{display:none}
+html.dv-unified #main table[data-address-view=grid]>thead{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+html.dv-unified #main table[data-address-view=grid]>tbody{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,17rem),1fr));gap:12px}
+html.dv-unified #main table[data-address-view=grid]>tbody>tr{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"identity ssl" "actions actions";align-items:center;gap:10px;padding:12px;background:var(--overlay);border:1px solid var(--border);border-radius:8px;box-shadow:var(--shadow-sm)}
+html.dv-unified #main table[data-address-view=grid]>tbody>tr>td{display:block;padding:0!important;border:0!important;min-width:0}
+html.dv-unified #main table[data-address-view=grid]>tbody>tr>td:nth-child(1){grid-area:identity}
+html.dv-unified #main table[data-address-view=grid]>tbody>tr>td:nth-child(2){grid-area:ssl}
+html.dv-unified #main table[data-address-view=grid]>tbody>tr>td:nth-child(3){grid-area:actions;padding-top:10px!important;border-top:1px solid var(--border)!important}
+html.dv-unified #main table[data-address-view=grid] .domain-hostname{white-space:normal;overflow-wrap:anywhere;overflow:visible;text-overflow:clip}
+html.dv-unified #main table[data-address-view=grid] .cell-actions{justify-content:flex-start}
+html.dv-unified #main table[data-address-view=grid]>tbody>tr:has(td[colspan]){grid-column:1/-1;display:block}
+/* Application view selection changes only the layout of the source cards. */
+html.dv-unified #main.application-workspace{container-name:applications-workspace;container-type:inline-size}
+html.dv-unified #main.application-workspace .section-toolbar{flex-wrap:wrap;gap:12px}
+html.dv-unified #main .application-toolbar-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex:1 1 360px;min-width:0}
+html.dv-unified #main .application-toolbar-actions .search-field{width:auto;flex:1 1 180px;max-width:320px;min-width:0}
+html.dv-unified #main .app-grid[data-application-layout=list]{grid-template-columns:minmax(0,1fr);gap:8px}
+html.dv-unified #main .app-grid[data-application-layout=list]>.app-card{grid-template-columns:32px minmax(140px,1fr) minmax(150px,1fr) auto auto;gap:0 12px;padding:12px 14px;align-items:center}
+html.dv-unified #main .app-grid[data-application-layout=list] .app-top>.app-logo{grid-column:1;grid-row:1/3;width:32px;height:32px}
+html.dv-unified #main .app-grid[data-application-layout=list] .app-top>.badge{grid-column:5;grid-row:1/3}
+html.dv-unified #main .app-grid[data-application-layout=list] .app-name{grid-column:2;grid-row:1;font-size:.875rem;line-height:20px;letter-spacing:0}
+html.dv-unified #main .app-grid[data-application-layout=list] .app-domain{grid-column:2;grid-row:2}
+html.dv-unified #main .app-grid[data-application-layout=list] .app-meta{grid-column:3;grid-row:1;margin:0;gap:8px;min-width:0}
+html.dv-unified #main .app-grid[data-application-layout=list] .app-repo{grid-column:3;grid-row:2;margin:2px 0 0;min-width:0}
+html.dv-unified #main .app-grid[data-application-layout=list] .app-footer{grid-column:4;grid-row:1/3;border:0;padding:0;margin:0;justify-content:flex-end}
+html.dv-unified #main .app-grid[data-application-layout=list] .app-footer>.icon{display:none}
+html.dv-unified #main #app-grid>.app-card[hidden],html.dv-unified #main #app-no-results[hidden]{display:none!important}
+@container applications-workspace (max-width:760px){html.dv-unified #main .app-grid[data-application-layout=list]>.app-card{grid-template-columns:32px minmax(0,1fr) auto;gap:0 10px}html.dv-unified #main .app-grid[data-application-layout=list] .app-top>.badge{grid-column:3;grid-row:1/3}html.dv-unified #main .app-grid[data-application-layout=list] .app-meta{grid-column:2/-1;grid-row:3;margin-top:8px}html.dv-unified #main .app-grid[data-application-layout=list] .app-repo{grid-column:2/-1;grid-row:4;margin-top:4px}html.dv-unified #main .app-grid[data-application-layout=list] .app-footer{grid-column:2/-1;grid-row:5;justify-content:flex-start;margin-top:4px}}
+@container applications-workspace (max-width:520px){html.dv-unified #main .application-toolbar-actions{flex-basis:100%}html.dv-unified #main .application-toolbar-actions .search-field{max-width:none}html.dv-unified #main .app-grid[data-application-layout=list]>.app-card{padding:12px}}
+/* Theme the entire navigation rail with semantic roles for the chosen palette/mode. */
+html.dv-unified body .sidebar{background:var(--sidebar-bg)!important;color:var(--sidebar-text)!important;border-color:var(--sidebar-border)!important}
+html.dv-unified body .sidebar .brand,html.dv-unified body .sidebar .brand-wordmark,html.dv-unified body .sidebar .profile-copy,html.dv-unified body .sidebar .nav-item,html.dv-unified body .sidebar .workspace-copy{color:var(--sidebar-text)!important}
+html.dv-unified body .sidebar .nav-item-label{color:inherit!important}
+html.dv-unified body .sidebar .workspace-switch,html.dv-unified body .sidebar .profile,html.dv-unified body .sidebar .server-mini-rail{color:var(--sidebar-text)!important}
+html.dv-unified body .sidebar .workspace-switch small{color:var(--sidebar-muted)!important}
+html.dv-unified body .sidebar .workspace-avatar{background:var(--sidebar-hover-bg);border-color:var(--sidebar-border);color:var(--sidebar-text)}
+html.dv-unified body .sidebar .brand-mark,html.dv-unified body .sidebar .brand-dot,html.dv-unified body .sidebar .nav-item.active .icon{color:var(--sidebar-accent)!important}
+html.dv-unified body .sidebar .nav-label,html.dv-unified body .sidebar .nav-item .icon,html.dv-unified body .sidebar .profile small,html.dv-unified body .sidebar .server-mini-description,html.dv-unified body .sidebar .server-mini-foot{color:var(--sidebar-muted)!important}
+html.dv-unified body .sidebar .nav-item{min-height:36px!important;padding-top:5px!important;padding-bottom:5px!important}
+html.dv-unified body .sidebar .nav-item:hover{background:var(--sidebar-hover-bg)!important;color:var(--sidebar-text)!important}
+html.dv-unified body .sidebar .nav-item.active{background:var(--sidebar-active-bg)!important;color:var(--sidebar-active-text)!important;box-shadow:none}
+html.dv-unified body .sidebar .nav-item.active:before{background:var(--sidebar-accent)!important}
+html.dv-unified body .sidebar .nav-count,html.dv-unified body .sidebar .profile-avatar{background:var(--sidebar-hover-bg)!important;color:var(--sidebar-text)!important;border-color:var(--sidebar-border)!important}
+html.dv-unified body .sidebar .server-mini,html.dv-unified body .sidebar .workspace-switch{background:var(--sidebar-bg)!important;border-color:var(--sidebar-border)!important}
+html.dv-unified body .sidebar .server-mini-head{color:var(--sidebar-text)!important}
+html.dv-unified body .sidebar .server-mini-track{background:var(--sidebar-active-bg)}
+html.dv-unified body .sidebar .server-mini-track i{background:var(--sidebar-accent)}
+html.dv-unified body .sidebar-nav-scroll{scrollbar-color:var(--sidebar-muted) transparent}
+html.dv-unified body .sidebar .icon-button,html.dv-unified body .sidebar .profile .icon{color:var(--sidebar-text)!important}
+html.dv-unified body .sidebar .profile{border-color:var(--sidebar-border)!important}
+html.dv-unified body .sidebar a:focus-visible,html.dv-unified body .sidebar button:focus-visible{outline-color:var(--sidebar-accent)!important}
+html.dv-unified body .ai-fab{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:32px;width:auto;padding:6px 10px;right:16px;bottom:14px;border-radius:7px;font-size:.75rem;line-height:18px;background:var(--action-fill);color:var(--action-text);border-color:var(--action-border);box-shadow:var(--shadow-sm)}
+html.dv-unified body .ai-fab .ai-spark{font-size:15px}
+html.dv-unified body .page-footer .unified-design-reference{position:static;inset:auto;display:inline-flex;margin:0;padding:0;border:0;background:transparent;color:var(--muted);font-size:.75rem;line-height:18px;white-space:nowrap}
+.dv-unified .email-layout.mailbox-workspace{display:block;grid-template-columns:minmax(0,1fr)}
+.dv-unified .mailbox-workspace .mailbox-row{display:flex;align-items:center;gap:14px;padding:12px 16px;min-width:0}
+.dv-unified .mailbox-workspace .mailbox-row>div:first-child{flex:1;min-width:0}
+.dv-unified .mailbox-workspace .mailbox-address{font-size:.875rem;line-height:21px;overflow-wrap:anywhere}
+.dv-unified .mailbox-workspace .mailbox-open{margin-left:auto;min-height:32px;font-size:.875rem;white-space:nowrap}
+.dv-unified .nameserver-config{margin:16px 0 0;border:1px solid var(--border);border-radius:8px;background:var(--overlay);overflow:hidden}
+.dv-unified .nameserver-config>summary,.dv-unified .registrar-steps>summary{display:flex;align-items:center;gap:12px;min-height:42px;padding:12px 16px;cursor:pointer;list-style:none;font-size:.875rem;line-height:20px;font-weight:500;color:var(--text)}
+.dv-unified .nameserver-config>summary::-webkit-details-marker,.dv-unified .registrar-steps>summary::-webkit-details-marker{display:none}
+.dv-unified .nameserver-config>summary>span{margin-left:auto;font-size:.75rem;color:var(--muted);font-weight:400}
+.dv-unified .nameserver-config>summary:after,.dv-unified .registrar-steps>summary:after{content:'';width:6px;height:6px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(45deg);margin-left:auto;flex-shrink:0}
+.dv-unified .nameserver-config[open]>summary:after,.dv-unified .registrar-steps[open]>summary:after{transform:rotate(225deg)}
+.dv-unified .nameserver-config .nameserver-central-panel{border:0;border-radius:0;margin:0;box-shadow:none}
+.dv-unified .nameserver-config .nameserver-live-preview{display:flex;justify-content:flex-end;padding:0;border:0;background:transparent;margin:0 0 12px}
+.dv-unified .nameserver-config .nameserver-live-preview>div[hidden],.dv-unified .nameserver-config form>.section-heading[hidden],.dv-unified .nameserver-block-head[hidden]{display:none!important}
+.dv-unified .nameserver-domain-mode{margin-bottom:16px}
+.dv-unified .nameserver-domain-mode .settings-section{padding:20px}
+.dv-unified .nameserver-domain-mode .section-heading{margin-bottom:12px}
+.dv-unified .nameserver-domain-mode .section-heading p{font-size:.875rem;line-height:21px}
+.dv-unified .registrar-steps{border-top:1px solid var(--border);margin-top:14px}
+.dv-unified .registrar-steps>summary{padding:12px 0}
+.dv-unified .registrar-steps .dns-setup-steps{padding-bottom:4px;margin-top:0}
+@container domains-workspace (max-width:760px){html.dv-unified main.domain-workspace [data-domain-layout=list] .domain-zone-card-top{grid-template-columns:32px minmax(0,1fr) auto;grid-template-areas:"icon identity manage"}}
+@container domains-workspace (max-width:520px){html.dv-unified main.domain-workspace [data-domain-layout=list] .domain-zone-card-top{grid-template-columns:32px minmax(0,1fr) auto;grid-template-areas:"icon identity manage";gap:8px}.dv-unified .domain-workspace .domain-inline-separator{display:none}.dv-unified .domain-workspace .domain-zone-card-top .domain-zone-meta{display:block!important}}
+@media(max-width:600px){.dv-unified .mailbox-workspace .mailbox-row{flex-wrap:wrap;gap:8px 12px}.dv-unified .mailbox-workspace .mailbox-row>div:first-child{flex-basis:calc(100% - 100px)}.dv-unified .mailbox-workspace .mailbox-open{margin-left:0}.dv-unified .nameserver-config>summary>span{display:none}html.dv-unified body .page-footer .unified-design-reference{margin-left:0}}
+@media(pointer:coarse){html.dv-unified body .sidebar .nav-item{min-height:44px!important}html.dv-unified body .domain-view-toggle>button,html.dv-unified body .search-field input[type=search]{min-height:44px!important;height:44px!important}html.dv-unified #main table .cell-actions .icon-button,html.dv-unified #main table .cell-actions .button,html.dv-unified #main table .cell-actions .text-button{min-height:44px;min-width:44px}html.dv-unified body .ai-fab{min-height:44px}.dv-unified .mailbox-workspace .mailbox-open{min-height:44px}}

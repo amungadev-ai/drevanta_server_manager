@@ -1,0 +1,42 @@
+
+/* Keep the sidebar and workspace widths in sync when the desktop rail collapses. */
+@media (min-width: 951px) {
+  body { --sidebar-width: 256px; }
+  body.sidebar-collapsed { --sidebar-width: 76px; }
+  body:not(.sidebar-collapsed) .sidebar {
+    width: 256px !important;
+  }
+  body.sidebar-collapsed .sidebar {
+    width: 76px !important;
+    min-width: 76px !important;
+    padding-left: 10px !important;
+    padding-right: 10px !important;
+  }
+  body .shell {
+    margin-left: var(--sidebar-width) !important;
+    transition: margin-left .22s ease;
+  }
+  body .sidebar {
+    transition: width .22s ease, padding .22s ease, transform .24s ease;
+  }
+  body.sidebar-collapsed .sidebar .nav-item {
+    width: 100%;
+    justify-content: center;
+    padding-left: 0 !important;
+    padding-right: 0 !important;
+  }
+  body.sidebar-collapsed .sidebar .nav-item .icon {
+    margin: 0;
+  }
+  body.sidebar-collapsed .sidebar .brand {
+    justify-content: center;
+    padding-left: 0;
+    padding-right: 0;
+  }
+}
+@media (max-width: 950px) {
+  body .shell { margin-left: 0 !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+  body .shell, body .sidebar { transition: none !important; }
+}

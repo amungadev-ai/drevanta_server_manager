@@ -1,0 +1,20 @@
+'use client';
+
+import Link from 'next/link';
+import { useState } from 'react';
+import { GitBranch, GitCommitHorizontal, FileText } from 'lucide-react';
+import { useWorkspace } from './workspace-provider';
+import { Badge, Button, Card, Dialog, EmptyState, PageHeading, SearchField, SegmentedControl, StatusBadge } from './ui';
+
+export function DeploymentTable({ appName }: { appName?: string }) {
+  const { deployments } = useWorkspace(); const [query, setQuery] = useState(''), [status, setStatus] = useState('all'), [selected, setSelected] = useState<string | null>(null), [page, setPage] = useState(1);
+  const list = deployments.filter(d => (!appName || d.app === appName) && (status === 'all' || d.status === status) && `${d.app} ${d.commit} ${d.hash}`.toLowerCase().includes(query.toLowerCase()));
+  const selectedItem = deployments.find(d => d.id === selected), pageSize = 8, total = Math.max(1, Math.ceil(list.length / pageSize)), current = Math.min(page, total);
+  return <>
+    {!appName && <div className="collection-toolbar"><SegmentedControl label="Deployment status" value={status} onChange={v => { setStatus(v); setPage(1); }} options={['all', 'Ready', 'Building', 'Failed'].map(v => ({ value: v, label: v === 'all' ? 'All deployments' : v }))} /><SearchField label="Search deployments" placeholder="Search applications or commits…" value={query} onChange={v => { setQuery(v); setPage(1); }} /></div>}
+    <Card padded={false}><div className="table-wrap" tabIndex={0} role="region" aria-label="Deployment history"><table><thead><tr><th>Application / commit</th><th>Source</th><th>Status</th><th>Duration</th><th>Created</th><th><span className="sr-only">View details</span></th></tr></thead><tbody>{list.slice((current - 1) * pageSize, current * pageSize).map(d => <tr key={d.id}><td><strong>{d.app}</strong><small>{d.commit}</small></td><td><span className="inline-icon"><GitBranch size={14} />{d.branch}</span><small className="mono">{d.hash}</small></td><td><StatusBadge status={d.status} /></td><td className="tabular">{d.duration}</td><td className="muted">{d.time}</td><td><Button size="small" variant="ghost" onClick={() => setSelected(d.id)} aria-label={`View deployment ${d.hash} for ${d.app}`}><FileText size={15} />Details</Button></td></tr>)}</tbody></table></div>{!list.length && <EmptyState title="No matching deployments"><Button onClick={() => { setQuery(''); setStatus('all'); }}>Clear filters</Button></EmptyState>}</Card>
+    {!appName && <div className="pagination"><span aria-live="polite">{list.length ? (current - 1) * pageSize + 1 : 0}–{Math.min(current * pageSize, list.length)} of {list.length} deployments</span><div><Button size="small" disabled={current === 1} onClick={() => setPage(p => p - 1)}>Previous</Button><span>Page {current} of {total}</span><Button size="small" disabled={current === total} onClick={() => setPage(p => p + 1)}>Next</Button></div></div>}
+    <Dialog open={!!selectedItem} onClose={() => setSelected(null)} title={selectedItem ? `${selectedItem.app} · Deployment` : 'Deployment'} description="Sample deployment details from your prototype." footer={<Button onClick={() => setSelected(null)}>Close</Button>}>{selectedItem && <><div className="details-list"><div><span>Status</span><StatusBadge status={selectedItem.status} /></div><div><span>Commit</span><code>{selectedItem.hash}</code></div><div><span>Message</span><strong>{selectedItem.commit}</strong></div><div><span>Branch</span><span className="inline-icon"><GitBranch size={15} />{selectedItem.branch}</span></div><div><span>Duration</span><span>{selectedItem.duration}</span></div></div><pre className="terminal">{`[demo] Repository reference loaded\n[demo] Build preview completed\n[demo] Health check passed\n[demo] Deployment ready`}</pre><p className="field-help">These are illustrative logs; no server command was executed.</p></>}</Dialog>
+  </>;
+}
+export function Deployments() { return <div className="page-stack"><PageHeading title="Deployments" description="Every push, every build, every release." /><DeploymentTable /></div>; }
