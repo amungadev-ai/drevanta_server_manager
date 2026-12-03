@@ -77,7 +77,7 @@ def atomic(path,text,mode=0o600):
         if os.path.exists(temporary):os.unlink(temporary)
 class Installer:
     def __init__(self,package,archive_sha,address=None,scanner=False,root='/',command=None,probe=None):
-        self.package=pathlib.Path(package).resolve();self.meta=json.loads((self.package/'release.json').read_text());self.sha=archive_sha;self.address=address;self.scanner=scanner;self.root=pathlib.Path(root);self.external_command=command;self.external_probe=probe
+        self.package=pathlib.Path(package).resolve();self.meta=json.loads((self.package/'release.json').read_text());self.sha=archive_sha;self.address=address;self.scanner=scanner;self.root=pathlib.Path(root).resolve();self.external_command=command;self.external_probe=probe
         self.log=self.path('/var/log/drevanta-install.log');self.log.parent.mkdir(parents=True,exist_ok=True);self.log.touch(mode=0o600,exist_ok=True);self.log.chmod(0o600)
     def path(self,value):return self.root/value.lstrip('/')
     def command(self,argv,sensitive=False,timeout=900):
