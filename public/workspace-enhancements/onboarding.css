@@ -68,3 +68,12 @@ html.dv-onboarding body{background:var(--raised);color:var(--text);font-family:v
 @media(max-width:760px){.dv-onboarding .main{padding:0 16px 20px!important}.dv-onboarding .main>.content{margin-block:0;padding-block:16px}.dv-onboarding .onboarding-header{min-height:52px}.dv-onboarding .topline .secure{font-size:.75rem}.dv-onboarding .progress{margin:0 4px}}
 @media(max-width:600px){.dv-onboarding .panel{padding:16px!important}.dv-onboarding .sumrow{padding-inline:10px}.dv-onboarding .sumrow>b{max-width:62%}.dv-onboarding .grid2{gap:0}}
 @media(pointer:coarse){.dv-onboarding .btn,.dv-onboarding .field input,.dv-onboarding .onboarding-theme-tools button{min-height:44px;height:auto!important}.dv-onboarding .sumrow{min-height:56px}.dv-onboarding .sumrow .btn{min-height:44px!important;height:44px!important}}
+
+/* Real authenticator enrollment preserves the compact setup layout. */
+html[data-live-setup] .qr{display:block;width:144px;height:144px;padding:6px;background:#fff;overflow:hidden}
+html[data-live-setup] .qr svg{display:block;width:100%;height:100%}
+html[data-live-setup] .qr.verified{display:grid;place-items:center;font-size:40px;color:#16845b}
+html[data-live-setup] .qrtext{min-width:0}
+html[data-live-setup] .qrtext p{margin:6px 0}
+html[data-live-setup] .setup-authenticator-key{display:block;font:11px/1.5 var(--font-code,monospace);overflow-wrap:anywhere;user-select:all}
+html[data-live-setup] .setup-recovery-codes{font:12px/1.6 var(--font-code,monospace);white-space:pre-wrap;overflow-wrap:anywhere;user-select:all}

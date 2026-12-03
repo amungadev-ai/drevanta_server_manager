@@ -43,7 +43,7 @@
   function closeModal() { clearTimeout(jobTimer); if (dialog) { const old = dialog; dialog = null; old.close(); old.remove(); } currentJob = null; }
   function connection() {
     if (token) return `<div class="platform-connection"><div><strong>Connected to your VPS</strong><span>${escape(endpoint)} · ${session?.owner ? 'Owner session' : 'Scoped agent credential'}</span></div><div>${button('Refresh', 'refresh', '', 'small')}${button('Disconnect', 'disconnect', '', 'small ghost')}</div></div>`;
-    return panel('Connect your server', 'Use the server address or your optional custom hostname. Credentials stay in memory for this browser session.', form('connect', field('Control-plane address', 'endpoint', endpoint, 'url', 'HTTPS for a remote server. HTTP localhost is supported through an SSH tunnel.') + field('Username', 'username', 'admin') + field('Password', 'password', '', 'password') + `<details><summary>Connect with an agent token instead</summary>${field('API token', 'apiToken', '', 'password')}</details>`, 'Connect'), `<a class="text-button" href="/platform-setup.md" target="_blank" rel="noopener">Setup guide</a>`);
+    return panel('Connect your server', 'Use the server address or your optional custom hostname. Credentials stay in memory for this browser session.', form('connect', field('Control-plane address', 'endpoint', endpoint, 'url', 'HTTPS for a remote server. HTTP localhost is supported through an SSH tunnel.') + field('Username', 'username', 'admin') + field('Password', 'password', '', 'password') + field('Authenticator or recovery code (if enabled)', 'mfaCode') + `<details><summary>Connect with an agent token instead</summary>${field('API token', 'apiToken', '', 'password')}</details>`, 'Connect'), `<a class="text-button" href="/platform-setup.md" target="_blank" rel="noopener">Setup guide</a>`);
   }
   function heading(title, description, actions = '') {
     return `<div class="page-header"><div><h1>${escape(title)}</h1><p>${escape(description)}</p></div><div class="page-header-actions">${actions}</div></div>${connection()}<div class="platform-project-filter">${select('Project', 'selectedProject', [['', 'All projects'], ...projectOptions()], selectedProject)}${session?.owner ? button('New project', 'new-project', '', 'small') : ''}</div>${lastError ? `<p class="platform-error" role="alert">${escape(lastError)}</p>` : ''}`;
@@ -165,7 +165,7 @@
     try {
       let operation;
       switch (element.dataset.platformForm) {
-        case 'connect': endpoint = validateEndpoint(values.endpoint); safeWrite('drevanta-control-url', endpoint); status = await request('/status'); if (values.apiToken) token = values.apiToken; else token = (await request('/login', 'POST', { username: values.username, password: values.password })).token; session = await request('/session'); document.getElementById('drevantaFirstRun')?.classList.add('is-complete'); closeModal(); await refresh(); toast('Connected to the control plane.'); return;
+        case 'connect': endpoint = validateEndpoint(values.endpoint); safeWrite('drevanta-control-url', endpoint); status = await request('/status'); if (values.apiToken) token = values.apiToken; else token = (await request('/login', 'POST', { username: values.username, password: values.password, mfaCode: values.mfaCode })).token; session = await request('/session'); document.getElementById('drevantaFirstRun')?.classList.add('is-complete'); closeModal(); await refresh(); toast('Connected to the control plane.'); return;
         case 'project': await request('/projects', 'POST', { name: values.name }); break;
         case 'app': { const app = await request('/applications', 'POST', { name: values.name, projectId: values.projectId }); closeModal(); await load(); location.hash = '#applications/' + app.id; await render(); return; }
         case 'app-config': await request('/applications/' + id, 'PATCH', { ...values, expectedRevision: data.currentApp.configRevision, buildEnvironment: Object.fromEntries((values.buildEnvironment || '').split(/\r?\n/).filter(line => line.trim()).map(line => { const index = line.indexOf('='); if (index < 1) throw Error('Enter public build variables as NAME=value.'); return [line.slice(0, index).trim(), line.slice(index + 1)]; })), port: Number(values.port), source: { kind: values.sourceKind, repository: values.repository, branch: values.branch, autoDeploy: values.autoDeploy === 'on' } }); break;
@@ -241,6 +241,21 @@
   document.addEventListener('change', async event => { if (event.target.name === 'selectedProject') { selectedProject = event.target.value; safeWrite('drevanta-project', selectedProject); revision++; await render(); } if (event.target.name === 'fileApp') { fileApp = event.target.value; filePath = '.'; revision++; await render(); } });
   const observer = new MutationObserver(() => { if (!busy) render().catch(() => {}); }); observer.observe(main, { childList: true });
   window.addEventListener('hashchange', () => setTimeout(() => render().catch(error => toast(error.message, true)), 0));
+  window.addEventListener('message', async event => {
+    const frame = document.getElementById('drevantaFirstRun');
+    if (!frame || event.source !== frame.contentWindow || event.origin !== location.origin || event.data?.type !== 'drevanta-live-setup-complete') return;
+    try {
+      endpoint = location.origin; safeWrite('drevanta-control-url', endpoint);
+      if (event.data.session?.token) {
+        if (!/^dv_session_[A-Za-z0-9_-]{43}$/.test(event.data.session.token)) throw Error('Sign in to continue.');
+        token = event.data.session.token; session = await request('/session'); await load();
+      }
+      status = await request('/status'); if (!status.initialized) return;
+      frame.classList.add('is-complete'); frame.setAttribute('aria-hidden', 'true');
+      history.replaceState(null, '', location.pathname + location.search + (token ? '#overview' : '#settings/infrastructure'));
+      window.dispatchEvent(new HashChangeEvent('hashchange')); await render();
+    } catch (error) { token = ''; session = null; toast(error.message, true); }
+  });
   window.DrevantaConnectedPlatform = Object.freeze({ refresh, connected: () => !!token });
   render();
   request('/status').then(value => { if (value.initialized) { status = value; document.getElementById('drevantaFirstRun')?.classList.add('is-complete'); if (!location.hash) location.hash = '#settings/infrastructure'; render(); } }).catch(() => {});

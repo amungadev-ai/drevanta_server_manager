@@ -79,12 +79,16 @@ export class HostDriver {
   }
   async publish(app, port, signal) {
     signal.throwIfAborted();
+    return this.agent({ action: 'proxy.publish', applicationId: app.id, hostname: app.hostname, port, healthPath: app.healthPath || '/' }, `https://${app.hostname}`);
+  }
+  async configureConsole(hostname) { ensure(this.options.proxySocket, 'The local HTTPS adapter is not configured.', 503); return this.agent({ action: 'console.domain', hostname }, 'https://' + hostname); }
+  async agent(payload, expectedURL) {
     return new Promise((resolvePromise, reject) => {
       const socket = this.connect(this.options.proxySocket); let output = '', complete = false, submitted = false;
       const timer = setTimeout(() => socket.destroy(Error('The reverse-proxy operation timed out.')), 240000);
       const cleanup = () => clearTimeout(timer);
-      socket.on('connect', () => { submitted = true; socket.write(JSON.stringify({ action: 'proxy.publish', applicationId: app.id, hostname: app.hostname, port, healthPath: app.healthPath || '/' }) + '\n'); });
-      socket.on('data', chunk => { output += chunk.toString(); if (output.length > 16000) socket.destroy(Error('Invalid host-agent response.')); if (output.includes('\n') && !complete) { complete = true; cleanup(); socket.end(); try { const result = JSON.parse(output.split('\n')[0]); if (!result.ok || !result.tls || result.url !== `https://${app.hostname}`) { const error = new Problem(502, result.error || 'The host agent did not verify publication.'); error.partial = result.recoveryRequired; throw error; } resolvePromise(result); } catch (error) { if (error.partial === undefined) error.partial = submitted; reject(error); } } });
+      socket.on('connect', () => { submitted = true; socket.write(JSON.stringify(payload) + '\n'); });
+      socket.on('data', chunk => { output += chunk.toString(); if (output.length > 16000) socket.destroy(Error('Invalid host-agent response.')); if (output.includes('\n') && !complete) { complete = true; cleanup(); socket.end(); try { const result = JSON.parse(output.split('\n')[0]); if (!result.ok || !result.tls || result.url !== expectedURL) { const error = new Problem(502, result.error || 'The host agent did not verify publication.'); error.partial = !!result.recoveryRequired; throw error; } resolvePromise(result); } catch (error) { if (error.partial === undefined) error.partial = submitted; reject(error); } } });
       socket.on('error', error => { if (!complete) { complete = true; cleanup(); error.partial = submitted; reject(error); } });
       socket.on('close', () => { if (!complete) { complete = true; cleanup(); const error = Error('The local host agent closed without a result.'); error.partial = submitted; reject(error); } });
     });

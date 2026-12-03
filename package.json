@@ -1,8 +1,10 @@
 {
   "name": "drevanta-workspace",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "private": true,
-  "engines": { "node": ">=24.0.0" },
+  "engines": {
+    "node": ">=24.0.0"
+  },
   "scripts": {
     "dev": "next dev --hostname 0.0.0.0",
     "build": "node scripts/build-console-enhancements.mjs && next build --webpack",
@@ -19,7 +21,10 @@
     "control:test": "node --test server/test/*.test.mjs",
     "control:cli": "node server/cli.mjs",
     "control:mcp": "node server/mcp.mjs",
-    "check:platform-ui": "node scripts/check-platform-ui.mjs"
+    "check:platform-ui": "node scripts/check-platform-ui.mjs",
+    "check:onboarding": "node scripts/check-onboarding-ui.mjs",
+    "release:build": "node scripts/build-release.mjs",
+    "installer:generate": "node scripts/generate-installer.mjs"
   },
   "dependencies": {
     "next": "^16.0.0",

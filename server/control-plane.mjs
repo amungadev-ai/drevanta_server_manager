@@ -6,6 +6,8 @@ import { Store } from './store.mjs';
 import { Problem, ensure, label, databaseName, relativePath, allow, owner, issueCredential, publicCredential, passwordHash, passwordMatches, newSecret, digest, SCOPES, githubRepository, sshPublicKey } from './security.mjs';
 import { inspectZip, extractZip, createZip, projectEntries, SOURCE_LIMITS } from './archive.mjs';
 import { GitHubIntegration } from './github.mjs';
+import { Bootstrap } from './bootstrap.mjs';
+import { verifyOwnerMfa } from './totp.mjs';
 
 const now = () => new Date().toISOString();
 const terminal = new Set(['succeeded', 'failed', 'canceled', 'blocked', 'recovery_required']);
@@ -15,16 +17,21 @@ export class ControlPlane {
   constructor(options) {
     this.options = options; this.store = new Store(options.directory); this.driver = options.driver; this.running = new Map();
     this.github = new GitHubIntegration(this.store, options);
-    for (const operation of this.store.list('operation').filter(item => item.state === 'running')) this.store.put('operation', { ...operation, state: 'recovery_required', finishedAt: now(), error: 'The worker restarted during execution. Inspect the observed resources before retrying.' });
+    this.bootstrap = new Bootstrap(this, { ...options, configureConsole: options.configureConsole || (this.driver?.configureConsole ? hostname => this.driver.configureConsole(hostname) : null) });
+    if (options.recoverJobs !== false) for (const operation of this.store.list('operation').filter(item => item.state === 'running')) this.store.put('operation', { ...operation, state: 'recovery_required', finishedAt: now(), error: 'The worker restarted during execution. Inspect the observed resources before retrying.' });
   }
   async initialize(username, password) {
     if (this.store.get('owner', 'owner')) return;
     ensure(password, 'Set DREVANTA_OWNER_PASSWORD for the first start. It is not needed after the owner is created.');
     this.store.put('owner', { id: 'owner', username: label(username || 'admin', 50), passwordHash: await passwordHash(password) });
   }
-  async login(username, password) {
+  async login(username, password, mfaCode) {
     const account = this.store.get('owner', 'owner');
     ensure(account && username === account.username && await passwordMatches(password, account.passwordHash), 'Incorrect username or password.', 401, 'authentication_required');
+    const current = this.store.get('owner', 'owner'); ensure(current.passwordHash === account.passwordHash, 'The account changed during sign-in. Try again.', 409);
+    const verified = verifyOwnerMfa(this.store, current, mfaCode); this.store.put('owner', verified); return this.ownerSession(verified);
+  }
+  ownerSession(account) {
     const token = newSecret('dv_session'), credential = this.store.create('credential', { name: 'Owner session', owner: true, scopes: [], projectIds: [], hash: digest(token), kind: 'session', suffix: token.slice(-6), expiresAt: new Date(Date.now() + 8 * 3600_000).toISOString(), revokedAt: null });
     this.store.audit(credential, 'session.login', credential.id); return { token, expiresAt: credential.expiresAt, username: account.username };
   }

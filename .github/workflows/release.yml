@@ -1,0 +1,71 @@
+name: Package and release Drevanta
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: drevanta-release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - name: Check out release source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Set up release runtime
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Install builder dependencies
+        run: npm ci
+      - name: Verify the release
+        run: |
+          npm run typecheck
+          npm run check:tokens
+          npm run control:test
+          python3 -m unittest discover -s server/test -p '*_test.py'
+          python3 -m unittest discover -s deploy/test -p '*_test.py'
+          npm run check:platform-ui
+          npm run check:onboarding
+          node scripts/generate-installer.mjs
+          git diff --exit-code -- install.sh
+          bash -n install.sh deploy/install.sh
+          npm run build
+          npm run check:export
+          npm run check:parity
+          npm run check:domains
+          npm run check:console
+      - name: Verify and pin the ACME client image
+        run: |
+          docker pull docker.io/certbot/certbot:v5.10.0
+          docker run --rm docker.io/certbot/certbot:v5.10.0 --version
+          docker run --rm docker.io/certbot/certbot:v5.10.0 --help all > "$RUNNER_TEMP/certbot-help.txt"
+          grep -q -- '--ip-address' "$RUNNER_TEMP/certbot-help.txt"
+          grep -q -- '--required-profile' "$RUNNER_TEMP/certbot-help.txt"
+          image=$(docker image inspect docker.io/certbot/certbot:v5.10.0 --format '{{index .RepoDigests 0}}')
+          printf 'DREVANTA_CERTBOT_IMAGE=%s\n' "$image" >> "$GITHUB_ENV"
+      - name: Build the ready-to-run package
+        run: node scripts/build-release.mjs
+      - name: Verify the extracted package
+        run: |
+          python3 -c 'import importlib.util,pathlib;s=importlib.util.spec_from_file_location("payload","deploy/release_payload.py");m=importlib.util.module_from_spec(s);s.loader.exec_module(m);v=pathlib.Path("VERSION").read_text().strip();m.safe_extract("var/releases/drevanta-"+v+"-linux-x64.tar.gz","var/package-smoke")'
+          var/package-smoke/runtime/bin/node --version
+          var/package-smoke/runtime/bin/node -e 'require("node:sqlite")'
+          node scripts/check-release-runtime.mjs var/package-smoke
+      - name: Publish the verified release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(cat VERSION)
+          if gh release view "v$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            printf 'Release v%s already exists; assets were preserved. Bump VERSION to publish changes.\n' "$version"
+            exit 0
+          fi
+          gh release create "v$version" "var/releases/drevanta-$version-linux-x64.tar.gz" var/releases/SHA256SUMS install.sh --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Drevanta $version" --notes-file docs/RELEASE-NOTES.md --latest

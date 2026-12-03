@@ -135,7 +135,8 @@ def publish(data, config):
             atomic(challenge, configuration(data))
             try:
                 reload_nginx()
-                run(['/usr/bin/certbot', 'certonly', '--webroot', '--webroot-path', str(ACME), '--non-interactive', '--agree-tos', '--register-unsafely-without-email', '--domain', data['hostname']], 180)
+                from console_tls import certbot
+                certbot(['certonly', '--webroot', '--webroot-path', str(ACME), '--non-interactive', '--agree-tos', '--register-unsafely-without-email', '--no-directory-hooks', '--domain', data['hostname']])
             finally:
                 challenge.unlink(missing_ok=True)
                 reload_nginx()
@@ -173,9 +174,14 @@ class Handler(socketserver.StreamRequestHandler):
             raw = self.rfile.readline(8193)
             if len(raw) > 8192 or not raw.endswith(b'\n'):
                 raise ValueError('Invalid host operation envelope.')
-            result = publish(json.loads(raw), config)
+            data = json.loads(raw)
+            if isinstance(data, dict) and data.get('action') == 'console.domain':
+                if set(data) != {'action', 'hostname'}: raise ValueError('Unsupported console operation.')
+                from console_tls import configure
+                result = configure(data['hostname'])
+            else: result = publish(data, config)
         except Exception as error:
-            result = {'ok': False, 'error': str(error)[:2400], 'recoveryRequired': isinstance(error, RecoveryRequired)}
+            result = {'ok': False, 'error': str(error)[:2400], 'recoveryRequired': isinstance(error, RecoveryRequired) or getattr(error, 'recovery_required', False)}
         self.wfile.write(json.dumps(result).encode() + b'\n')
 
 def prepare_socket_directory(account):

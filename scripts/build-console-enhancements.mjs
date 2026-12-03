@@ -4,7 +4,7 @@ import ts from 'typescript';
 const manifest=JSON.parse(readFileSync('src/generated/unified-manifest.json','utf8'));
 const firstRun=readFileSync('public/unified-v1.7/first-run-source.html','utf8');
 if(createHash('sha256').update(firstRun).digest('hex')!==manifest.firstRun.sha256)throw Error('The setup baseline changed.');
-const onboarding=firstRun.replace('<html lang="en">','<html lang="en" class="dv-unified dv-onboarding">').replace('</head>','<link rel="stylesheet" href="/workspace-enhancements/fonts.css"><link rel="stylesheet" href="/unified-v1.7/design-tokens.css"><link rel="stylesheet" href="/workspace-enhancements/onboarding.css"><script src="/workspace-enhancements/onboarding-theme.js"></script></head>');
+const onboarding=firstRun.replace('<html lang="en">','<html lang="en" class="dv-unified dv-onboarding">').replace('</head>','<link rel="stylesheet" href="/workspace-enhancements/fonts.css"><link rel="stylesheet" href="/unified-v1.7/design-tokens.css"><link rel="stylesheet" href="/workspace-enhancements/onboarding.css"><script src="/workspace-enhancements/onboarding-theme.js"></script><script defer src="/vendor/qrcode.js"></script><script defer src="/workspace-enhancements/onboarding-platform.js"></script></head>');
 writeFileSync('public/workspace-enhancements/onboarding.html',onboarding);
 copyFileSync('src/styles/fonts.css','public/workspace-enhancements/fonts.css');
 const source=readFileSync('public/unified-v1.7/workspace-runtime.js','utf8');

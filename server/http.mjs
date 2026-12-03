@@ -4,6 +4,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { resolve, join, extname, sep } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { authenticate, ensure, Problem, digest } from './security.mjs';
+import { setupHTTP, remoteIP } from './setup-http.mjs';
 
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.png': 'image/png', '.ico': 'image/x-icon', '.md': 'text/markdown; charset=utf-8' };
 async function body(request, limit) { const chunks = []; let bytes = 0; for await (const chunk of request) { bytes += chunk.length; ensure(bytes <= limit, 'Request body exceeds the upload limit.', 413); chunks.push(chunk); } return Buffer.concat(chunks); }
@@ -12,7 +13,7 @@ export function createControlServer(plane, options = {}) {
   if (options.publicURL) origins.add(new URL(options.publicURL).origin);
   const server = createServer(async (request, response) => {
     response.setHeader('X-Content-Type-Options', 'nosniff'); response.setHeader('Referrer-Policy', 'no-referrer');
-    response.setHeader('Cache-Control', 'no-store');
+    response.setHeader('Cache-Control', 'no-store'); response.setHeader('X-Frame-Options', 'SAMEORIGIN');
     const send = (status, value) => { if (response.writableEnded) return; response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }); response.end(JSON.stringify(value)); };
     try {
       const origin = request.headers.origin;
@@ -37,22 +38,23 @@ export function createControlServer(plane, options = {}) {
         if (method === 'HEAD') response.end(); else await pipeline(createReadStream(file), response); return;
       }
       const path = url.pathname.slice('/api/v1'.length);
+      if (path.startsWith('/setup/')) { await setupHTTP(plane, request, response, options, path, send, attempts); return; }
       if (path.startsWith('/media/grants/') && method === 'GET') {
         const outcome = plane.accessGrant(path.slice('/media/grants/'.length)); const information = await stat(outcome.file);
         response.writeHead(200, { 'Content-Type': outcome.type, 'Content-Length': information.size, 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(outcome.filename)}` }); await pipeline(createReadStream(outcome.file), response); return;
       }
-      if (path === '/status' && method === 'GET') { send(200, { version: '0.2.0', initialized: !!plane.store.get('owner', 'owner'), hostExecutionEnabled: plane.driver?.enabled === true, sshConfigured: !!plane.options.sshHome, scannerConfigured: plane.options.scanner === 'clamdscan', sourceLimits: { compressedMiB: 50, expandedMiB: 250, entries: 5000 }, publicURL: options.publicURL || null }); return; }
+      if (path === '/status' && method === 'GET') { send(200, { version: '0.3.0', initialized: !!plane.store.get('owner', 'owner'), setup: plane.bootstrap.publicState(), hostExecutionEnabled: plane.driver?.enabled === true, sshConfigured: !!plane.options.sshHome, scannerConfigured: plane.options.scanner === 'clamdscan', sourceLimits: { compressedMiB: 50, expandedMiB: 250, entries: 5000 }, publicURL: options.publicURL || null }); return; }
       if (path === '/openapi.json' && method === 'GET') { const spec = JSON.parse(await readFile(new URL('./openapi.json', import.meta.url), 'utf8')); send(200, spec); return; }
       if (path === '/github/manifest/callback' && method === 'GET') { const location = await plane.github.completeManifest(url.searchParams.get('code'), url.searchParams.get('state')); response.writeHead(303, { Location: location }); response.end(); return; }
       if (path === '/github/setup' && method === 'GET') { const location = await plane.github.completeInstallation(url.searchParams.get('installation_id'), url.searchParams.get('state')); response.writeHead(303, { Location: location }); response.end(); return; }
       if (path === '/github/webhook' && method === 'POST') { const bytes = await body(request, 2 * 1024 * 1024); send(202, await plane.webhook(bytes, request.headers)); return; }
       if (path === '/login' && method === 'POST') {
-        const ip = request.socket.remoteAddress || 'unknown', timestamp = Date.now();
+        const ip = remoteIP(request), timestamp = Date.now();
         for (const [key, record] of attempts) if (record.until < timestamp) attempts.delete(key);
         const attempt = attempts.get(ip) || { count: 0, until: timestamp + 10 * 60_000 };
         ensure(attempt.count < 10 && attempts.size < 10000, 'Too many sign-in attempts. Try again after ten minutes.', 429, 'rate_limited'); attempt.count++; attempts.set(ip, attempt);
         const data = JSON.parse((await body(request, 8192)).toString('utf8'));
-        const outcome = await plane.login(data.username, data.password); attempts.delete(ip); send(200, outcome); return;
+        const outcome = await plane.login(data.username, data.password, data.mfaCode); attempts.delete(ip); send(200, outcome); return;
       }
       const match = /^Bearer (\S+)$/i.exec(request.headers.authorization || ''); ensure(match, 'Sign in or provide a bearer token.', 401, 'authentication_required');
       let actor;
