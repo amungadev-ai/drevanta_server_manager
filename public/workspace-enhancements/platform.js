@@ -198,7 +198,7 @@
     try {
       switch (action) {
         case 'close-dialog': closeModal(); return;
-        case 'disconnect': if (token) await request('/session', 'DELETE').catch(() => {}); token = ''; session = null; data = {}; closeModal(); location.reload(); return;
+        case 'disconnect': if (token && session?.owner) await request('/session', 'DELETE').catch(() => {}); token = ''; session = null; data = {}; closeModal(); location.reload(); return;
         case 'refresh': await refresh(); return;
         case 'new-project': projectCreation(); return;
         case 'new-app': if (!data.projects?.length) { projectCreation(); return; } modal('Create application draft', form('app', select('Project', 'projectId', projectOptions(), selectedProject) + field('Application name', 'name') + '<p class="small muted">Connect dependencies and choose GitHub, ZIP or File Manager before its first deployment.</p>', 'Create application')); return;
