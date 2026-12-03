@@ -5,6 +5,7 @@ import { resolve, join, extname, sep } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { authenticate, ensure, Problem, digest } from './security.mjs';
 import { setupHTTP, remoteIP } from './setup-http.mjs';
+import { cookieSession, consoleOrigin, requireCookieOrigin, writeSessionCookie } from './session-http.mjs';
 
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.png': 'image/png', '.ico': 'image/x-icon', '.md': 'text/markdown; charset=utf-8' };
 async function body(request, limit) { const chunks = []; let bytes = 0; for await (const chunk of request) { bytes += chunk.length; ensure(bytes <= limit, 'Request body exceeds the upload limit.', 413); chunks.push(chunk); } return Buffer.concat(chunks); }
@@ -44,7 +45,7 @@ export function createControlServer(plane, options = {}) {
         const outcome = plane.accessGrant(path.slice('/media/grants/'.length)); const information = await stat(outcome.file);
         response.writeHead(200, { 'Content-Type': outcome.type, 'Content-Length': information.size, 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(outcome.filename)}` }); await pipeline(createReadStream(outcome.file), response); return;
       }
-      if (path === '/status' && method === 'GET') { send(200, { version: '0.4.0', initialized: !!plane.store.get('owner', 'owner'), setup: plane.bootstrap.publicState(), hostExecutionEnabled: plane.driver?.enabled === true, sshConfigured: !!plane.options.sshHome, scannerConfigured: plane.options.scanner === 'clamdscan', sourceLimits: { compressedMiB: 50, expandedMiB: 250, entries: 5000 }, publicURL: plane.options.publicURL || options.publicURL || null }); return; }
+      if (path === '/status' && method === 'GET') { send(200, { version: '0.5.0', initialized: !!plane.store.get('owner', 'owner'), setup: plane.bootstrap.publicState(), hostExecutionEnabled: plane.driver?.enabled === true, sshConfigured: !!plane.options.sshHome, scannerConfigured: plane.options.scanner === 'clamdscan', sourceLimits: { compressedMiB: 50, expandedMiB: 250, entries: 5000 }, publicURL: plane.options.publicURL || options.publicURL || null }); return; }
       if (path === '/openapi.json' && method === 'GET') { const spec = JSON.parse(await readFile(new URL('./openapi.json', import.meta.url), 'utf8')); send(200, spec); return; }
       if (path === '/github/manifest/callback' && method === 'GET') { const location = await plane.github.completeManifest(url.searchParams.get('code'), url.searchParams.get('state')); response.writeHead(303, { Location: location }); response.end(); return; }
       if (path === '/github/setup' && method === 'GET') { const location = await plane.github.completeInstallation(url.searchParams.get('installation_id'), url.searchParams.get('state')); response.writeHead(303, { Location: location }); response.end(); return; }
@@ -54,19 +55,23 @@ export function createControlServer(plane, options = {}) {
         for (const [key, record] of attempts) if (record.until < timestamp) attempts.delete(key);
         const attempt = attempts.get(ip) || { count: 0, until: timestamp + 10 * 60_000 };
         ensure(attempt.count < 10 && attempts.size < 10000, 'Too many sign-in attempts. Try again after ten minutes.', 429, 'rate_limited'); attempt.count++; attempts.set(ip, attempt);
-        const data = JSON.parse((await body(request, 8192)).toString('utf8'));
-        const outcome = await plane.login(data.username, data.password, data.mfaCode); attempts.delete(ip); send(200, outcome); return;
+        const data = JSON.parse((await body(request, 8192)).toString('utf8')); ensure(data && typeof data === 'object' && !Array.isArray(data), 'Send a JSON sign-in object.');
+        const outcome = await plane.login(data.username, data.password, data.mfaCode); attempts.delete(ip); if (consoleOrigin(plane, request, options)) writeSessionCookie(plane, response, outcome.token, options); send(200, outcome); return;
       }
-      const match = /^Bearer (\S+)$/i.exec(request.headers.authorization || ''); ensure(match, 'Sign in or provide a bearer token.', 401, 'authentication_required');
+      const match = /^Bearer (\S+)$/i.exec(request.headers.authorization || '');
+      const browserSession = !request.headers.authorization && cookieSession(plane, request, options), credential = match?.[1] || browserSession;
+      ensure(credential, 'Sign in or provide a bearer token.', 401, 'authentication_required');
+      if (browserSession && !['GET', 'HEAD', 'OPTIONS'].includes(method)) requireCookieOrigin(plane, request, options);
       let actor;
-      if (match[1].startsWith('dv_media_')) { const record = plane.store.list('mediaCredential').find(value => value.hash === digest(match[1]) && !value.revokedAt); ensure(record, 'Invalid storage credential.', 401); actor = { ...record, media: true }; ensure(path.startsWith('/storage/'), 'This credential only accesses its private storage bucket.', 403); }
-      else actor = authenticate(plane.store, match[1]);
+      if (credential.startsWith('dv_media_')) { ensure(!browserSession, 'Use a browser sign-in session.', 401); const record = plane.store.list('mediaCredential').find(value => value.hash === digest(credential) && !value.revokedAt); ensure(record, 'Invalid storage credential.', 401); actor = { ...record, media: true }; ensure(path.startsWith('/storage/'), 'This credential only accesses its private storage bucket.', 403); }
+      else { actor = authenticate(plane.store, credential); if (browserSession) ensure(actor.owner && actor.kind === 'session', 'Use an administrator sign-in session.', 401, 'authentication_required'); }
       const bytes = ['POST', 'PUT', 'PATCH'].includes(method) ? await body(request, 50 * 1024 * 1024) : Buffer.alloc(0);
       const contentType = request.headers['content-type'] || '', isJSON = contentType.split(';')[0] === 'application/json';
       let input = {};
       if (isJSON && bytes.length) { ensure(bytes.length <= 128 * 1024, 'JSON input exceeds 128 KiB.', 413); input = JSON.parse(bytes.toString('utf8')); ensure(input && !Array.isArray(input) && typeof input === 'object', 'Send a JSON object.'); }
       else if (bytes.length) ensure(/\/sources(?:\/folder)?$|\/files\/archive$|\/imports$|\/objects$|^\/file-archives$/.test(path), 'Send application/json for this operation.', 415);
       const outcome = await plane.handle(actor, method, path, input, { raw: !isJSON ? bytes : null, contentType, filename: request.headers['x-file-name'] ? decodeURIComponent(request.headers['x-file-name']) : null, idempotencyKey: request.headers['idempotency-key'], query: url.searchParams });
+      if (path === '/session' && method === 'DELETE') writeSessionCookie(plane, response, '', options);
       if (outcome.file) { const information = await stat(outcome.file); response.writeHead(outcome.status, { 'Content-Type': outcome.type, 'Content-Length': information.size, 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(outcome.filename)}` }); await pipeline(createReadStream(outcome.file), response); }
       else send(outcome.status, outcome.body);
     } catch (error) {

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Drevanta control API",
-    "version": "0.4.0",
+    "version": "0.5.0",
     "description": "Single-VPS control API. Host operations require explicitly enabled Docker/SSH/scanner adapters. A queued operation is not a successful deployment."
   },
   "servers": [
@@ -13,6 +13,9 @@
   "security": [
     {
       "bearer": []
+    },
+    {
+      "ownerCookie": []
     }
   ],
   "components": {
@@ -26,6 +29,12 @@
         "in": "cookie",
         "name": "__Host-drevanta_setup",
         "description": "Secure HttpOnly first-run cookie, issued by single-use claim exchange. Exact console Origin is required on setup mutations."
+      },
+      "ownerCookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "__Host-drevanta_session",
+        "description": "Secure HttpOnly SameSite=Strict eight-hour owner session. Set by same-origin login or completed first-run setup. Cookie-authenticated mutations require the exact console Origin."
       }
     }
   },
@@ -109,7 +118,8 @@
               }
             }
           }
-        }
+        },
+        "description": "Accepts the administrator username or email and password. If MFA is enabled, repeat with an authenticator or unused recovery code. Same-origin browser sign-in also sets the HttpOnly owner session cookie; the bearer response remains available for non-browser clients."
       }
     },
     "/session": {

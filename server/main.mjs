@@ -13,6 +13,7 @@ const options = {
   allowedOrigins: (process.env.DREVANTA_CORS_ORIGINS || '').split(',').filter(Boolean),
   enabled: process.env.DREVANTA_ENABLE_HOST === '1',
   scanner: process.env.DREVANTA_SCANNER || '',
+  volumeNamespace: process.env.DREVANTA_VOLUME_NAMESPACE || '',
   sshHome: process.env.DREVANTA_SSH_HOME || '', sshAccount: process.env.DREVANTA_SSH_ACCOUNT || '',
   proxySocket: process.env.DREVANTA_PROXY_SOCKET || '',
   trustedDatabaseHosts: (process.env.DREVANTA_TRUSTED_DATABASE_HOSTS || '').split(',').filter(Boolean),

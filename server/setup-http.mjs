@@ -1,5 +1,6 @@
 import { isIP } from 'node:net';
 import { ensure, Problem } from './security.mjs';
+import { writeSessionCookie } from './session-http.mjs';
 export const remoteIP = request => { const remote = request.socket.remoteAddress || 'unknown', forwarded = request.headers['x-real-ip']; return ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(remote) && isIP(forwarded || '') ? forwarded : remote; };
 export async function setupHTTP(plane, request, response, options, path, send, attempts) {
   const setup = plane.bootstrap, secure = (options.publicURL || setup.state()?.publicURL || '').startsWith('https:'), name = secure ? '__Host-drevanta_setup' : 'drevanta_setup';
@@ -18,6 +19,6 @@ export async function setupHTTP(plane, request, response, options, path, send, a
   if (path === '/setup/mfa') { send(200, setup.mfa(session, input)); return; }
   if (path === '/setup/domain/check') { send(200, await setup.checkDomain(session, input.domain)); return; }
   if (path === '/setup/address') { const outcome = await setup.address(session, input); send(outcome.status, outcome.body); return; }
-  if (path === '/setup/complete') { const outcome = setup.finish(session); response.setHeader('Set-Cookie', cookie('', true)); send(200, outcome); return; }
+  if (path === '/setup/complete') { const outcome = setup.finish(session); response.setHeader('Set-Cookie', cookie('', true)); writeSessionCookie(plane, response, outcome.token, options); send(200, outcome); return; }
   throw new Problem(404, 'Setup operation not found.');
 }

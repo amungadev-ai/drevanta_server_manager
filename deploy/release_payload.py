@@ -72,10 +72,11 @@ def download_asset(asset,target):
     if received!=size or digest.hexdigest()!=expected.split(':',1)[1]:raise ValueError('Release download integrity verification failed.')
     return digest.hexdigest()
 def main():
-    parser=argparse.ArgumentParser(description='Install packaged Drevanta. Account creation happens in your browser.');parser.add_argument('--version');parser.add_argument('--ip');parser.add_argument('--with-scanner',action='store_true');parser.add_argument('--upgrade',action='store_true');arguments=parser.parse_args()
+    parser=argparse.ArgumentParser(description='Install packaged Drevanta. Account creation happens in your browser.');parser.add_argument('--version');parser.add_argument('--ip');parser.add_argument('--with-scanner',action='store_true');mode=parser.add_mutually_exclusive_group();mode.add_argument('--upgrade',action='store_true');mode.add_argument('--fresh',action='store_true');arguments=parser.parse_args()
     if arguments.upgrade and(arguments.ip or arguments.with_scanner):raise ValueError('An update preserves existing server configuration. Use --upgrade without installation options.')
     if os.geteuid()!=0:raise ValueError('Run the installation command in your root SSH session.')
     if os.uname().machine!='x86_64':raise ValueError('This release supports x86_64 Linux. Other architectures need a verified package.')
+    if arguments.upgrade and (arguments.ip or arguments.with_scanner):parser.error('--upgrade cannot change the IP or scanner settings.')
     tag=arguments.version
     if tag and not re.fullmatch(r'v?\d+\.\d+\.\d+(?:-[a-zA-Z0-9.]+)?',tag):raise ValueError('Invalid release version.')
     if arguments.ip:
@@ -94,7 +95,8 @@ def main():
         if metadata['version']!=version:raise ValueError('The package version does not match GitHub.')
         print('Release verified. Preparing the server…',flush=True)
         if arguments.upgrade and not(root/'deploy/update.py').is_file():raise ValueError('This release does not provide a verified updater.')
-        command=[sys.executable,str(root/('deploy/update.py'if arguments.upgrade else'deploy/install.py')),'--package',str(root),'--archive-sha',digest]
+        if arguments.fresh and not(root/'deploy/fresh.py').is_file():raise ValueError('This release does not provide verified fresh setup.')
+        command=[sys.executable,str(root/('deploy/update.py'if arguments.upgrade else'deploy/fresh.py'if arguments.fresh else'deploy/install.py')),'--package',str(root),'--archive-sha',digest]
         if arguments.ip:command+=['--ip',arguments.ip]
         if arguments.with_scanner:command+=['--with-scanner']
         subprocess.run(command,check=True)

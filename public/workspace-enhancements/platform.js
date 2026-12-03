@@ -6,8 +6,11 @@
   const escape = value => String(value ?? '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character]));
   const safeRead = key => { try { return localStorage.getItem(key); } catch { return null; } };
   const safeWrite = (key, value) => { try { localStorage.setItem(key, value); } catch {} };
-  let endpoint = safeRead('drevanta-control-url') || location.origin, token = '', session = null, status = null, data = {}, renderKey = '', busy = false, fieldId = 0;
-  let jobTimer;
+  let endpoint = window.DrevantaWorkspaceController ? location.origin : safeRead('drevanta-control-url') || location.origin, token = '', session = null, status = null, data = {}, renderKey = '', busy = false, fieldId = 0;
+  let jobTimer, cookieSession = false, booting = true, navigating = false;
+  const normalConsole = !!window.DrevantaWorkspaceController, authenticated = () => !!token || cookieSession;
+  if (normalConsole) document.documentElement.dataset.authState = 'checking';
+  function signIn() { if (navigating) return; navigating = true; const hash = /^#(?:claim|token)=/.test(location.hash) ? '#overview' : location.hash; location.replace('/login/?next=' + encodeURIComponent(location.pathname + location.search + hash)); }
   let selectedProject = safeRead('drevanta-project') || '', currentJob = null, dialog = null, revision = 0, lastError = '', filesTab = 'projects', fileApp = '', filePath = '.';
   const route = () => location.hash.replace(/^#/, '').split('/');
   const button = (text, action, id = '', tone = '') => `<button type="button" class="button ${tone}" data-platform-action="${escape(action)}" data-id="${escape(id)}">${escape(text)}</button>`;
@@ -29,9 +32,9 @@
   }
   async function request(path, method = 'GET', body, options = {}) {
     const binary = body instanceof Blob || body instanceof ArrayBuffer;
-    const response = await fetch(endpoint + '/api/v1' + path, { method, headers: { ...(token ? { Authorization: 'Bearer ' + token } : {}), ...(body !== undefined ? { 'Content-Type': binary ? options.type || 'application/octet-stream' : 'application/json' } : {}), ...(['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) ? { 'Idempotency-Key': options.key || 'console:' + crypto.randomUUID() } : {}), ...(options.filename ? { 'X-File-Name': encodeURIComponent(options.filename) } : {}) }, body: body === undefined ? undefined : binary ? body : JSON.stringify(body), redirect: 'error', signal: AbortSignal.timeout(120000) });
-    let outcome; try { outcome = await response.json(); } catch { throw Error('This address is not serving the Drevanta control API. Install the backend or check the reverse proxy.'); }
-    if (!response.ok) { if (response.status === 401 && token) { token = ''; session = null; data = {}; renderKey = ''; } throw Error(outcome.error?.message || `The server returned ${response.status}.`); }
+    const response = await fetch(endpoint + '/api/v1' + path, { method, headers: { ...(token ? { Authorization: 'Bearer ' + token } : {}), ...(body !== undefined ? { 'Content-Type': binary ? options.type || 'application/octet-stream' : 'application/json' } : {}), ...(['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) ? { 'Idempotency-Key': options.key || 'console:' + crypto.randomUUID() } : {}), ...(options.filename ? { 'X-File-Name': encodeURIComponent(options.filename) } : {}) }, body: body === undefined ? undefined : binary ? body : JSON.stringify(body), credentials: 'same-origin', redirect: 'error', signal: AbortSignal.timeout(120000) });
+    let outcome; try { outcome = await response.json(); } catch { const error = Error('This address is not serving the Drevanta control API.'); error.preview = response.status === 404 || response.headers.get('content-type')?.includes('text/html'); throw error; }
+    if (!response.ok) { if (response.status === 401 && authenticated() && outcome.error?.code === 'authentication_required') { token = ''; cookieSession = false; session = null; data = {}; renderKey = ''; if (normalConsole && status?.initialized && !booting) signIn(); } const error = Error(outcome.error?.message || `The server returned ${response.status}.`); error.code = outcome.error?.code; error.status = response.status; error.preview = response.status === 404; throw error; }
     return outcome;
   }
   function toast(message, error = false) { const root = document.getElementById('toast-region'); if (!root) return; const element = document.createElement('div'); element.className = 'toast' + (error ? ' error' : ''); element.setAttribute('role', error ? 'alert' : 'status'); element.textContent = message; root.append(element); setTimeout(() => element.remove(), 6000); }
@@ -42,7 +45,7 @@
   }
   function closeModal() { clearTimeout(jobTimer); if (dialog) { const old = dialog; dialog = null; old.close(); old.remove(); } currentJob = null; }
   function connection() {
-    if (token) return `<div class="platform-connection"><div><strong>Connected to your VPS</strong><span>${escape(endpoint)} · ${session?.owner ? 'Owner session' : 'Scoped agent credential'}</span></div><div>${button('Refresh', 'refresh', '', 'small')}${button('Disconnect', 'disconnect', '', 'small ghost')}</div></div>`;
+    if (authenticated()) return `<div class="platform-connection"><div><strong>Connected to your VPS</strong><span>${escape(endpoint)} · ${session?.owner ? 'Owner session' : 'Scoped agent credential'}</span></div><div>${button('Refresh', 'refresh', '', 'small')}${button('Disconnect', 'disconnect', '', 'small ghost')}</div></div>`;
     return panel('Connect your server', 'Use the server address or your optional custom hostname. Credentials stay in memory for this browser session.', form('connect', field('Control-plane address', 'endpoint', endpoint, 'url', 'HTTPS for a remote server. HTTP localhost is supported through an SSH tunnel.') + field('Username', 'username', 'admin') + field('Password', 'password', '', 'password') + field('Authenticator or recovery code (if enabled)', 'mfaCode') + `<details><summary>Connect with an agent token instead</summary>${field('API token', 'apiToken', '', 'password')}</details>`, 'Connect'), `<a class="text-button" href="/platform-setup.md" target="_blank" rel="noopener">Setup guide</a>`);
   }
   function heading(title, description, actions = '') {
@@ -50,7 +53,7 @@
   }
   function projectCreation() { modal('Create a project', form('project', field('Project name', 'name', '', 'text', 'Group this application’s backend, database and private files.'), 'Create project')); }
   async function load() {
-    if (!token) return;
+    if (!authenticated()) return;
     session = await request('/session');
     const collections = [['projects', '/projects'], ['apps', '/applications'], ['databases', '/databases'], ['buckets', '/storage'], ['jobs', '/operations'], ['archives', '/file-archives']];
     const results = await Promise.allSettled(collections.map(([, path]) => request(path)));
@@ -128,9 +131,10 @@
     return panel('AI assistance', 'Read permitted metadata and redacted logs. Deployments require the owner’s standing project policy.', form('ai', select('Project', 'projectId', projectOptions(), selectedProject) + select('Provider', 'provider', [['deepseek', 'DeepSeek'], ['openai', 'OpenAI']]) + textArea('Task', 'prompt', '', 'Describe the application and outcome. Do not paste private keys or student documents.'), 'Run assistance') + (session.owner && project ? form('ai-policy', `<label class="checkbox-label"><input type="checkbox" name="allowDeploy" ${project.aiPolicy?.allowDeploy ? 'checked' : ''}>Allow AI to deploy existing source snapshots in this project</label><p class="small muted">This grants standing deployment authority. It does not grant a root shell, database deletion, or permission to change access.</p>`, 'Save project policy', project.id) : ''));
   }
   async function render() {
-    if (busy) return; const path = route(), key = path.join('/') + ':' + revision + ':' + !!token;
+    if (busy || booting && normalConsole) return; const path = route(), key = path.join('/') + ':' + revision + ':' + authenticated();
     if (main.querySelector('[data-platform-render]')?.dataset.platformRender === key) return;
-    if (!token) {
+    if (!authenticated()) {
+      if (normalConsole) { if (status?.initialized) signIn(); return; }
       if (status?.initialized) { main.innerHTML = `<div class="platform-workspace" data-platform-render="${escape(key)}"><div class="page-header"><div><h1>Connect your server</h1><p>Sign in to view your server’s applications and resources.</p></div></div>${connection()}</div>`; return; }
       if (!main.querySelector('#platform-connect-entry') && (path[0] === 'settings' || path[0] === 'developer')) { const section = document.createElement('div'); section.id = 'platform-connect-entry'; section.className = 'platform-workspace'; section.innerHTML = connection(); main.prepend(section); }
       return;
@@ -218,7 +222,7 @@
     try {
       switch (action) {
         case 'close-dialog': closeModal(); return;
-        case 'disconnect': if (token && session?.owner) await request('/session', 'DELETE').catch(() => {}); token = ''; session = null; data = {}; closeModal(); location.reload(); return;
+        case 'disconnect': if (authenticated() && session?.owner) await request('/session', 'DELETE').catch(() => {}); token = ''; cookieSession = false; session = null; data = {}; closeModal(); location.reload(); return;
         case 'refresh': await refresh(); return;
         case 'new-project': projectCreation(); return;
         case 'new-app': if (!data.projects?.length) { projectCreation(); return; } modal('Create application draft', form('app', select('Project', 'projectId', projectOptions(), selectedProject) + field('Application name', 'name') + '<p class="small muted">Connect dependencies and choose GitHub, ZIP or File Manager before its first deployment.</p>', 'Create application')); return;
@@ -240,7 +244,7 @@
         case 'revoke-media': await request(`/storage/${id.split('/')[0]}/credentials/${id.split('/')[1]}`, 'DELETE'); closeModal(); toast('Backend storage access revoked.'); return;
         case 'rescan-object': { const job = await request(`/storage/${id.split('/')[0]}/objects/${id.split('/')[1]}/scan`, 'POST', {}); await showJob(job.id); return; }
         case 'object-grant': { const [bucketId, objectId] = id.split('/'), outcome = await request(`/storage/${bucketId}/grants`, 'POST', { objectId, seconds: 300, singleUse: true }); modal('Temporary file access', `<p>This link expires in five minutes and can be used once. It grants access to this file only.</p><pre class="platform-secret" data-platform-secret>${escape(endpoint + outcome.accessPath)}</pre>${button('Copy access link', 'copy-secret')}`); return; }
-        case 'download-object': { const response = await fetch(endpoint + '/api/v1/storage/' + id.split('/')[0] + '/objects/' + id.split('/')[1], { headers: { Authorization: 'Bearer ' + token }, redirect: 'error' }); if (!response.ok) throw Error('The file is unavailable or access was denied.'); const blobURL = URL.createObjectURL(await response.blob()), anchor = document.createElement('a'); anchor.href = blobURL; anchor.download = 'private-file'; anchor.click(); setTimeout(() => URL.revokeObjectURL(blobURL), 5000); return; }
+        case 'download-object': { const response = await fetch(endpoint + '/api/v1/storage/' + id.split('/')[0] + '/objects/' + id.split('/')[1], { headers: token ? { Authorization: 'Bearer ' + token } : {}, credentials: 'same-origin', redirect: 'error' }); if (!response.ok) throw Error('The file is unavailable or access was denied.'); const blobURL = URL.createObjectURL(await response.blob()), anchor = document.createElement('a'); anchor.href = blobURL; anchor.download = 'private-file'; anchor.click(); setTimeout(() => URL.revokeObjectURL(blobURL), 5000); return; }
         case 'project-files': modal('Project files', form('project-file', select('Application', 'applicationId', scoped('apps').map(app => [app.id, app.name])) + field('Relative path', 'path', 'server.js') + textArea('File contents', 'content', '', 'Writes update the editable workspace. Deploy a snapshot to publish changes.') + '<label class="checkbox-label"><input type="checkbox" name="directory">Create a folder instead</label>', 'Save project file')); return;
         case 'app-logs': { const logs = await request(`/applications/${id}/logs`); modal('Application operation logs', `<pre class="platform-log">${escape(logs.map(line => `${line.at} ${line.message}`).join('\n') || 'No operation output yet.')}</pre>`); return; }
         case 'restart': case 'stop': { const job = await request(`/applications/${id}/${action}`, 'POST', {}); await refresh(); await showJob(job.id); return; }
@@ -272,12 +276,12 @@
         token = event.data.session.token; session = await request('/session'); await load();
       }
       status = await request('/status'); if (!status.initialized) return;
-      frame.classList.add('is-complete'); frame.setAttribute('aria-hidden', 'true');
-      history.replaceState(null, '', location.pathname + location.search + (token ? '#overview' : '#settings/infrastructure'));
+      booting = false; document.documentElement.dataset.authState = 'ready'; frame.classList.add('is-complete'); frame.setAttribute('aria-hidden', 'true');
+      history.replaceState(null, '', location.pathname + location.search + (authenticated() ? '#overview' : '#settings/infrastructure'));
       window.dispatchEvent(new HashChangeEvent('hashchange')); await render();
     } catch (error) { token = ''; session = null; toast(error.message, true); }
   });
-  window.DrevantaConnectedPlatform = Object.freeze({ refresh, connected: () => !!token });
+  window.DrevantaConnectedPlatform = Object.freeze({ refresh, connected: authenticated });
   render();
-  request('/status').then(value => { if (value.initialized) { status = value; document.getElementById('drevantaFirstRun')?.classList.add('is-complete'); if (!location.hash) location.hash = '#settings/infrastructure'; render(); } }).catch(() => {});
+  request('/status').then(async value => { status = value; if (value.initialized) { document.getElementById('drevantaFirstRun')?.classList.add('is-complete'); if (normalConsole) { endpoint = location.origin; try { session = await request('/session'); cookieSession = true; await load(); } catch { signIn(); return; } if (!location.hash) history.replaceState(null, '', location.pathname + location.search + '#overview'); } else if (!location.hash) location.hash = '#settings/infrastructure'; } booting = false; document.documentElement.dataset.authState = 'ready'; await render(); }).catch(error => { booting = false; if (normalConsole && !error.preview) { signIn(); return; } document.documentElement.dataset.authState = 'ready'; render(); });
 })();

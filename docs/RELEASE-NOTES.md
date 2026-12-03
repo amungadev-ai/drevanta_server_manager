@@ -1,4 +1,12 @@
-# Drevanta 0.4.0 — original connected interface and application deployment
+# Drevanta 0.5.0 — administrator login and fresh setup
+
+Installed consoles now open a dedicated themed `/login/` page with administrator username or email, password visibility, clear validation, and a separate authenticator/recovery-code step. Same-origin sign-in and first-run completion issue a Secure, HttpOnly, SameSite=Strict, eight-hour owner-session cookie. Refresh resumes the original console UI, expiry returns to login, and sign-out revokes the session. Browser mutations require a trusted console Origin. CLI bearer tokens and project-scoped agent tokens keep their existing authority. Static previews remain account-free.
+
+Adds explicit `--fresh` installation and root-only `drevanta fresh`. The verified package archives existing Drevanta control data, keys, configuration and owned routes before repeating claim-based onboarding. Managed application/database containers are stopped with restart disabled; database containers are renamed and volumes retained. New database volumes use an installation namespace. The OS, root SSH, unmanaged sites/containers and IP certificate are preserved. A failed installation attempts to restore the previous release, data, helper configuration and previously running managed containers, retaining a private recovery journal. Nonstandard data paths and configured managed SSH accounts are refused before reset. This is a reset with a local archive, not automated workload restoration.
+
+Supports normal updates from initialized 0.3.0/0.3.1/0.4.0 packaged servers to 0.5.0 without resetting account or application data. Original prototype sources and approved console layouts remain preserved. General DNS hosting, mail and the other service previews are not activated by this release. Verification covers session cookies, CSRF origin checks, MFA, login DOM/API flows, existing connected deployment/File Manager flows, isolated reset/rollback fixtures, and release Docker acceptance. Target-VPS and browser visual acceptance remain separate.
+
+## Previous release: 0.4.0 — original connected interface and application deployment
 
 Corrects the connected console's separate dashboard/forms by reusing the supplied prototype controllers and approved styles. Overview, application cards, tabs, the four-step deployment wizard and project File Manager keep their original component structure. Existing source assets remain unchanged; generated bridges expose controllers and the server workspace root. Server metrics replace sample values without inventing graph history.
 

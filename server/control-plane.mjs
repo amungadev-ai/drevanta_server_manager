@@ -30,7 +30,8 @@ export class ControlPlane {
   }
   async login(username, password, mfaCode) {
     const account = this.store.get('owner', 'owner');
-    ensure(account && username === account.username && await passwordMatches(password, account.passwordHash), 'Incorrect username or password.', 401, 'authentication_required');
+    const identifier = typeof username === 'string' ? username.trim().toLowerCase() : '';
+    ensure(account && identifier && [account.username?.toLowerCase(), account.email?.toLowerCase()].filter(Boolean).includes(identifier) && await passwordMatches(password, account.passwordHash), 'Incorrect username or password.', 401, 'authentication_required');
     const current = this.store.get('owner', 'owner'); ensure(current.passwordHash === account.passwordHash, 'The account changed during sign-in. Try again.', 409);
     const verified = verifyOwnerMfa(this.store, current, mfaCode); this.store.put('owner', verified); return this.ownerSession(verified);
   }

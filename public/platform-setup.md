@@ -118,7 +118,7 @@ Do not post environment files, PEM files or complete logs containing customer da
 
 Back up the metadata and original `master.key` together, plus source/object/SQL backup files, database volumes, `/etc/drevanta` and owned proxy/TLS configuration. Store encrypted copies off the VPS. Losing the key prevents decryption of stored secrets. For a consistent metadata copy, stop the service or use SQLite's online backup mechanism; copying only the active SQLite main file can omit WAL changes.
 
-Version 0.4.0 supports an explicit update from initialized packaged 0.3.0/0.3.1 servers. Wait for queued/running operations to finish, then run:
+Version 0.5.0 supports an explicit update from initialized packaged 0.3.0/0.3.1/0.4.0 servers. Wait for queued/running operations to finish, then run:
 
 ```bash
 curl -fsSL https://github.com/amungadev-ai/drevanta_server_manager/releases/latest/download/install.sh | bash -s -- --upgrade
@@ -135,3 +135,27 @@ Interrupted running jobs become recovery_required after restart; they are not si
 The original Domains & DNS, mail/delivery services, monitoring, Cron, firewall controls, full backups/restore, server fleet management and one-click catalog keep their preserved prototype flows. Their host infrastructure is not activated by this release. A banner identifies those sections in connected mode. Installed first-run claim/account/MFA/address setup and the Infrastructure authenticator panel use real server records. App-hostname TLS publishing is implemented independently of a general authoritative DNS service. Mail remains a dependency before email-based services can become operational.
 
 Browser rendering/native dialog/focus/file-picker verification is separate from DOM tests. Live VPS acceptance must still cover Docker images, OS packages, HTTPS/renewals, database import+restore, scanner signatures, user-level media authorization, SSH permissions and rollback/restart recovery. No successful live deployment should be inferred from local tests alone.
+
+## Administrator access
+
+Open your installed console. After setup, the console sends signed-out browsers to `/login/`. Use the administrator **username or email and password created during onboarding**. Your VPS root/SSH password is a separate credential. If MFA is enabled, the next screen accepts your authenticator code or an unused recovery code.
+
+A successful same-origin sign-in creates a Secure, HttpOnly, SameSite=Strict browser cookie with an eight-hour session. Refreshing the page keeps you signed in until expiry or sign-out. Passwords and session tokens are not written to browser storage. CLI and scoped agent-token access remain separate. The hosted static prototype has no server account; sign in on the actual installed VPS.
+
+There is no email password-reset service yet. Before setup is finished, `drevanta claim` replaces a lost claim link and retains setup progress. After setup it cannot replace an administrator or bypass MFA.
+
+## Fresh Drevanta setup, keeping the VPS
+
+Use this only when you intend to reset Drevanta and create a new administrator. Run in your root SSH session:
+
+```bash
+curl -fsSL https://github.com/amungadev-ai/drevanta_server_manager/releases/latest/download/install.sh | bash -s -- --fresh
+```
+
+The command verifies the packaged release before changing the installation. It stops Drevanta-managed applications and database containers, disables their restart policy, and archives the current administrator/MFA, secrets/master key, application files, private media and route/configuration records under `/var/lib/drevanta-fresh/<timestamp>/`. This directory and its recovery journal are root-private. Old database containers are renamed; database volumes are retained, and the fresh installation uses a new volume namespace. Old application/database workloads do not continue serving after the reset. This archive is on the same VPS and is not an off-server backup or an automated workload restore.
+
+The operating system, root SSH access, installed packages, unmanaged Docker containers/sites, and the existing IP certificate/ACME account are retained. The custom console hostname is reset to the server IP; choose it again during onboarding if desired. The terminal prints a new claim link. Follow it to the existing administrator → optional MFA → address → review flow. Previous passwords and API tokens no longer access the new installation.
+
+If installation fails, the reset attempts to restore the previous Drevanta data, helpers, release and previously running managed containers. A recovery journal records the outcome and retains failed-attempt data. If rollback itself cannot complete, the terminal reports the archive path and recovery error rather than claiming success. Keep that archive and inspect the error before retrying. Custom data paths or configured managed SSH accounts require review first; the reset refuses them before stopping services. It never deletes or rewrites root SSH keys.
+
+On 0.5.0 or newer, `drevanta fresh` runs the same verified latest-release flow. Use the full command above on older versions. For a routine software update that retains your administrator and workloads, use `--upgrade` instead of `--fresh`.

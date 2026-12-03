@@ -53,3 +53,5 @@
 .dv-unified .platform-prototype-note{font-size:12px;color:var(--muted);padding:9px 12px;border-left:2px solid var(--border);line-height:1.5}
 @media(max-width:900px){.dv-unified .platform-two-columns{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:600px){.dv-unified .platform-fields{grid-template-columns:minmax(0,1fr)}.dv-unified .platform-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.dv-unified .platform-connection{align-items:flex-start;flex-direction:column}.dv-unified .platform-project-filter .field{min-width:0;flex:1}.dv-unified .platform-panel{padding:12px}.dv-unified .platform-permissions{grid-template-columns:minmax(0,1fr)}}
+.dv-unified[data-auth-state=checking] .unified-host{visibility:hidden}
+.dv-unified[data-auth-state=checking] body:after{content:"Opening Drevanta…";position:fixed;inset:0;display:grid;place-items:center;background:var(--bg,var(--paper));color:var(--muted);font:400 14px/1.5 var(--font-ui);z-index:2147483000}

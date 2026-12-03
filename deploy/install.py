@@ -6,6 +6,7 @@ import json
 import os
 import pathlib
 import pwd
+import secrets
 import shutil
 import subprocess
 import sys
@@ -153,6 +154,7 @@ class Installer:
         atomic(self.path('/usr/local/bin/drevanta'),'#!/usr/bin/env bash\nexec /usr/bin/python3 /usr/local/libexec/drevanta/management.py "$@"\n',0o755)
         agent_path=config/'agent.json';agent=json.loads(agent_path.read_text())if agent_path.exists()else{};agent.update({'controlUser':'drevanta','serverIP':self.address,'certbotImage':self.meta.get('certbotImage','docker.io/certbot/certbot:v5.10.0'),'reservedHostnames':sorted(set(agent.get('reservedHostnames',[])+[self.address]))});atomic(agent_path,json.dumps(agent))
         environment_path=config/'server.env';environment={}
+        if not environment_path.exists():environment['DREVANTA_VOLUME_NAMESPACE']=secrets.token_hex(8)
         if environment_path.exists():
             for line in environment_path.read_text().splitlines():
                 key,separator,value=line.partition('=')
