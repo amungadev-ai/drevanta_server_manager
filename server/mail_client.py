@@ -122,6 +122,8 @@ def execute(data):
     def connect_imap():
         connection = IMAP(hostname, int(data['imapPort']), ssl_context=context, timeout=20)
         connection.login(username, data['password'])
+        status, capabilities = connection.capability()
+        if status == 'OK': connection.capabilities = tuple(b' '.join(capabilities).upper().split())
         return connection
 
     def ensure_folder(connection, name):
