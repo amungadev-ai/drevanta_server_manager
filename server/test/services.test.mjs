@@ -89,6 +89,22 @@ test('in-flight SQL reconciliation preserves newer desired passwords and grants'
  } finally { await f.close(); }
 });
 
+test('in-flight SSH reconciliation does not mark newer or revoked keys as applied', async () => {
+ const f = await fixture(); try {
+  const first = f.plane.store.create('sshKey', { name: 'Original', key: 'first-fixture-public-key', fingerprint: 'SHA256:first', revokedAt: null }); let next;
+  const driver = new HostDriver({ enabled: true, proxySocket: '/fixture/agent.sock' }); driver.agent = async payload => {
+   assert.deepEqual(payload.keys, [first.key]);
+   next = f.plane.store.create('sshKey', { name: 'Newer', key: 'next-fixture-public-key', fingerprint: 'SHA256:next', revokedAt: null });
+   f.plane.store.put('sshKey', { ...first, revokedAt: '2026-12-04T00:00:00Z' });
+   return { ok: true, account: 'drevanta-ssh', port: 22, activeKeys: 1 };
+  };
+  await driver.ssh({ store: f.plane.store, log() {} });
+  assert.equal(f.plane.store.get('sshKey', next.id).appliedAt, undefined); assert.equal(f.plane.store.get('sshKey', first.id).appliedAt, undefined); assert.ok(f.plane.store.get('sshKey', first.id).revokedAt);
+  const server = createControlServer(f.plane); await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  try { const status = await (await fetch('http://127.0.0.1:' + server.address().port + '/api/v1/status')).json(); assert.equal(status.sshConfigured, true); } finally { await new Promise(resolve => server.close(resolve)); }
+ } finally { await f.close(); }
+});
+
 test('in-flight DNS publication preserves newer hosting choices and nameserver settings', async () => {
  const f = await fixture(); try {
   const zone = await f.request('POST', '/domains', { name: 'race.example.com', dnsMode: 'managed' });

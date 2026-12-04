@@ -227,7 +227,9 @@ export class HostDriver {
     catch (error) { if (error.code === 'ENOENT') throw new Problem(503, 'clamdscan is unavailable; the file remains quarantined.', 'scanner_not_configured'); if (error.exitCode === 1) return { clean: false }; throw error; }
   }
   async ssh(context) {
-    if (!this.options.sshHome && !this.options.sshAccount && this.options.proxySocket) { const observed = await this.agent({ action: 'ssh.reconcile', keys: context.store.list('sshKey').filter(key => !key.revokedAt).map(key => key.key) }); for (const key of context.store.list('sshKey')) context.store.put('sshKey', { ...key, appliedAt: new Date().toISOString() }); context.store.put('setting', { id: 'ssh', ...observed, checkedAt: new Date().toISOString() }); context.log('Applied public keys to the key-only unprivileged SSH account. Root access and unmanaged keys were preserved.'); return observed; }
+    const snapshot = context.store.list('sshKey'), keys = snapshot.filter(key => !key.revokedAt);
+    const markApplied = () => { for (const key of snapshot) { const current = context.store.get('sshKey', key.id); if (current && current.key === key.key && current.revokedAt === key.revokedAt) context.store.put('sshKey', { ...current, appliedAt: new Date().toISOString() }); } };
+    if (!this.options.sshHome && !this.options.sshAccount && this.options.proxySocket) { const observed = await this.agent({ action: 'ssh.reconcile', keys: keys.map(key => key.key) }); markApplied(); context.store.put('setting', { id: 'ssh', ...observed, checkedAt: new Date().toISOString() }); context.log('Applied public keys to the key-only unprivileged SSH account. Root access and unmanaged keys were preserved.'); return observed; }
     ensure(this.options.sshHome && this.options.sshAccount, 'Configure the managed SSH account and its home directory before applying keys.', 503, 'host_not_configured');
     const home = await realpath(this.options.sshHome), directory = join(home, '.ssh'), target = join(directory, 'authorized_keys');
     await mkdir(directory, { recursive: true, mode: 0o700 }); ensure(!(await lstat(directory)).isSymbolicLink(), 'The managed .ssh directory cannot be a symbolic link.');
@@ -236,11 +238,10 @@ export class HostDriver {
     const start = '# BEGIN DREVANTA MANAGED KEYS', end = '# END DREVANTA MANAGED KEYS';
     ensure((previous.includes(start) && previous.includes(end)) || (!previous.includes(start) && !previous.includes(end)), 'Repair the incomplete managed SSH key block before applying changes.');
     const unmanaged = previous.replace(new RegExp(`${start}[\\s\\S]*?${end}\\n?`, 'g'), '').trimEnd();
-    const keys = context.store.list('sshKey').filter(key => !key.revokedAt);
     const content = `${unmanaged}${unmanaged ? '\n' : ''}${start}\n${keys.map(key => key.key + ' drevanta:' + key.id).join('\n')}\n${end}\n`;
     const temporary = join(directory, `.drevanta-${randomBytes(8).toString('hex')}`);
     await writeFile(temporary, content, { mode: 0o600, flag: 'wx' }); await rename(temporary, target); await chmod(directory, 0o700); await chmod(target, 0o600);
-    for (const key of context.store.list('sshKey')) context.store.put('sshKey', { ...key, appliedAt: new Date().toISOString() });
+    markApplied();
     context.log('Updated Drevanta’s key block while preserving unmanaged authorized keys. Existing shell sessions are not terminated.');
     return { account: this.options.sshAccount, activeKeys: keys.length };
   }
