@@ -1,0 +1,73 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { generateKeyPairSync } from 'node:crypto';
+import { ControlPlane } from '../control-plane.mjs';
+import { createControlServer } from '../http.mjs';
+import { authenticate } from '../security.mjs';
+import { permission } from '../databases.mjs';
+import { zoneFile } from '../dns-host.mjs';
+
+await mkdir('var/tests', { recursive: true });
+async function fixture(options = {}) {
+  const directory = await mkdtemp('var/tests/services-'), plane = new ControlPlane({ directory, publicURL: 'https://panel.example.com', serverIP: '95.211.164.33', ...options });
+  await plane.initialize('owner', 'Service-fixture-password-123'); const { token } = await plane.login('owner', 'Service-fixture-password-123'), actor = authenticate(plane.store, token); let serial = 0;
+  const request = async (method, path, input = {}, extra = {}) => (await plane.handle(actor, method, path, input, { idempotencyKey: 'service-test:' + ++serial, ...extra })).body;
+  const project = await request('POST', '/projects', { name: 'School' });
+  return { plane, actor, request, project, token, async close() { plane.close(); await rm(directory, { recursive: true, force: true }); } };
+}
+test('native database users and custom permissions are validated, private and project scoped', async () => {
+  const f = await fixture(); try {
+    const db = await f.request('POST', '/databases', { projectId: f.project.id, engine: 'mysql', database: 'school', username: 'school_user', password: 'Private-school-password-123', role: 'manager' });
+    const users = await f.request('GET', '/database-users'); assert.equal(users.length, 1); assert.equal(users[0].username, 'school_user'); assert.equal(users[0].grants[0].role, 'manager'); assert.equal(JSON.stringify(users).includes('Private-school-password'), false); assert.equal(JSON.stringify(db).includes('passwordRef'), false);
+    await assert.rejects(f.request('PUT', `/database-users/${users[0].id}/grants`, { grants: [{ databaseId: db.database.id, role: 'custom', privileges: ['SUPER'] }] }), /supported/);
+    const p2 = await f.request('POST', '/projects', { name: 'Other project' }), other = await f.request('POST', '/databases', { projectId: p2.id, engine: 'mysql', database: 'other' });
+    await assert.rejects(f.request('PUT', `/database-users/${users[0].id}/grants`, { grants: [{ databaseId: other.database.id, role: 'reader' }] }), /project/);
+    const before = f.plane.store.get('databaseUser', users[0].id);
+    await assert.rejects(f.plane.handle(f.actor, 'PUT', `/database-users/${users[0].id}/password`, { password: 'Changed-password-1234' }), error => error.status === 428); assert.equal(f.plane.store.get('databaseUser', users[0].id).passwordRef, before.passwordRef);
+    assert.deepEqual(permission('postgres', 'reader').privileges, ['select']); assert.ok(!permission('mysql', 'manager').privileges.includes('SUPER'));
+  } finally { await f.close(); }
+});
+test('a chosen user binds to an application; revocation and pending passwords prevent new deployment credentials', async () => {
+  const f = await fixture(); try {
+    const created = await f.request('POST', '/databases', { projectId: f.project.id, engine: 'postgres', database: 'school', username: 'school_user', password: 'Bound-password-1234' });
+    const user = f.plane.store.get('databaseUser', created.database.userId); f.plane.store.put('databaseUser', { ...user, state: 'ready' }); f.plane.store.put('database', { ...f.plane.store.get('database', created.database.id), state: 'ready' });
+    const app = await f.request('POST', '/applications', { projectId: f.project.id, name: 'School API' }); await f.request('POST', `/databases/${created.database.id}/binding`, { appId: app.id, userId: user.id });
+    assert.ok(f.plane.environment(f.plane.store.get('application', app.id)).DATABASE_URL.includes('school_user:Bound-password-1234'));
+    const connection = await f.request('POST', `/databases/${created.database.id}/connection`, { userId: user.id }); assert.equal(connection.username, 'school_user');
+    await f.request('PUT', `/database-users/${user.id}/grants`, { grants: [] }); assert.throws(() => f.plane.environment(f.plane.store.get('application', app.id)), /no longer has access/);
+    await assert.rejects(f.request('PUT', '/database-services/postgres', { mode: 'direct', allowedSources: ['0.0.0.0/0'] }), error => error.status === 409);
+  } finally { await f.close(); }
+});
+test('domain records preserve mail, publish real jobs, and external DNS checks never simulate success', async () => {
+  const f = await fixture({ resolve4: async () => ['203.0.113.9'], resolve6: async () => [], resolveNs: async () => ['other.example.net'] }); try {
+    const item = await f.request('POST', '/domains', { name: 'school.example.com', dnsMode: 'external' });
+    await assert.rejects(f.request('POST', `/domains/${item.zone.id}/records`, { type: 'A', name: '@', value: '95.211.164.33', ttl: 3600 }), /external DNS provider/);
+    const job = await f.request('POST', `/domains/${item.zone.id}/check`); await f.plane.runNext(); const observed = f.plane.store.get('operation', job.id); assert.equal(observed.state, 'succeeded'); assert.equal(observed.result.addresses[0].dnsReady, false); assert.equal(f.plane.store.get('domainZone', item.zone.id).liveStatus.label, 'Needs DNS');
+    await f.request('PUT', '/dns-settings', { ns1: 'ns1.school.example.com', ns2: 'ns2.school.example.com', ipv4: '95.211.164.33', ipv6: '' });
+    await f.request('PUT', '/domains/' + item.zone.id, { dnsMode: 'managed' });
+    await f.request('POST', `/domains/${item.zone.id}/records`, { type: 'TXT', name: '@', value: 'v=spf1 -all', ttl: 3600 });
+    const state = await f.request('GET', '/domains'); assert.ok(state.dns.some(record => record.type === 'TXT' && record.value === 'v=spf1 -all')); assert.ok(f.plane.store.list('operation').some(job => job.type === 'dns.publish'));
+    assert.ok(!JSON.stringify(state).includes('192.0.2.10')); await assert.rejects(f.request('POST', '/domains', { name: 'bad;hostname' }), error => error.status === 400);
+  } finally { await f.close(); }
+});
+test('DNS zone files escape TXT bytes, include real SOA/NS/glue, and retain external hosting addresses', () => {
+  const text = zoneFile({ id: 'zone-test', name: 'school.example.com' }, [{ type: 'TXT', name: '_verify', ttl: 300, value: '"\n; IN A 1.2.3.4' }, { type: 'A', name: 'other-host', ttl: 300, value: '203.0.113.7' }], { nameservers: ['ns1.school.example.com', 'ns2.school.example.com'], ipv4: '95.211.164.33' }, 123);
+  assert.ok(text.includes('IN SOA ns1.school.example.com.')); assert.ok(text.includes('ns1 3600 IN A 95.211.164.33')); assert.ok(text.includes('\\010')); assert.ok(text.includes('other-host 300 IN A 203.0.113.7')); assert.ok(!text.includes('\n; IN A'));
+});
+test('admin tool proxy requires owner authority, strips console secrets and confines cookies and redirects', async () => {
+  let seen;
+  const upstream = createServer((request, response) => { seen = request.headers; response.setHeader('Set-Cookie', ['tool_session=abc; Path=/; HttpOnly', '__Host-drevanta_session=evil; Path=/; Secure']); response.writeHead(302, { Location: '/login' }); response.end(); }); await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  const f = await fixture(); const server = createControlServer(f.plane, { publicURL: 'https://panel.example.com' }); await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  try {
+    f.plane.store.put('databaseTool', { id: 'mysql', state: 'ready', port: upstream.address().port }); const url = 'http://127.0.0.1:' + server.address().port;
+    const noAuth = await fetch(url + '/tools/mysql/', { redirect: 'manual' }); assert.equal(noAuth.status, 303); assert.ok(noAuth.headers.get('location').startsWith('/login/'));
+    const result = await fetch(url + '/tools/mysql/', { headers: { Authorization: 'Bearer ' + f.token, Cookie: '__Host-drevanta_session=private; tool_session=old', 'X-Script-Name': '/evil', 'X-Forwarded-User': 'attacker' }, redirect: 'manual' });
+    assert.equal(result.status, 302); assert.equal(seen.authorization, undefined); assert.equal(seen.cookie, 'tool_session=old'); assert.equal(seen['x-forwarded-user'], undefined); assert.equal(seen['x-script-name'], '/tools/mysql');
+    assert.equal(result.headers.getSetCookie().length, 1); assert.ok(result.headers.getSetCookie()[0].includes('Path=/tools/mysql/')); assert.equal(result.headers.get('location'), 'https://panel.example.com/tools/mysql/login');
+  } finally { await new Promise(resolve => server.close(resolve)); await new Promise(resolve => upstream.close(resolve)); await f.close(); }
+});
+test('SSH key operations are real queued jobs and private keys are rejected', async () => {
+  const f = await fixture(); try { await assert.rejects(f.request('POST', '/ssh-keys', { name: 'bad', publicKey: '-----BEGIN PRIVATE KEY-----' })); const { publicKey } = generateKeyPairSync('ed25519'), key = publicKey.export({ format: 'der', type: 'spki' }).subarray(-32), algorithm = Buffer.from('ssh-ed25519'), bytes = Buffer.alloc(4 + algorithm.length + 4 + 32); bytes.writeUInt32BE(algorithm.length); algorithm.copy(bytes, 4); bytes.writeUInt32BE(32, 4 + algorithm.length); key.copy(bytes, 8 + algorithm.length); const item = await f.request('POST', '/ssh-keys', { name: 'My laptop', publicKey: 'ssh-ed25519 ' + bytes.toString('base64') }); assert.equal(item.operation.type, 'ssh.reconcile'); assert.equal((await f.request('GET', '/ssh-keys')).keys[0].appliedAt, undefined); await f.plane.runNext(); assert.equal(f.plane.store.get('operation', item.operation.id).state, 'blocked'); } finally { await f.close(); }
+});

@@ -1,0 +1,135 @@
+import { readFile } from 'node:fs/promises';
+import { runInNewContext } from 'node:vm';
+import { resolve4, resolve6, resolveNs } from 'node:dns/promises';
+import { isIP } from 'node:net';
+import { ensure, owner, Problem } from './security.mjs';
+
+let source;
+try { source = await readFile(new URL('../public/unified-v1.7/domain-model.js', import.meta.url), 'utf8'); }
+catch { source = await readFile(new URL('../ui/unified-v1.7/domain-model.js', import.meta.url), 'utf8'); }
+function model(plane) {
+  if (!plane.domainModel) { const sandbox = { window: {}, URL, TextEncoder, structuredClone, crypto: globalThis.crypto }; runInNewContext(source, sandbox, { timeout: 1000 }); plane.domainModel = sandbox.window.DrevantaDomains; }
+  plane.domainModel.platform.ipv4 = plane.options.serverIP || ''; plane.domainModel.platform.ipv6 = plane.options.serverIPv6 || ''; return plane.domainModel;
+}
+export function domainState(plane) {
+  return { apps: plane.store.list('application'), domainZones: plane.store.list('domainZone'), domains: plane.store.list('domainAddress'), dns: plane.store.list('dnsRecord'), dnsInfrastructure: plane.store.get('setting', 'dns') || { nameservers: [], ipv4: plane.options.serverIP || '', ipv6: '' } };
+}
+function save(plane, state) {
+  plane.store.transaction(() => { for (const [kind, values] of [['domainZone', state.domainZones], ['domainAddress', state.domains], ['dnsRecord', state.dns]]) { const present = new Set(values.map(item => item.id)); for (const item of plane.store.list(kind)) if (!present.has(item.id)) plane.store.remove(kind, item.id); for (const item of values) plane.store.put(kind, item); } });
+}
+function destination(plane, value) {
+  const kind = value?.kind || 'none'; ensure(['application', 'redirect', 'none'].includes(kind), 'Private stored files retain their scoped storage API. A public storage-hostname adapter is not enabled.', 409, 'destination_unavailable');
+  if (kind === 'application') ensure(plane.store.get('application', value.appId), 'Choose an existing application.');
+  return value || { kind: 'none' };
+}
+export function syncApplicationDomain(plane, app, release) {
+  if (!app.hostname) return;
+  const state = domainState(plane), kernel = model(plane); let zone = kernel.bestZone(state, app.hostname);
+  if (!zone) zone = kernel.addZone(state, { name: app.hostname, dnsMode: 'external' });
+  const address = kernel.attachHostname(state, app.hostname, { kind: 'application', appId: app.id });
+  address.liveStatus = release?.url ? { label: 'Connected', tone: 'green', dnsReady: true, hint: 'The public HTTPS route was verified by the host agent.' } : { label: 'Needs setup', tone: 'amber', dnsReady: false, hint: 'Deploy this application and verify its public URL.' };
+  address.certificate = release?.url ? { state: 'active', source: 'automatic', issuer: "Let's Encrypt", autoRenew: true, checkedAt: release.healthVerifiedAt, expiresAt: release.certificateExpiresAt || null } : { state: 'pending' };
+  address.ssl = !!release?.url; if (release?.url) for (const alias of state.domains.filter(value => value.destination?.appId === app.id)) { alias.routeId = app.id; alias.liveStatus = { label: 'Connected', tone: 'green', dnsReady: true, hint: 'The deployed HTTPS route was verified by the host agent.' }; alias.ssl = true; alias.certificate = { ...alias.certificate, state: 'active', source: 'automatic', autoRenew: true, checkedAt: release.healthVerifiedAt }; } save(plane, state);
+}
+async function domainOperationsInternal(plane, actor, method, parts, input, context) {
+  const [collection, id, action, recordId] = parts; if (!['domains', 'domain-addresses', 'dns-settings'].includes(collection)) return null;
+  owner(actor); if (!['GET', 'HEAD'].includes(method)) ensure(context.idempotencyKey && /^[\w.:/-]{8,160}$/.test(context.idempotencyKey), 'Provide a unique Idempotency-Key header.', 428, 'idempotency_required'); const kernel = model(plane), state = domainState(plane), result = (body, status = 200) => ({ body, status });
+  function primaryAddress(address) { if (address.destination.kind !== 'application') return; const app = plane.store.get('application', address.destination.appId); if (app && (input.primary || !app.hostname)) plane.store.put('application', { ...app, hostname: address.name, configRevision: app.configRevision + 1 }); }
+  const enqueue = (type, resource, data = {}) => plane.enqueue(actor, type, { id: resource?.id || 'dns', projectId: null }, data, context.idempotencyKey, 'apps:write');
+  if (collection === 'dns-settings') {
+    if (method === 'GET') return result(state.dnsInfrastructure);
+    if (method === 'PUT') {
+      ensure(isIP(input.ipv4) === 4 && input.ipv4 === plane.options.serverIP, 'Use this VPS’s public IPv4 address for the local nameserver.');
+      if (input.ipv6) ensure(isIP(input.ipv6) === 6 && input.ipv6 === plane.options.serverIPv6, 'Configure this VPS’s IPv6 address before using it for DNS.');
+      kernel.saveNameserverInfrastructure(state, input); plane.store.put('setting', { ...state.dnsInfrastructure, id: 'dns' }); save(plane, state);
+      return result(enqueue('dns.publish'), 202);
+    }
+  }
+  if (collection === 'domains') {
+    if (!id && method === 'GET') {
+      for (const app of state.apps.filter(app => app.hostname)) if (!state.domains.some(address => address.name === app.hostname)) syncApplicationDomain(plane, app, plane.store.get('release', app.activeReleaseId));
+      return result(domainState(plane));
+    }
+    if (!id && method === 'POST') {
+      const zone = kernel.addZone(state, { name: input.name, dnsMode: input.dnsMode || 'managed', destination: destination(plane, input.destination), www: input.www === true }); save(plane, state); plane.store.audit(actor, 'domain.create', zone.id);
+      return result({ zone, ...(zone.dnsMode === 'managed' && state.dnsInfrastructure.nameservers.length >= 2 ? { operation: enqueue('dns.publish', zone) } : {}) }, 201);
+    }
+    const zone = state.domainZones.find(zone => zone.id === id); ensure(zone, 'Domain not found.', 404);
+    if (!action && method === 'PUT') { kernel.setDnsMode(state, id, input.dnsMode); save(plane, state); return result(enqueue('dns.publish', zone), 202); }
+    if (!action && method === 'DELETE') { ensure(!state.domains.some(address => address.zoneId === id && address.liveStatus?.label === 'Connected' && address.destination.kind !== 'none'), 'Detach active destinations before removing this domain.', 409); kernel.removeZone(state, id); save(plane, state); return result(enqueue('dns.publish'), 202); }
+    if (action === 'certificates' && method === 'POST') { ensure(Array.isArray(input.addressIds) && input.addressIds.length > 0 && input.addressIds.length <= 50 && input.addressIds.every(value => state.domains.some(address => address.id === value && address.zoneId === id && address.destination.kind !== 'none')), 'Choose addresses with destinations in this domain.'); return result(enqueue('domain.ssl', zone, { addressIds: [...new Set(input.addressIds)] }), 202); }
+    if (action === 'check' && method === 'POST') return result(enqueue('domain.check', zone, { zoneId: id }), 202);
+    if (action === 'subdomains' && method === 'POST') { const address = kernel.addSubdomain(state, id, input.label, destination(plane, input.destination)); save(plane, state); return result({ address, ...(zone.dnsMode === 'managed' ? { operation: enqueue('dns.publish', zone) } : {}) }, 201); }
+    if (action === 'records') {
+      ensure(zone.dnsMode === 'managed', 'Edit records at the external DNS provider, or select Drevanta DNS hosting first.', 409);
+      if (method === 'POST' || method === 'PUT') kernel.saveRecord(state, { ...input, zoneId: id }, recordId || '');
+      else if (method === 'DELETE') { ensure(state.dns.some(record => record.id === recordId && record.zoneId === id), 'DNS record not found.', 404); kernel.removeRecord(state, recordId); }
+      else return null;
+      save(plane, state); plane.store.audit(actor, 'dns.record.' + method.toLowerCase(), id); return result(enqueue('dns.publish', zone), 202);
+    }
+  }
+  if (collection === 'domain-addresses') {
+    if (!id && method === 'POST') {
+      const hostname = kernel.hostname(input.name); let zone = kernel.bestZone(state, hostname); if (!zone) zone = kernel.addZone(state, { name: hostname, dnsMode: 'external' });
+      ensure(!state.domains.some(address => address.name === hostname && address.destination.kind !== 'none'), 'This hostname already has a destination.', 409);
+      const address = kernel.attachHostname(state, hostname, destination(plane, input.destination)); primaryAddress(address); save(plane, state);
+      return result({ address, ...(address.destination.kind !== 'none' ? { operation: enqueue('domain.publish', address, { addressId: address.id, primary: input.primary === true }) } : {}) }, 201);
+    }
+    const address = state.domains.find(address => address.id === id); ensure(address, 'Domain address not found.', 404);
+    if (method === 'PUT') {
+      const next = destination(plane, input.destination); kernel.assign(state, id, next); primaryAddress(address); address.liveStatus = { label: 'Pending', tone: 'amber', dnsReady: false, hint: 'Waiting for the server to verify this destination.' }; address.certificate = { state: 'pending' }; save(plane, state);
+      return result(enqueue('domain.publish', address, { addressId: id, primary: input.primary === true }), 202);
+    }
+    if (action === 'repair' && method === 'POST') { kernel.repairAddress(state, id); save(plane, state); return result(enqueue('dns.publish', address), 202); }
+    if (action === 'publish' && method === 'POST') return result(enqueue('domain.publish', address, { addressId: id, primary: input.primary === true }), 202);
+    if (method === 'DELETE') return result(enqueue('domain.remove', address, { addressId: id }), 202);
+  }
+  return null;
+}
+export async function checkDomain(plane, zoneId) {
+  const state = domainState(plane), zone = state.domainZones.find(zone => zone.id === zoneId); ensure(zone, 'Domain not found.', 404);
+  let delegation = [];
+  try { delegation = await (plane.options.resolveNs || resolveNs)(zone.name); } catch {}
+  const expected = state.dnsInfrastructure.nameservers || [];
+  zone.delegationConfirmed = expected.length >= 2 && expected.every(name => delegation.map(value => value.toLowerCase().replace(/\.$/, '')).includes(name));
+  let all = true;
+  for (const address of state.domains.filter(address => address.zoneId === zone.id)) {
+    let ipv4 = [], ipv6 = [];
+    try { ipv4 = await (plane.options.resolve4 || resolve4)(address.name); } catch {}
+    try { ipv6 = await (plane.options.resolve6 || resolve6)(address.name); } catch {}
+    const dnsReady = ipv4.length + ipv6.length > 0 && ipv4.every(value => value === plane.options.serverIP) && ipv6.every(value => value === plane.options.serverIPv6);
+    let serving = false;
+    if (dnsReady && address.destination.kind !== 'none') {
+      try { const app = plane.store.get('application', address.destination.appId), response = await (plane.options.fetch || fetch)('https://' + address.name + (app?.healthPath || '/'), { redirect: 'manual', signal: AbortSignal.timeout(10000) }); serving = response.status >= 200 && response.status < 400 && response.headers.get('x-drevanta-application') === (app?.id || address.routeId); await response.body?.cancel(); } catch {}
+    }
+    address.liveStatus = { label: !dnsReady ? 'Needs DNS' : address.destination.kind === 'none' ? 'Choose destination' : serving ? 'Connected' : 'Needs setup', tone: serving ? 'green' : 'amber', dnsReady, hint: serving ? 'Public DNS and the HTTPS serving path were verified.' : !dnsReady ? 'Public DNS does not point only to this VPS.' : 'Choose a destination and publish its HTTPS route.' };
+    if (!serving) { address.ssl = false; address.certificate = { ...address.certificate, state: 'pending' }; }
+    else { address.ssl = true; address.certificate = { ...address.certificate, state: 'active', checkedAt: new Date().toISOString() }; }
+    all &&= dnsReady;
+  }
+  zone.externalMatches = all; zone.checkedAt = new Date().toISOString(); zone.liveStatus = { label: (zone.dnsMode === 'managed' ? zone.delegationConfirmed && zone.appliedSerial : all) ? 'Connected' : 'Needs DNS', tone: (zone.dnsMode === 'managed' ? zone.delegationConfirmed && zone.appliedSerial : all) ? 'green' : 'amber' };
+  save(plane, state); return { zoneId, delegation, delegationConfirmed: zone.delegationConfirmed, addresses: state.domains.filter(address => address.zoneId === zoneId).map(address => ({ name: address.name, ...address.liveStatus })) };
+}
+export async function publishAddress(plane, context) {
+  const address = plane.store.get('domainAddress', context.job.input.addressId); ensure(address, 'Address not found.', 404);
+  ensure(plane.driver?.publishAddress, 'The domain HTTPS adapter is not enabled.', 503, 'host_not_configured');
+  const observed = await plane.driver.publishAddress({ ...context, address });
+  if (address.destination.kind === 'none') { detachPrimary(plane, address); plane.store.put('domainAddress', { ...address, ssl: false, certificate: { state: 'pending' }, liveStatus: { label: 'Choose destination', tone: 'gray', dnsReady: false, hint: 'The previous public route was detached.' } }); return { detached: true }; }
+  if (address.routeId && (address.destination.kind !== 'application' || address.destination.appId !== address.routeId)) detachPrimary(plane, address);
+  const current = plane.store.get('domainAddress', address.id);
+  plane.store.put('domainAddress', { ...current, ...observed, ssl: true, forceHTTPS: true, certificate: { state: 'active', source: 'automatic', issuer: "Let's Encrypt", autoRenew: true, expiresAt: observed.certificateExpiresAt || null, checkedAt: new Date().toISOString() }, liveStatus: { label: 'Connected', tone: 'green', dnsReady: true, hint: 'The server verified the HTTPS serving path.' } });
+  if (context.job.input.primary && address.destination.kind === 'application') { const app = plane.store.get('application', address.destination.appId), release = plane.store.get('release', app.activeReleaseId); plane.store.put('application', { ...app, hostname: address.name, configRevision: app.configRevision + 1 }); if (release) plane.store.put('release', { ...release, url: 'https://' + address.name, serving: 'https_proxy' }); }
+  return { addressId: address.id, url: 'https://' + address.name, tls: true };
+}
+
+export async function domainOperations(...args) { try { return await domainOperationsInternal(...args); } catch (error) { if (!error.status) error.status = 400; throw error; } }
+
+export async function removeAddress(plane, context) {
+  const address = plane.store.get('domainAddress', context.job.input.addressId); ensure(address, 'Address not found.', 404); ensure(plane.driver?.removeAddress, 'The route-removal adapter is not configured.', 503, 'host_not_configured'); await plane.driver.removeAddress({ ...context, address }); detachPrimary(plane, address); const state = domainState(plane); model(plane).removeRoute(state, address.id); save(plane, state); if (state.domainZones.find(zone => zone.id === address.zoneId)?.dnsMode === 'managed') await plane.driver.publishDNS(context); return { removed: true };
+}
+
+function detachPrimary(plane, address) {
+ const app = plane.store.get('application', address.routeId || address.destination?.appId); if (!app || app.hostname !== address.name) return;
+ const alternate = plane.store.list('domainAddress').find(item => item.id !== address.id && item.destination?.appId === app.id && item.liveStatus?.label === 'Connected');
+ plane.store.put('application', { ...app, hostname: alternate?.name || null, configRevision: app.configRevision + 1 }); const release = plane.store.get('release', app.activeReleaseId); if (release) plane.store.put('release', { ...release, url: alternate ? 'https://' + alternate.name : null, serving: alternate ? 'https_proxy' : 'private_only' });
+}

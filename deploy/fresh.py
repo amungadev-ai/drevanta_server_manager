@@ -8,6 +8,7 @@ import argparse
 import datetime
 import json
 import ipaddress
+import importlib.util
 import os
 import pathlib
 import re
@@ -21,7 +22,8 @@ from install import Installer, atomic
 SERVICES = ['drevanta', 'drevanta-agent', 'drevanta-renew.timer', 'drevanta-renew.service']
 FILES = ['/etc/drevanta/server.env', '/etc/drevanta/agent.json', '/etc/drevanta/install.json',
          '/usr/local/libexec/drevanta/host-agent.py', '/usr/local/libexec/drevanta/console_tls.py',
-         '/usr/local/libexec/drevanta/management.py', '/usr/local/bin/drevanta',
+         '/usr/local/libexec/drevanta/management.py', '/usr/local/libexec/drevanta/ssh_host.py', '/usr/local/bin/drevanta', '/usr/local/bin/drevanta-client',
+         '/var/lib/drevanta-shell/.ssh/authorized_keys', '/etc/ssh/sshd_config.d/drevanta.conf',
          '/etc/systemd/system/drevanta.service', '/etc/systemd/system/drevanta-agent.service',
          '/etc/systemd/system/drevanta-renew.service', '/etc/systemd/system/drevanta-renew.timer',
          '/etc/nginx/conf.d/drevanta-upgrade.conf', '/etc/nginx/conf.d/drevanta-console-ip.conf']
@@ -116,10 +118,12 @@ class FreshSetup:
             database = name in ['drevanta-mysql', 'drevanta-postgres']
             if database and labels.get('drevanta.database') != name.removeprefix('drevanta-'):
                 raise RuntimeError('An unmanaged container uses ' + name + '; it was preserved.')
+            fixed_tools = {'drevanta-phpmyadmin': ('drevanta.tool', 'mysql'), 'drevanta-pgadmin': ('drevanta.tool', 'postgres'), 'drevanta-dns': ('drevanta.dns', 'true')}
+            if name in fixed_tools and labels.get(fixed_tools[name][0]) != fixed_tools[name][1]:raise RuntimeError('An unmanaged container uses ' + name + '; it was preserved.')
             if labels.get('drevanta.managed') == 'true' or database:
                 if not re.fullmatch(r'[a-f0-9]{12,64}', item['Id']):
                     raise RuntimeError('Docker returned an invalid container identifier.')
-                owned.append({'id': item['Id'], 'name': name, 'running': item['State']['Running'], 'database': database,
+                owned.append({'id': item['Id'], 'name': name, 'running': item['State']['Running'], 'database': database, 'renameOnFresh': name in fixed_tools,
                               'restart': item.get('HostConfig', {}).get('RestartPolicy', {}).get('Name', 'no'),
                               'volumes': [mount.get('Name') for mount in item.get('Mounts', []) if mount.get('Type') == 'volume']})
         self.command(['nginx', '-t'])
@@ -158,11 +162,14 @@ class FreshSetup:
                 self.command(['docker', 'update', '--restart=no', item['id']])
                 if item['running']:
                     self.command(['docker', 'stop', '--time', '60', item['id']])
-                if item['database']:
+                if item['database'] or item.get('renameOnFresh'):
                     renamed = item['name'] + '-archived-' + stamp.replace('.', '-').lower()
                     self.command(['docker', 'rename', item['id'], renamed])
                     state['renamed'].append(item['id'])
                     journal()
+            if agent.get('sshManagedUID'):
+                spec = importlib.util.spec_from_file_location('drevanta_fresh_ssh', self.package/'server/ssh_host.py'); module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+                module.reconcile({'action':'ssh.reconcile','keys':[]}, agent, root=self.root, command=self.command)
             for path in moved:
                 if path.exists():
                     destination = archive / 'saved' / path.relative_to(self.root)
@@ -171,7 +178,7 @@ class FreshSetup:
                     state['moved'].append(str(path.relative_to(self.root)))
                     journal()
             # Reuse the existing IP certificate and ACME account, but reset custom hostnames.
-            fresh_agent = {key: agent[key] for key in ['certbotImage'] if key in agent}
+            fresh_agent = {key: agent[key] for key in ['certbotImage','sshManagedUID'] if key in agent}
             fresh_agent.update({'controlUser': 'drevanta', 'serverIP': self.address, 'reservedHostnames': [self.address],
                                 'consoleCertificates': [name for name in agent.get('consoleCertificates', []) if name.startswith('drevanta-console-ip-')]})
             atomic(agent_path, json.dumps(fresh_agent))

@@ -1,0 +1,84 @@
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+import { createConnection } from 'node:net';
+import { Resolver } from 'node:dns/promises';
+import { JSDOM } from 'jsdom';
+import { ControlPlane } from '../server/control-plane.mjs';
+import { HostDriver, execute } from '../server/host-driver.mjs';
+import { createControlServer } from '../server/http.mjs';
+import { authenticate } from '../server/security.mjs';
+
+if (!process.env.CI) throw Error('Run host acceptance only on an isolated CI worker.');
+const names = ['drevanta-mysql', 'drevanta-postgres', 'drevanta-phpmyadmin', 'drevanta-pgadmin', 'drevanta-dns'];
+for (const name of names) { let existing = false; try { await execute('docker', ['inspect', name], { log() {} }); existing = true; } catch (error) { if (error.code !== 'host_operation_failed') throw error; } if (existing) throw Error('Refusing to reuse a pre-existing ' + name); }
+await mkdir('var/tests', { recursive: true }); const directory = await mkdtemp(process.cwd() + '/var/tests/service-host-'), namespace = randomBytes(8).toString('hex');
+const driver = new HostDriver({ enabled: true, volumeNamespace: namespace, serverIP: '127.0.0.1', dnsListenAddress: '127.0.0.1', dnsPort: 15353 }), plane = new ControlPlane({ directory, driver, publicURL: 'https://panel.example.com', serverIP: '127.0.0.1' });
+await plane.initialize('owner', 'Isolated-host-password-123'); const login = await plane.login('owner', 'Isolated-host-password-123'), actor = authenticate(plane.store, login.token); let sequence = 0;
+const request = async (method, path, body = {}, extra = {}) => (await plane.handle(actor, method, path, body, { idempotencyKey: 'host-service:' + ++sequence, ...extra })).body;
+const server = createControlServer(plane, { publicURL: 'https://panel.example.com' }); await new Promise(resolve => server.listen(0, '127.0.0.1', resolve)); const origin = 'http://127.0.0.1:' + server.address().port;
+async function finish(job) { while (['queued', 'running'].includes(plane.store.get('operation', job.id).state)) await plane.runNext(); const result = plane.store.get('operation', job.id); assert.equal(result.state, 'succeeded', JSON.stringify({ type: result.type, error: result.error, logs: result.logs.slice(-8) })); return result; }
+const dbPassword = 'Host-test-private-password-123', rotatedPassword = 'Host-test-rotated-password-456';
+async function sql(engine, username, password, database, query) {
+  return execute('docker', engine === 'mysql' ? ['exec', '-e', 'MYSQL_PWD=' + password, '-i', 'drevanta-mysql', 'mysql', '--host=127.0.0.1', '--user=' + username, '--database=' + database, '--batch', '--skip-column-names'] : ['exec', '-e', 'PGPASSWORD=' + password, '-i', 'drevanta-postgres', 'psql', '--host=127.0.0.1', '--username=' + username, '--dbname=' + database, '--no-psqlrc', '--tuples-only', '--no-align', '--set=ON_ERROR_STOP=1'], { input: query, log() {} });
+}
+const evidence = [];
+try {
+  const project = await request('POST', '/projects', { name: 'Acceptance school' });
+  for (const engine of ['mysql', 'postgres']) {
+    const created = await request('POST', '/databases', { projectId: project.id, engine, database: 'school_' + engine, username: 'school_' + engine, password: dbPassword, role: 'manager' }); await finish(created.operation);
+    const db = plane.store.get('database', created.database.id), primary = plane.store.get('databaseUser', db.userId);
+    await sql(engine, primary.username, dbPassword, db.database, 'CREATE TABLE students (id INTEGER PRIMARY KEY, name VARCHAR(80)); INSERT INTO students VALUES (1,\'Amina\');');
+    const reader = await request('POST', '/database-users', { projectId: project.id, engine, username: 'reader_' + engine, password: dbPassword, databaseId: db.id, role: 'reader' }); await finish(reader.operation);
+    assert.ok((await sql(engine, reader.user.username, dbPassword, db.database, 'SELECT name FROM students;')).includes('Amina'));
+    await assert.rejects(sql(engine, reader.user.username, dbPassword, db.database, 'INSERT INTO students VALUES (2,\'Blocked\');'));
+    await assert.rejects(sql(engine, reader.user.username, dbPassword, db.database, 'CREATE TABLE denied (id INTEGER);'));
+    const writer = await request('PUT', `/database-users/${reader.user.id}/grants`, { grants: [{ databaseId: db.id, role: 'writer' }] }); await finish(writer);
+    await sql(engine, reader.user.username, dbPassword, db.database, 'INSERT INTO students VALUES (2,\'Baraka\');');
+    const rotation = await request('PUT', `/database-users/${reader.user.id}/password`, { password: rotatedPassword }); await finish(rotation);
+    await assert.rejects(sql(engine, reader.user.username, dbPassword, db.database, 'SELECT 1;')); assert.equal((await sql(engine, reader.user.username, rotatedPassword, db.database, 'SELECT COUNT(*) FROM students;')).trim(), '2');
+    const revoked = await request('PUT', `/database-users/${reader.user.id}/grants`, { grants: [] }); await finish(revoked); await assert.rejects(sql(engine, reader.user.username, rotatedPassword, db.database, 'SELECT * FROM students;'));
+    const backup = await request('POST', `/databases/${db.id}/backups`), backed = await finish(backup); assert.ok(backed.result.bytes > 0); assert.equal(backed.result.restoreVerified, false);
+    const fresh = await request('POST', '/databases', { projectId: project.id, engine, database: 'restore_' + engine, role: 'manager' }); await finish(fresh.operation);
+    const bytes = await (await import('node:fs/promises')).readFile(directory + '/backups/' + backup.id + '.sql');
+    const imported = await request('POST', `/databases/${fresh.database.id}/imports`, {}, { raw: bytes, query: new URLSearchParams() }); await finish(imported);
+    const restored = plane.store.get('database', fresh.database.id); assert.equal((await sql(engine, restored.username, plane.store.reveal(restored.passwordRef), restored.database, 'SELECT COUNT(*) FROM students;')).trim(), '2');
+    const networking = await request('PUT', '/database-services/' + engine, { mode: 'ssh' }); await finish(networking); const service = plane.store.get('engine', engine); assert.ok(service.tunnelPort >= 1024);
+    const mapping = await execute('docker', ['port', 'drevanta-' + engine], { log() {} }); assert.ok(mapping.includes('127.0.0.1:')); assert.ok(!mapping.includes('0.0.0.0:'));
+    const connection = await request('POST', `/databases/${db.id}/connection`, { userId: primary.id, method: 'ssh' }); assert.ok(connection.ssh.includes('127.0.0.1:' + service.tunnelPort));
+    assert.equal((await sql(engine, primary.username, dbPassword, db.database, 'SELECT COUNT(*) FROM students;')).trim(), '2');
+    evidence.push(engine + ': real create, reader/write/DDL restrictions, password rotation, revocation, dump+restore and loopback SSH endpoint');
+    const tool = await request('POST', '/database-tools/' + engine); await finish(tool); const access = await request('POST', `/database-tools/${engine}/access`);
+    let cookies = new Map();
+    async function toolRequest(path, options = {}) { const result = await fetch(origin + path, { ...options, headers: { ...options.headers, Origin: 'https://panel.example.com', Authorization: 'Bearer ' + login.token, Cookie: [...cookies].map(([key, value]) => key + '=' + value).join('; ') }, redirect: 'manual' }); for (const value of result.headers.getSetCookie()) { const item = value.split(';')[0], index = item.indexOf('='); cookies.set(item.slice(0, index), item.slice(index + 1)); } return result; }
+    let path = access.url, page;
+    for (let redirects = 0; redirects < 6; redirects++) { const result = await toolRequest(path); if (result.status >= 300 && result.status < 400) { const location = new URL(result.headers.get('location')); assert.ok(location.pathname.startsWith('/tools/' + engine + '/')); path = location.pathname + location.search; continue; } assert.equal(result.status, 200); page = await result.text(); break; }
+    assert.ok(page && (engine === 'mysql' ? /phpMyAdmin|pma_username/.test(page) : /pgAdmin|email/.test(page)));
+    const dom = new JSDOM(page, { url: 'https://panel.example.com' + path }), form = engine === 'mysql' ? dom.window.document.querySelector('form[name="login_form"]') : dom.window.document.querySelector('form'); assert.ok(form, 'Real admin-tool login form');
+    const fields = new URLSearchParams(); for (const input of form.querySelectorAll('input[name]')) fields.set(input.name, input.value);
+    if (engine === 'mysql') { fields.set('pma_username', primary.username); fields.set('pma_password', dbPassword); } else { fields.set('email', access.email); fields.set('password', access.password); }
+    const action = new URL(form.getAttribute('action') || path, 'https://panel.example.com' + path); assert.ok(action.pathname.startsWith('/tools/' + engine + '/'));
+    const signed = await toolRequest(action.pathname + action.search, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Referer: 'https://panel.example.com' + path }, body: fields }); const body = await signed.text(); assert.ok(signed.status >= 200 && signed.status < 400, body.slice(0, 1000));
+    if (signed.status === 200) assert.ok(!(engine === 'mysql' ? /Access denied for user|Cannot log in to the MySQL server/.test(body) : /Invalid email|Invalid password/.test(body)));
+    const asset = [...dom.window.document.querySelectorAll('script[src],link[href]')].map(node => node.getAttribute('src') || node.getAttribute('href')).find(value => value && !/^https?:\/\//.test(value)); if (asset) { const assetURL = new URL(asset, 'https://panel.example.com' + path); assert.equal((await toolRequest(assetURL.pathname + assetURL.search)).status, 200, 'Proxied admin tool asset'); }
+    dom.window.close(); evidence.push(engine + ': actual admin-tool container, owner gateway, login form submission and assets');
+  }
+  const zone = await request('POST', '/domains', { name: 'school.test', dnsMode: 'managed' });
+  await request('PUT', '/dns-settings', { ns1: 'ns1.school.test', ns2: 'ns2.school.test', ipv4: '127.0.0.1', ipv6: '' });
+  await request('POST', `/domains/${zone.zone.id}/records`, { type: 'A', name: 'external', value: '203.0.113.7', ttl: 300 });
+  await request('POST', `/domains/${zone.zone.id}/records`, { type: 'MX', name: '@', value: 'mail.school.test', priority: 10, ttl: 300 });
+  const txt = 'v=verification; quote="test" ' + 'school '.repeat(50); await request('POST', `/domains/${zone.zone.id}/records`, { type: 'TXT', name: '_verify', value: txt, ttl: 300 });
+  while (plane.store.list('operation').some(job => job.state === 'queued')) { await plane.runNext(); }
+  const jobs = plane.store.list('operation').filter(job => job.type === 'dns.publish'); assert.ok(jobs.every(job => job.state === 'succeeded'), JSON.stringify(jobs.map(job => ({ state: job.state, error: job.error }))));
+  const resolver = new Resolver(); resolver.setServers(['127.0.0.1:15353']); assert.deepEqual(await resolver.resolve4('external.school.test'), ['203.0.113.7']); assert.equal((await resolver.resolveTxt('_verify.school.test'))[0].join(''), txt); assert.equal((await resolver.resolveMx('school.test'))[0].exchange, 'mail.school.test'); assert.ok((await resolver.resolveNs('school.test')).includes('ns1.school.test'));
+  const labels = Buffer.concat('school.test'.split('.').map(value => Buffer.concat([Buffer.from([value.length]), Buffer.from(value)]))), header = Buffer.alloc(12); header.writeUInt16BE(42); header.writeUInt16BE(1, 4); const packet = Buffer.concat([header, labels, Buffer.from([0, 0, 6, 0, 1])]), length = Buffer.alloc(2); length.writeUInt16BE(packet.length);
+  await new Promise((resolve, reject) => { const socket = createConnection({ host: '127.0.0.1', port: 15353 }); let response = Buffer.alloc(0); socket.setTimeout(5000, () => socket.destroy(Error('DNS TCP timed out'))); socket.on('error', reject); socket.on('connect', () => socket.write(Buffer.concat([length, packet]))); socket.on('data', chunk => { response = Buffer.concat([response, chunk]); if (response.length >= 2 && response.length >= 2 + response.readUInt16BE(0)) { try { assert.ok(response.readUInt16BE(4) & 0x0400); assert.equal(response.readUInt16BE(4) & 15, 0); socket.end(); resolve(); } catch (error) { reject(error); socket.destroy(); } } }); });
+  evidence.push('authoritative DNS: real UDP and TCP SOA, A, NS, MX and multi-string TXT responses');
+  console.log(JSON.stringify({ verifiedOn: 'isolated Linux CI host', evidence, notVerified: ['target VPS', 'registrar glue/delegation', 'public provider firewall', 'public CA issuance for application aliases'] }, null, 2));
+} finally {
+  await new Promise(resolve => server.close(resolve)); plane.close();
+  for (const name of names) try { await execute('docker', ['rm', '--force', name], { log() {} }); } catch {}
+  const volumeNames = ['mysql-data', 'postgres-data', 'pgadmin-data'].map(value => 'drevanta-' + namespace + '-' + value);
+  for (const name of volumeNames) try { await execute('docker', ['volume', 'rm', name], { log() {} }); } catch {}
+  await rm(directory, { recursive: true, force: true });
+}

@@ -10,6 +10,8 @@ import { Bootstrap } from './bootstrap.mjs';
 import { verifyOwnerMfa } from './totp.mjs';
 import { mfaRequest } from './mfa.mjs';
 import { overview } from './overview.mjs';
+import { domainOperations, checkDomain, publishAddress, removeAddress, syncApplicationDomain } from './domains.mjs';
+import { databaseOperations, initialUser, assignInitial, migrateDatabaseUsers, permission } from './databases.mjs';
 import { fileArchives, archiveBytes } from './file-archives.mjs';
 
 const now = () => new Date().toISOString();
@@ -18,7 +20,7 @@ const envName = value => ensure(/^[_A-Za-z][_A-Za-z0-9]{0,99}$/.test(value || ''
 const result = (body, status = 200) => ({ body, status });
 export class ControlPlane {
   constructor(options) {
-    this.options = options; this.store = new Store(options.directory); this.driver = options.driver; this.running = new Map();
+    this.options = options; this.store = new Store(options.directory); this.driver = options.driver; this.running = new Map(); migrateDatabaseUsers(this);
     this.github = new GitHubIntegration(this.store, options);
     this.bootstrap = new Bootstrap(this, { ...options, configureConsole: options.configureConsole || (this.driver?.configureConsole ? hostname => this.driver.configureConsole(hostname) : null) });
     if (options.recoverJobs !== false) for (const operation of this.store.list('operation').filter(item => item.state === 'running')) this.store.put('operation', { ...operation, state: 'recovery_required', finishedAt: now(), error: 'The worker restarted during execution. Inspect the observed resources before retrying.' });
@@ -115,6 +117,7 @@ export class ControlPlane {
         if (!release.publicationCommitted) controller.signal.throwIfAborted();
         const record = this.store.create('release', { appId: app.id, projectId: app.projectId, sourceId: source.id, configRevision: app.configRevision, configuration: { env: app.env, bindings: app.bindings, port: app.port, startCommand: app.startCommand, rootDirectory: app.rootDirectory }, ...release });
         const current = this.store.get('application', app.id); this.store.put('application', { ...current, activeReleaseId: record.id, observedState: 'running', lastDeploymentAt: now() });
+        syncApplicationDomain(this, app, record);
         await this.driver.retirePrevious?.({ ...context, release });
         if (source.kind === 'github') await this.feedback(source, 'success', 'Verified release is serving', log);
         this.finish(job, 'succeeded', { releaseId: record.id, sourceId: source.id, url: release.url });
@@ -122,6 +125,11 @@ export class ControlPlane {
         ensure(this.driver?.lifecycle, 'The host execution adapter is not enabled.', 503, 'host_not_configured');
         const observed = await this.driver.lifecycle(context);
         this.store.put('application', { ...app, observedState: observed.state }); this.finish(job, 'succeeded', observed);
+      } else if (job.type === 'dns.publish') { ensure(this.driver?.publishDNS, 'The authoritative DNS adapter is not configured.', 503, 'host_not_configured'); this.finish(job, 'succeeded', await this.driver.publishDNS(context));
+      } else if (job.type === 'domain.check') { this.finish(job, 'succeeded', await checkDomain(this, job.input.zoneId));
+      } else if (job.type === 'domain.publish') { this.finish(job, 'succeeded', await publishAddress(this, context));
+      } else if (job.type === 'domain.ssl') { const addresses = []; try { for (const addressId of job.input.addressIds) addresses.push(await publishAddress(this, { ...context, job: { ...job, input: { addressId } } })); } catch (error) { if (addresses.length) error.partial = true; throw error; } this.finish(job, 'succeeded', { addresses });
+      } else if (job.type === 'domain.remove') { this.finish(job, 'succeeded', await removeAddress(this, context));
       } else if (job.type === 'database.provision') {
         ensure(this.driver?.database, 'The database host adapter is not enabled.', 503, 'host_not_configured');
         let observed;
@@ -133,6 +141,9 @@ export class ControlPlane {
         if (action === 'import') this.store.put('database', { ...database, hasData: true, lastImportAt: now() });
         if (action === 'test') this.store.put('database', { ...database, state: 'ready', testedAt: now() });
         this.finish(job, 'succeeded', observed);
+      } else if (['database.users', 'database.network', 'database.tool'].includes(job.type)) {
+        const action = { 'database.users': 'databaseUsers', 'database.network': 'databaseNetwork', 'database.tool': 'databaseTool' }[job.type]; ensure(this.driver?.[action], 'This database service adapter is not enabled.', 503, 'host_not_configured');
+        const observed = await this.driver[action](context); this.finish(job, 'succeeded', observed);
       } else if (job.type === 'storage.scan') {
         ensure(this.driver?.scan, 'A malware scanner is not configured. The file remains quarantined.', 503, 'scanner_not_configured');
         const object = this.store.get('object', job.resourceId), observed = await this.driver.scan({ ...context, object });
@@ -161,9 +172,11 @@ export class ControlPlane {
       const resource = this.store.get(binding.kind, binding.resourceId); if (!resource) continue;
       if (binding.kind === 'database') {
         const protocol = resource.engine === 'mysql' ? 'mysql' : 'postgresql';
-        const host = resource.host || `drevanta-${resource.engine}`, password = this.store.reveal(resource.passwordRef), port = resource.port || (resource.engine === 'mysql' ? 3306 : 5432), ssl = resource.external ? { rejectUnauthorized: true, ...(resource.caRef ? { ca: this.store.reveal(resource.caRef) } : {}) } : undefined;
-        env[binding.variable] = `${protocol}://${encodeURIComponent(resource.username)}:${encodeURIComponent(password)}@${host.includes(':') ? '[' + host + ']' : host}:${port}/${resource.database}${resource.external && resource.engine === 'postgres' ? '?sslmode=verify-full' : ''}`;
-        env[binding.variable + '_CONFIG'] = JSON.stringify({ host, port, database: resource.database, user: resource.username, password, ...(ssl ? { ssl } : {}) });
+        const account = binding.userId ? this.store.get('databaseUser', binding.userId) : null; if (binding.userId) ensure(account?.state === 'ready' && account.grants.some(grant => grant.databaseId === resource.id), 'The bound database user is not ready or no longer has access.', 409, 'dependency_not_ready');
+        const dbUsername = account?.username || resource.username;
+        const host = resource.host || `drevanta-${resource.engine}`, password = this.store.reveal(account?.passwordRef || resource.passwordRef), port = resource.port || (resource.engine === 'mysql' ? 3306 : 5432), ssl = resource.external ? { rejectUnauthorized: true, ...(resource.caRef ? { ca: this.store.reveal(resource.caRef) } : {}) } : undefined;
+        env[binding.variable] = `${protocol}://${encodeURIComponent(dbUsername)}:${encodeURIComponent(password)}@${host.includes(':') ? '[' + host + ']' : host}:${port}/${resource.database}${resource.external && resource.engine === 'postgres' ? '?sslmode=verify-full' : ''}`;
+        env[binding.variable + '_CONFIG'] = JSON.stringify({ host, port, database: resource.database, user: dbUsername, password, ...(ssl ? { ssl } : {}) });
       } else if (binding.kind === 'bucket') {
         env[binding.variable] = this.store.reveal(binding.credentialRef);
         ensure(this.options.publicURL?.startsWith('https://'), 'A storage-bound backend needs the control plane’s reachable HTTPS address. Configure DREVANTA_PUBLIC_URL before deploying this binding.', 409, 'storage_endpoint_required');
@@ -198,7 +211,7 @@ export class ControlPlane {
     this.store.db.prepare('INSERT INTO deliveries(id,digest,result) VALUES(?,?,?)').run(delivery, hash, JSON.stringify(response)); return response;
   }
   async handle(actor, method, path, input = {}, context = {}) {
-    const create = method === 'POST' && (['/projects', '/applications', '/databases', '/storage', '/ai/runs', '/file-archives'].includes(path) || /^\/applications\/[^/]+\/(?:sources(?:\/folder)?|files\/archive)$/.test(path) || /^\/storage\/[^/]+\/objects$/.test(path));
+    const create = method === 'POST' && (['/projects', '/applications', '/databases', '/storage', '/ai/runs', '/file-archives', '/database-users', '/domains', '/domain-addresses'].includes(path) || /^\/applications\/[^/]+\/(?:sources(?:\/folder)?|files\/archive)$/.test(path) || /^\/storage\/[^/]+\/objects$/.test(path));
     if (!create) return this.dispatch(actor, method, path, input, context);
     const key = context.idempotencyKey;
     ensure(key && /^[\w.:/-]{8,160}$/.test(key), 'Provide an Idempotency-Key header of 8–160 characters.', 428, 'idempotency_required');
@@ -215,6 +228,8 @@ export class ControlPlane {
   }
   async dispatch(actor, method, path, input = {}, context = {}) {
     const parts = path.split('/').filter(Boolean), [collection, id, action, detail] = parts, key = context.idempotencyKey;
+    const domainResult = await domainOperations(this, actor, method, parts, input, context); if (domainResult) return domainResult;
+    const databaseResult = await databaseOperations(this, actor, method, parts, input, context); if (databaseResult) return databaseResult;
     if (collection === 'overview' && method === 'GET') return result(await overview(this, actor));
     if (collection === 'file-archives') return fileArchives(this, actor, method, id, input, context);
     if (collection === 'mfa') return mfaRequest(this, actor, method, id, input);
@@ -320,6 +335,7 @@ export class ControlPlane {
         if (method === 'DELETE') { ensure(path !== this.workspace(id), 'The application workspace itself cannot be removed.'); const trash = join(this.store.directory, 'trash', randomUUID()); await mkdir(resolve(trash, '..'), { recursive: true, mode: 0o700 }); await rename(path, trash); this.store.audit(actor, 'project.file.trash', id); return result({ removed: true, retainedInTrash: true, deployRequired: true }); }
       }
       if (action === 'deployments' && method === 'GET') return result(this.store.list('operation').filter(item => item.resourceId === id && item.type === 'deployment.create'));
+      if (action === 'runtime-logs' && method === 'GET') { allow(actor, 'logs:read', app.projectId); ensure(this.driver?.runtimeLogs, 'Runtime log inspection is not enabled.', 503, 'host_not_configured'); return result(await this.driver.runtimeLogs({ app, store: this.store, signal: AbortSignal.timeout(15000), log() {} })); }
       if (action === 'logs' && method === 'GET') return result(this.store.list('operation').filter(item => item.resourceId === id).flatMap(item => item.logs.map(line => ({ operationId: item.id, ...line }))).slice(-400));
       if (action === 'deployments' && method === 'POST') {
         ensure(input.expectedRevision === app.configRevision, 'Refresh the application and provide its current expectedRevision.', 409, 'stale_revision');
@@ -334,13 +350,17 @@ export class ControlPlane {
         this.resource(actor, 'project', input.projectId, 'databases:write'); ensure(['mysql', 'postgres'].includes(input.engine), 'Choose MySQL or PostgreSQL.');
         const name = databaseName(input.database); ensure(!this.store.list('database').some(db => !db.external && db.engine === input.engine && db.database === name), 'That managed database name is already in use.', 409);
         const external = input.external === true; if (external) owner(actor);
-        const password = external ? input.password : newSecret('db'); ensure(typeof password === 'string' && password.length >= 1 && password.length <= 200, 'Enter the external database password.');
-        const database = this.store.create('database', { projectId: input.projectId, engine: input.engine, database: name, username: external ? label(input.username, 100) : `u_${randomBytes(10).toString('hex')}`, passwordRef: this.store.secret(password), external, ...(external ? { host: label(input.host, 253), port: Number(input.port || (input.engine === 'mysql' ? 3306 : 5432)), ...(input.ca ? { caRef: this.store.secret(input.ca) } : {}) } : {}), state: external ? 'unverified' : 'pending', hasData: external });
+        if (!external) permission(input.engine, input.role, input.privileges);
+        const account = external ? null : initialUser(this, actor, input);
+        const password = external ? input.password : this.store.reveal(account.passwordRef); ensure(typeof password === 'string' && password.length >= 1 && password.length <= 200, 'Enter the external database password.');
+        const database = this.store.create('database', { projectId: input.projectId, engine: input.engine, database: name, username: external ? label(input.username, 100) : account.username, passwordRef: external ? this.store.secret(password) : account.passwordRef, ...(!external ? { userId: account.id } : {}), external, ...(external ? { host: label(input.host, 253), port: Number(input.port || (input.engine === 'mysql' ? 3306 : 5432)), ...(input.ca ? { caRef: this.store.secret(input.ca) } : {}) } : {}), state: external ? 'unverified' : 'pending', hasData: external });
+        if (!external) assignInitial(this, database, account, input);
         const job = this.enqueue(actor, external ? 'database.test' : 'database.provision', database, {}, key, 'databases:write'); return result({ database: this.safeDatabase(database), operation: job }, 202);
       }
       const database = this.resource(actor, 'database', id, method === 'GET' ? 'databases:read' : 'databases:write');
       if (!action && method === 'GET') return result(this.safeDatabase(database));
       if (action === 'test' && method === 'POST') return result(this.enqueue(actor, 'database.test', database, {}, key, 'databases:write'), 202);
+      if (action === 'backups' && detail && method === 'GET') { const backup = this.store.get('operation', detail); ensure(backup?.resourceId === id && backup.type === 'database.backup' && backup.state === 'succeeded' && backup.result?.sha256, 'A completed backup for this database is required.', 404); return { status: 200, file: join(this.store.directory, 'backups', detail + '.sql'), type: 'application/sql', filename: database.database + '.sql' }; }
       if (action === 'backups' && method === 'POST') { ensure(!database.external, 'Back up an external database using its hosting provider first.'); return result(this.enqueue(actor, 'database.backup', database, {}, key, 'databases:write'), 202); }
       if (action === 'imports' && method === 'POST') {
         ensure(!database.external && database.state === 'ready', 'Choose a ready database managed by Drevanta.', 409);
@@ -376,8 +396,8 @@ export class ControlPlane {
     }
     if (collection === 'ssh-keys') {
       owner(actor);
-      if (method === 'GET') return result({ account: this.options.sshAccount || null, configured: !!this.options.sshHome, keys: this.store.list('sshKey').map(({ key: hidden, ...record }) => record) });
-      if (method === 'POST') { const parsed = sshPublicKey(input.publicKey); ensure(!this.store.list('sshKey').some(record => record.fingerprint === parsed.fingerprint && !record.revokedAt), 'This key is already registered.', 409); const record = this.store.create('sshKey', { name: label(input.name), ...parsed, revokedAt: null }); const job = this.enqueue(actor, 'ssh.reconcile', { id: 'ssh', projectId: null }, {}, key, 'apps:write'); this.store.audit(actor, 'ssh.key.add', record.id); return result({ key: { id: record.id, name: record.name, fingerprint: record.fingerprint }, operation: job }, 202); }
+      if (method === 'GET') return result({ ...this.store.get('setting', 'ssh'), account: this.store.get('setting', 'ssh')?.account || this.options.sshAccount || null, host: this.options.serverIP || null, available: !!this.options.proxySocket || !!this.options.sshHome, configured: !!this.store.get('setting', 'ssh') || !!this.options.sshHome, keys: this.store.list('sshKey').map(({ key: hidden, ...record }) => record) });
+      if (method === 'POST') { const parsed = sshPublicKey(input.publicKey); const activeKeys = this.store.list('sshKey').filter(record => !record.revokedAt); ensure(activeKeys.length < 25 && Buffer.byteLength(JSON.stringify([...activeKeys.map(record => record.key), parsed.key])) < 30000, 'This managed SSH account supports up to 25 keys and 30 KiB of public-key data.'); ensure(!this.store.list('sshKey').some(record => record.fingerprint === parsed.fingerprint && !record.revokedAt), 'This key is already registered.', 409); const record = this.store.create('sshKey', { name: label(input.name), ...parsed, revokedAt: null }); const job = this.enqueue(actor, 'ssh.reconcile', { id: 'ssh', projectId: null }, {}, key, 'apps:write'); this.store.audit(actor, 'ssh.key.add', record.id); return result({ key: { id: record.id, name: record.name, fingerprint: record.fingerprint }, operation: job }, 202); }
       if (method === 'DELETE') { const record = this.store.get('sshKey', id); ensure(record, 'SSH key not found.', 404); this.store.put('sshKey', { ...record, revokedAt: now() }); this.store.audit(actor, 'ssh.key.revoke', id); return result(this.enqueue(actor, 'ssh.reconcile', { id: 'ssh', projectId: null }, {}, key, 'apps:write'), 202); }
     }
     if (collection === 'ai' && this.options.ai) return this.options.ai.handle(this, actor, method, id, action, input, context);

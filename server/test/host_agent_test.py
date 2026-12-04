@@ -3,6 +3,8 @@ import pathlib
 import unittest
 import tempfile
 import os
+import json
+import hashlib
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -54,6 +56,39 @@ class HostAgentContract(unittest.TestCase):
                     chown.assert_called_once_with(target.parent,0,1234)
                     self.assertEqual(target.parent.stat().st_mode&0o777,0o750)
             finally:os.umask(previous)
+
+    def test_alias_publication_and_removal_preserve_the_primary_route(self):
+        pathlib.Path('var/tests').mkdir(parents=True,exist_ok=True)
+        with tempfile.TemporaryDirectory(dir='var/tests') as directory:
+            root=pathlib.Path(directory);nginx=root/'nginx';nginx.mkdir();certificates=root/'certificates';hostname='admin.school.example.com';cert=certificates/hostname;cert.mkdir(parents=True);(cert/'fullchain.pem').write_text('fixture')
+            app=self.valid()['applicationId'];primary=nginx/('drevanta-'+app+'.conf');content='# Drevanta managed application '+app+'\nserver { server_name school.example.com; }\n';primary.write_text(content)
+            class Response:
+                status=200
+                headers={'X-Drevanta-Application':app}
+                def __enter__(self):return self
+                def __exit__(self,*args):pass
+            with patch.multiple(agent,ROOT=root/'metadata',NGINX=nginx,ACME=root/'acme',CERTIFICATES=certificates),patch.object(agent,'run',return_value=''),patch.object(agent,'reload_nginx'),patch.object(agent.urllib.request,'build_opener')as opener:
+                opener.return_value.open.return_value=Response();result=agent.publish({**self.valid(),'hostname':hostname},{})
+                self.assertTrue(result['tls']);self.assertEqual(primary.read_text(),content)
+                alias=nginx/('drevanta-'+app+'-'+hashlib.sha256(hostname.encode()).hexdigest()[:16]+'.conf');self.assertTrue(alias.exists())
+                agent.remove_route({'action':'proxy.remove','applicationId':app,'hostname':hostname},{})
+                self.assertFalse(alias.exists());self.assertEqual(primary.read_text(),content)
+
+    def test_redirect_configuration_rejects_nginx_injection_and_does_not_expose_a_backend(self):
+        valid={**self.valid(),'redirect':{'url':'https://elsewhere.example.com/path','status':302}}
+        agent.validate_request(valid,{})
+        content=agent.configuration(valid,True);self.assertIn('return 302 "https://elsewhere.example.com/path";',content);self.assertNotIn('proxy_pass',content)
+        for url in ['https://elsewhere.example.com/$host','https://elsewhere.example.com/;include','javascript:alert(1)','https://school.example.com/']:
+            with self.assertRaises(ValueError):agent.validate_request({**valid,'redirect':{'url':url,'status':302}},{})
+
+    def test_failed_reassignment_restores_previous_owned_route_and_metadata(self):
+        pathlib.Path('var/tests').mkdir(parents=True,exist_ok=True)
+        with tempfile.TemporaryDirectory(dir='var/tests')as directory:
+            root=pathlib.Path(directory);nginx=root/'nginx';nginx.mkdir();metadata=root/'metadata/routes';metadata.mkdir(parents=True)
+            app=self.valid()['applicationId'];path=nginx/('drevanta-'+app+'.conf');previous='# Drevanta managed application '+app+'\nserver { server_name school.example.com; }\n';path.write_text(previous);record=metadata/(app+'.json');record.write_text(json.dumps(self.valid()))
+            with patch.multiple(agent,ROOT=root/'metadata',NGINX=nginx),patch.object(agent,'reload_nginx'),patch.object(agent,'publish',side_effect=RuntimeError('candidate HTTPS failed')):
+                with self.assertRaisesRegex(RuntimeError,'candidate HTTPS failed'):agent.reassign_route({**self.valid(),'action':'proxy.reassign','previousApplicationId':app,'applicationId':'application_11111111-1111-1111-1111-111111111111'},{})
+                self.assertEqual(path.read_text(),previous);self.assertTrue(record.exists())
 
 if __name__=='__main__':
     unittest.main()

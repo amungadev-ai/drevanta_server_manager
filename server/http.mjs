@@ -5,6 +5,7 @@ import { resolve, join, extname, sep } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { authenticate, ensure, Problem, digest } from './security.mjs';
 import { setupHTTP, remoteIP } from './setup-http.mjs';
+import { databaseToolHTTP } from './database-tools-http.mjs';
 import { cookieSession, consoleOrigin, requireCookieOrigin, writeSessionCookie } from './session-http.mjs';
 
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.png': 'image/png', '.ico': 'image/x-icon', '.md': 'text/markdown; charset=utf-8' };
@@ -28,6 +29,7 @@ export function createControlServer(plane, options = {}) {
       }
       if (request.method === 'OPTIONS') { response.writeHead(204); response.end(); return; }
       const url = new URL(request.url, 'http://localhost'), method = request.method;
+      if (url.pathname.startsWith('/tools/') && await databaseToolHTTP(plane, request, response, options, url)) return;
       if (url.pathname === '/healthz') { send(200, { status: 'ok', service: 'drevanta-control-plane' }); return; }
       if (!url.pathname.startsWith('/api/v1/')) {
         if (!staticRoot || !['GET', 'HEAD'].includes(method)) throw new Problem(404, 'Not found.');
@@ -45,7 +47,7 @@ export function createControlServer(plane, options = {}) {
         const outcome = plane.accessGrant(path.slice('/media/grants/'.length)); const information = await stat(outcome.file);
         response.writeHead(200, { 'Content-Type': outcome.type, 'Content-Length': information.size, 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(outcome.filename)}` }); await pipeline(createReadStream(outcome.file), response); return;
       }
-      if (path === '/status' && method === 'GET') { send(200, { version: '0.5.0', initialized: !!plane.store.get('owner', 'owner'), setup: plane.bootstrap.publicState(), hostExecutionEnabled: plane.driver?.enabled === true, sshConfigured: !!plane.options.sshHome, scannerConfigured: plane.options.scanner === 'clamdscan', sourceLimits: { compressedMiB: 50, expandedMiB: 250, entries: 5000 }, publicURL: plane.options.publicURL || options.publicURL || null }); return; }
+      if (path === '/status' && method === 'GET') { send(200, { version: '0.6.0', initialized: !!plane.store.get('owner', 'owner'), setup: plane.bootstrap.publicState(), hostExecutionEnabled: plane.driver?.enabled === true, sshConfigured: !!plane.options.sshHome, scannerConfigured: plane.options.scanner === 'clamdscan', sourceLimits: { compressedMiB: 50, expandedMiB: 250, entries: 5000 }, publicURL: plane.options.publicURL || options.publicURL || null }); return; }
       if (path === '/openapi.json' && method === 'GET') { const spec = JSON.parse(await readFile(new URL('./openapi.json', import.meta.url), 'utf8')); send(200, spec); return; }
       if (path === '/github/manifest/callback' && method === 'GET') { const location = await plane.github.completeManifest(url.searchParams.get('code'), url.searchParams.get('state')); response.writeHead(303, { Location: location }); response.end(); return; }
       if (path === '/github/setup' && method === 'GET') { const location = await plane.github.completeInstallation(url.searchParams.get('installation_id'), url.searchParams.get('state')); response.writeHead(303, { Location: location }); response.end(); return; }

@@ -1,4 +1,14 @@
-# Drevanta 0.5.0 — administrator login and fresh setup
+# Drevanta 0.6.0 — connected database, SSH and domain workflows
+
+Connects the preserved native database screens to real MySQL/PostgreSQL provisioning, account/grant reconciliation, password rotation, app bindings, guarded SQL import/export, private or SSH-tunnel access, and optional owner-gated phpMyAdmin/pgAdmin containers. Public direct database access remains unavailable. PostgreSQL manager privileges stay within logical databases; application writers do not receive server-administrator rights.
+
+Adds managed public-key SSH access through a fixed unprivileged account, host fingerprints and scoped CLI deployment. Root SSH, unmanaged keys and OS access are preserved. Domain workflows now register zones/addresses, retain external-DNS instructions, publish authoritative CoreDNS zones on demand, verify actual DNS/delegation/HTTPS, and manage application aliases or redirects. Actual public acceptance still depends on DNS, provider ports and the operator's VPS.
+
+Verified running application URLs gain sandboxed Preview and Open application actions in the native console; private releases do not receive invented public URLs. Branch-isolated previews, custom TLS uploads, direct public database TLS, live GitHub App installation, target-VPS acceptance and pixel-level browser comparison remain explicit limits. See implementation-checklist.md for the complete implementation/test matrix.
+
+The workflow gates release on API/DOM checks, unchanged prototype hashes, real Docker deployment/database/admin-tool/DNS acceptance, actual isolated SSH authentication/forwarding/revocation, and extracted-package smoke verification. Existing update, claim, onboarding and session flows remain available.
+
+## Previous release: Drevanta 0.5.0 — administrator login and fresh setup
 
 Installed consoles now open a dedicated themed `/login/` page with administrator username or email, password visibility, clear validation, and a separate authenticator/recovery-code step. Same-origin sign-in and first-run completion issue a Secure, HttpOnly, SameSite=Strict, eight-hour owner-session cookie. Refresh resumes the original console UI, expiry returns to login, and sign-out revokes the session. Browser mutations require a trusted console Origin. CLI bearer tokens and project-scoped agent tokens keep their existing authority. Static previews remain account-free.
 

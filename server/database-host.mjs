@@ -1,0 +1,121 @@
+import { mkdir, writeFile, readFile, chmod, rename } from 'node:fs/promises';
+import { join } from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { ensure, Problem } from './security.mjs';
+import { privileges, databaseOwnerRole } from './databases.mjs';
+
+const name = value => { ensure(/^[a-z_][a-z0-9_]{0,47}$/.test(value), 'Invalid SQL identifier.'); return value; };
+const quoted = value => "'" + value.replaceAll("'", "''") + "'";
+const sleep = () => new Promise(resolve => setTimeout(resolve, 500));
+async function postgresSQL(db, sql, context) { return this.docker(['exec', '-i', '--user', 'postgres', 'drevanta-postgres', 'psql', '--no-psqlrc', '--username=postgres', '--dbname', name(db.database), '--set=ON_ERROR_STOP=1'], context, { input: sql, log: () => {} }); }
+export async function provisionDatabase(context) {
+  const db = context.database; await this.service(db.engine, context); const identifier = name(db.database);
+  if (db.engine === 'mysql') await this.admin('mysql', `CREATE DATABASE IF NOT EXISTS \`${identifier}\` CHARACTER SET utf8mb4;`, context, false);
+  else {
+    const existing = await this.admin('postgres', `SELECT datname FROM pg_database WHERE datname=${quoted(identifier)};`, context, false);
+    if (!existing.trim()) await this.admin('postgres', `CREATE DATABASE "${identifier}";`, context, false);
+  }
+  await databaseUsers.call(this, { ...context, engine: db.engine });
+  context.log('Database and database-scoped user privileges verified on the private network.');
+  return { host: 'drevanta-' + db.engine, port: db.engine === 'mysql' ? 3306 : 5432 };
+}
+export async function databaseUsers(context) {
+  const engine = context.engine || context.job.input.engine, { store } = context; await this.service(engine, context);
+  const databases = store.list('database').filter(db => !db.external && db.engine === engine && (db.state === 'ready' || db.id === context.database?.id)), users = store.list('databaseUser').filter(user => user.engine === engine);
+  for (const db of databases) if (engine === 'postgres') {
+    const role = databaseOwnerRole(db), exists = await this.admin(engine, `SELECT rolname FROM pg_roles WHERE rolname=${quoted(role)};`, context, false);
+    if (!exists.trim()) await this.admin(engine, `CREATE ROLE "${role}" NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;`, context, false);
+    await this.admin(engine, `ALTER DATABASE "${name(db.database)}" OWNER TO "${role}"; REVOKE ALL ON DATABASE "${db.database}" FROM PUBLIC;`, context, false);
+    await postgresSQL.call(this, db, `ALTER SCHEMA public OWNER TO "${role}"; REVOKE ALL ON SCHEMA public FROM PUBLIC;`, context);
+  }
+  for (const user of users) {
+    const username = name(user.username), password = store.reveal(user.passwordRef);
+    if (engine === 'mysql') {
+      // NO_BACKSLASH_ESCAPES makes quoted secret values independent of SQL backslash rules.
+      await this.admin(engine, `SET SESSION sql_mode='NO_BACKSLASH_ESCAPES'; CREATE USER IF NOT EXISTS ${quoted(username)}@'%' IDENTIFIED BY ${quoted(password)}; ALTER USER ${quoted(username)}@'%' IDENTIFIED BY ${quoted(password)}; REVOKE ALL PRIVILEGES, GRANT OPTION FROM ${quoted(username)}@'%';`, context, false);
+    } else {
+      const exists = await this.admin(engine, `SELECT rolname FROM pg_roles WHERE rolname=${quoted(username)};`, context, false);
+      await this.admin(engine, `${exists.trim() ? 'ALTER' : 'CREATE'} ROLE "${username}" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD ${quoted(password)};`, context, false);
+    }
+    for (const db of databases) {
+      const grant = user.grants.find(grant => grant.databaseId === db.id);
+      if (engine === 'mysql') {
+        if (grant) await this.admin(engine, `GRANT ${grant.privileges.map(value => privileges.mysql[value]).join(',')} ON \`${name(db.database)}\`.* TO ${quoted(username)}@'%';`, context, false);
+      } else {
+        const ownerRole = databaseOwnerRole(db);
+        await this.admin(engine, `REVOKE "${ownerRole}" FROM "${username}"; REVOKE ALL ON DATABASE "${db.database}" FROM "${username}";`, context, false);
+        await postgresSQL.call(this, db, `REASSIGN OWNED BY "${username}" TO "${ownerRole}"; REVOKE ALL ON SCHEMA public FROM "${username}"; REVOKE ALL ON ALL TABLES IN SCHEMA public FROM "${username}"; REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM "${username}";`, context);
+        const creators = ['postgres', ownerRole, ...users.filter(item => item.grants.some(item => item.databaseId === db.id && item.role === 'manager')).map(item => item.username)];
+        // Creators may not exist until their iteration. Defaults are applied again below.
+        for (const creator of ['postgres', ownerRole]) await postgresSQL.call(this, db, `ALTER DEFAULT PRIVILEGES FOR ROLE "${creator}" IN SCHEMA public REVOKE ALL ON TABLES FROM "${username}"; ALTER DEFAULT PRIVILEGES FOR ROLE "${creator}" IN SCHEMA public REVOKE ALL ON SEQUENCES FROM "${username}";`, context);
+        if (grant) {
+          await this.admin(engine, `GRANT CONNECT ON DATABASE "${db.database}" TO "${username}";${grant.role === 'manager' ? ` GRANT "${ownerRole}" TO "${username}";` : ''}`, context, false);
+          const tables = grant.privileges.filter(value => ['select', 'insert', 'update', 'delete'].includes(value)).map(value => privileges.postgres[value]);
+          const sql = `GRANT USAGE${grant.privileges.includes('create') ? ',CREATE' : ''} ON SCHEMA public TO "${username}";` + (tables.length ? ` GRANT ${tables.join(',')} ON ALL TABLES IN SCHEMA public TO "${username}";` : '') + (grant.privileges.includes('sequences') ? ` GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA public TO "${username}";` : '');
+          await postgresSQL.call(this, db, sql, context);
+        }
+      }
+    }
+  }
+  if (engine === 'postgres') for (const db of databases) {
+    const creators = ['postgres', databaseOwnerRole(db), ...users.filter(user => user.grants.some(grant => grant.databaseId === db.id && grant.role === 'manager')).map(user => user.username)];
+    for (const creator of creators) for (const user of users) {
+      const grant = user.grants.find(grant => grant.databaseId === db.id), tables = grant?.privileges.filter(value => ['select', 'insert', 'update', 'delete'].includes(value)).map(value => privileges.postgres[value]) || [];
+      let sql = `ALTER DEFAULT PRIVILEGES FOR ROLE "${creator}" IN SCHEMA public REVOKE ALL ON TABLES FROM "${user.username}"; ALTER DEFAULT PRIVILEGES FOR ROLE "${creator}" IN SCHEMA public REVOKE ALL ON SEQUENCES FROM "${user.username}";`;
+      if (tables.length) sql += ` ALTER DEFAULT PRIVILEGES FOR ROLE "${creator}" IN SCHEMA public GRANT ${tables.join(',')} ON TABLES TO "${user.username}";`;
+      if (grant?.privileges.includes('sequences')) sql += ` ALTER DEFAULT PRIVILEGES FOR ROLE "${creator}" IN SCHEMA public GRANT USAGE,SELECT ON SEQUENCES TO "${user.username}";`;
+      await postgresSQL.call(this, db, sql, context);
+    }
+  }
+  for (const user of users.filter(user => user.needsDisconnect)) {
+    if (engine === 'postgres') await this.admin(engine, `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename=${quoted(user.username)} AND pid<>pg_backend_pid();`, context, false);
+    else { const ids = await this.admin(engine, `SELECT ID FROM information_schema.PROCESSLIST WHERE USER=${quoted(user.username)};`, context, false); for (const id of ids.split(/\s+/).filter(id => /^\d+$/.test(id))) { try { await this.admin(engine, 'KILL ' + id + ';', context, false); } catch {} } }
+  }
+  for (const user of users) store.put('databaseUser', { ...user, state: 'ready', needsDisconnect: false, appliedGrants: user.grants, appliedAt: new Date().toISOString() });
+  return { users: users.length, engine, applied: true };
+}
+export async function databaseNetwork(context) {
+  const engine = context.job.input.engine, mode = context.job.input.mode; await this.service(engine, context);
+  const saved = context.store.get('engine', engine), container = 'drevanta-' + engine;
+  if ((saved.remote?.mode || 'private') === mode) return { mode, tunnelPort: saved.tunnelPort || null };
+  const inspected = JSON.parse(await this.docker(['inspect', container], context, { log: () => {} }))[0];
+  ensure(inspected.Config.Labels?.['drevanta.database'] === engine, 'This database container is not owned by Drevanta.');
+  const previous = container + '-network-' + context.job.id.slice(-12); let moved = false;
+  try {
+    await this.docker(['update', '--restart=no', container], context); await this.docker(['stop', container], context); await this.docker(['rename', container, previous], context); moved = true;
+    context.store.put('engine', { ...saved, remote: { mode, allowedSources: [] } });
+    await this.service(engine, { ...context, databaseImage: inspected.Config.Image });
+    let tunnelPort = null;
+    if (mode === 'ssh') { const mapping = await this.docker(['port', container, (engine === 'mysql' ? '3306' : '5432') + '/tcp'], context, { log: () => {} }); const match = /^127\.0\.0\.1:(\d+)$/m.exec(mapping); ensure(match, 'The SSH endpoint did not bind to loopback.'); tunnelPort = Number(match[1]); }
+    context.store.put('engine', { ...context.store.get('engine', engine), remote: { mode, allowedSources: [] }, tunnelPort });
+    await this.docker(['rm', previous], context); return { mode, tunnelPort };
+  } catch (error) {
+    if (moved) { try { await this.docker(['rm', '--force', container], { ...context, signal: undefined }); } catch {} await this.docker(['rename', previous, container], { ...context, signal: undefined }); await this.docker(['update', '--restart=unless-stopped', container], { ...context, signal: undefined }); await this.docker(['start', container], { ...context, signal: undefined }); }
+    context.store.put('engine', saved); throw error;
+  }
+}
+export async function databaseTool(context) {
+  const engine = context.job.input.engine; await this.service(engine, context); const { store } = context, container = 'drevanta-' + (engine === 'mysql' ? 'phpmyadmin' : 'pgadmin'), existing = store.get('databaseTool', engine);
+  let found = false;
+  try { const label = await this.docker(['inspect', '--format', '{{index .Config.Labels "drevanta.tool"}}', container], context, { log: () => {} }); ensure(label === engine, 'An unmanaged container uses the admin tool name.'); found = true; } catch (error) { if (error.code !== 'host_operation_failed') throw error; }
+  const rootURL = context.options.publicURL; ensure(rootURL?.startsWith('https://') || /^http:\/\/(?:127\.0\.0\.1|localhost):\d+$/.test(rootURL || ''), 'Configure the console HTTPS address before opening database tools.', 409);
+  let secretRef = existing?.secretRef, email = store.get('owner', 'owner')?.email || 'admin@example.com';
+  if (!found) {
+    const environment = engine === 'mysql' ? ['--env', 'PMA_HOST=drevanta-mysql', '--env', 'PMA_ARBITRARY=0', '--env', 'PMA_ABSOLUTE_URI=' + rootURL + '/tools/mysql/'] : [];
+    const mounts = [];
+    if (engine === 'postgres') {
+      secretRef ||= store.secret(randomBytes(32).toString('base64url')); const directory = join(store.directory, 'tool-secrets', engine); await mkdir(directory, { recursive: true, mode: 0o700 });
+      await writeFile(join(directory, 'password.next'), store.reveal(secretRef), { mode: 0o600 }); await chmod(join(directory, 'password.next'), 0o444); await rename(join(directory, 'password.next'), join(directory, 'password'));
+      const namespace = this.options.volumeNamespace ? this.options.volumeNamespace + '-' : '';
+      mounts.push('--mount', `type=bind,src=${directory}/password,dst=/run/drevanta-password,readonly`, '--mount', `type=volume,src=drevanta-${namespace}pgadmin-data,dst=/var/lib/pgadmin`);
+      environment.push('--env', 'PGADMIN_DEFAULT_EMAIL=' + email, '--env', 'PGADMIN_DEFAULT_PASSWORD_FILE=/run/drevanta-password', '--env', 'PGADMIN_DISABLE_POSTFIX=1', '--env', 'SCRIPT_NAME=/tools/postgres', '--env', 'PGADMIN_CONFIG_ENHANCED_COOKIE_PROTECTION=True');
+    }
+    await this.docker(['run', '--detach', '--name', container, '--label', 'drevanta.managed=true', '--label', 'drevanta.tool=' + engine, '--network', 'drevanta-private', '--publish', '127.0.0.1::80', '--restart', 'unless-stopped', '--memory', engine === 'mysql' ? '256m' : '512m', ...environment, ...mounts, engine === 'mysql' ? this.options.phpMyAdminImage || 'phpmyadmin:5.2.3' : this.options.pgAdminImage || 'dpage/pgadmin4:9.19'], context, { timeout: 5 * 60_000 });
+  } else await this.docker(['start', container], context);
+  const mapping = await this.docker(['port', container, '80/tcp'], context, { log: () => {} }), match = /^127\.0\.0\.1:(\d+)$/m.exec(mapping); ensure(match, 'The database tool did not bind to loopback.');
+  const port = Number(match[1]); let ready = false;
+  for (let attempt = 0; attempt < 100; attempt++) { context.signal?.throwIfAborted(); try { const response = await fetch(`http://127.0.0.1:${port}/`, { redirect: 'manual', signal: AbortSignal.timeout(1500) }); await response.body?.cancel(); if (response.status >= 200 && response.status < 400) { ready = true; break; } } catch {} await sleep(); }
+  ensure(ready, 'The database administration tool did not pass its HTTP readiness check.', 502);
+  store.put('databaseTool', { id: engine, state: 'ready', container, port, url: '/tools/' + engine + '/', ...(secretRef ? { secretRef, email } : {}), checkedAt: new Date().toISOString() });
+  return { engine, url: '/tools/' + engine + '/', ready: true };
+}

@@ -11,7 +11,7 @@ concurrency:
 jobs:
   release:
     runs-on: ubuntu-22.04
-    timeout-minutes: 25
+    timeout-minutes: 35
     permissions:
       contents: write
     steps:
@@ -35,6 +35,7 @@ jobs:
           python3 -m unittest discover -s deploy/test -p '*_test.py'
           npm run check:platform-ui
           npm run check:login
+          npm run check:service-ui
           npm run check:live-ui
           npm run check:onboarding
           node scripts/generate-installer.mjs
@@ -47,6 +48,13 @@ jobs:
           npm run check:console
       - name: Verify actual application containers
         run: npm run check:deployment-host
+      - name: Verify database engines, admin tools and authoritative DNS
+        run: npm run check:service-host
+      - name: Verify actual SSH login, revocation and forwarding
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends openssh-server
+          sudo env CI=true python3 scripts/check-ssh-host.py
       - name: Verify and pin the ACME client image
         run: |
           docker pull docker.io/certbot/certbot:v5.10.0

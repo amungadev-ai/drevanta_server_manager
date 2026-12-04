@@ -28,7 +28,7 @@ function sourceFiles(dir) { return readdirSync(dir, { withFileTypes: true }).fla
 for (const file of sourceFiles('src').filter(file => file.endsWith('.tsx'))) assert.ok(!/<iframe\b|dangerouslySetInnerHTML/.test(readFileSync(file, 'utf8')), `${file}: legacy HTML must not be injected`);
 for (const file of ['out/reference/prototype-v1.7.html','out/reference/design-system-v1.html','out/design-system-v1.1.md','out/tokens-v1.1.json']) assert.ok(existsSync(file), `Missing reference/download ${file}`);
 for (const file of ['out/workspace-enhancements/domains.js','out/workspace-enhancements/domains.css','out/parity/domain-views.json']) assert.ok(existsSync(file),`Missing Domains & DNS enhancement ${file}`);
-for(const file of ['login.js','login-theme.js','login.css','console.js','console.css','applications.js','onboarding.html','onboarding-theme.js','onboarding.css','mail-preview.js','mail-preview.css','fonts.css'])assert.ok(existsSync('out/workspace-enhancements/'+file),`Missing console asset ${file}`);
+for(const file of ['services.js','domain-model-controller.js','login.js','login-theme.js','login.css','console.js','console.css','applications.js','onboarding.html','onboarding-theme.js','onboarding.css','mail-preview.js','mail-preview.css','fonts.css'])assert.ok(existsSync('out/workspace-enhancements/'+file),`Missing console asset ${file}`);
 for(const file of ['out/parity/console-review.json','out/console-ui-review.md','out/domain-flow-review.md'])assert.ok(existsSync(file),`Missing console review evidence ${file}`);
 for(const file of ['out/workspace-enhancements/platform.js','out/workspace-enhancements/platform.css','out/workspace-enhancements/live-workspace.js','out/workspace-enhancements/workspace-controller.js','out/workspace-enhancements/file-system-controller.js','out/workspace-enhancements/onboarding-platform.js','out/vendor/qrcode.js','out/platform-setup.md','out/platform-api.md'])assert.ok(existsSync(file),`Missing connected platform asset ${file}`);
 for(const file of ['platform-setup.md','platform-api.md'])assert.equal(readFileSync('out/'+file,'utf8'),readFileSync('public/'+file,'utf8'),`The connected-platform guide must be current: ${file}`);
@@ -42,3 +42,5 @@ const source = JSON.parse(readFileSync('src/design-system/tokens.json','utf8'));
 assert.deepEqual(JSON.parse(readFileSync('out/tokens-v1.1.json','utf8')), source, 'Token download must match the implementation');
 assert.equal(readFileSync('out/design-system-v1.1.md','utf8'), readFileSync('docs/design-system-v1.1.md','utf8'), 'Specification download must be current');
 console.log(`Passed: ${routes.length} exported routes, ${checked} local link/asset references, original shell anchors, seven bundled fonts, current token/spec downloads.`);
+
+assert.equal(readFileSync('out/implementation-checklist.md','utf8'),readFileSync('docs/IMPLEMENTATION-CHECKLIST.md','utf8'),'Current implementation checklist download');

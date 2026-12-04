@@ -15,3 +15,5 @@ __pycache__/
 *.pyc
 public/workspace-enhancements/workspace-controller.js
 public/workspace-enhancements/file-system-controller.js
+
+/public/workspace-enhancements/domain-model-controller.js

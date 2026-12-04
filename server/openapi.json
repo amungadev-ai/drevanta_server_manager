@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Drevanta control API",
-    "version": "0.5.0",
+    "version": "0.6.0",
     "description": "Single-VPS control API. Host operations require explicitly enabled Docker/SSH/scanner adapters. A queued operation is not a successful deployment."
   },
   "servers": [
@@ -3627,6 +3627,1225 @@
           },
           "409": {
             "description": "Archive limit, idempotency conflict or unsafe content"
+          }
+        }
+      }
+    },
+    "/database-users": {
+      "get": {
+        "summary": "List permitted database accounts without secrets",
+        "operationId": "get_database_users",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Observed result, or accepted operation with its actual state"
+          },
+          "202": {
+            "description": "Queued operation; success must be observed separately"
+          },
+          "403": {
+            "description": "Insufficient authority"
+          },
+          "409": {
+            "description": "Configuration or infrastructure is not ready"
+          }
+        }
+      },
+      "post": {
+        "summary": "Create a database-scoped user and queue real grants",
+        "operationId": "post_database_users",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Observed result, or accepted operation with its actual state"
+          },
+          "202": {
+            "description": "Queued operation; success must be observed separately"
+          },
+          "403": {
+            "description": "Insufficient authority"
+          },
+          "409": {
+            "description": "Configuration or infrastructure is not ready"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        }
+      }
+    },
+    "/database-users/{userId}/grants": {
+      "put": {
+        "summary": "Replace desired per-database privileges; queue reconciliation",
+        "operationId": "put_database_users_userId_grants",
+        "parameters": [
+          {
+            "name": "userId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Observed result, or accepted operation with its actual state"
+          },
+          "202": {
+            "description": "Queued operation; success must be observed separately"
+          },
+          "403": {
+            "description": "Insufficient authority"
+          },
+          "409": {
+            "description": "Configuration or infrastructure is not ready"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        }
+      }
+    },
+    "/database-users/{userId}/password": {
+      "put": {
+        "summary": "Rotate a database user password and invalidate new deployment credentials until applied",
+        "operationId": "put_database_users_userId_password",
+        "parameters": [
+          {
+            "name": "userId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Observed result, or accepted operation with its actual state"
+          },
+          "202": {
+            "description": "Queued operation; success must be observed separately"
+          },
+          "403": {
+            "description": "Insufficient authority"
+          },
+          "409": {
+            "description": "Configuration or infrastructure is not ready"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        }
+      }
+    },
+    "/database-services": {
+      "get": {
+        "summary": "Observe database engine private/tunnel settings",
+        "operationId": "get_database_services",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Observed result, or accepted operation with its actual state"
+          },
+          "202": {
+            "description": "Queued operation; success must be observed separately"
+          },
+          "403": {
+            "description": "Insufficient authority"
+          },
+          "409": {
+            "description": "Configuration or infrastructure is not ready"
+          }
+        }
+      }
+    },
+    "/database-services/{engine}": {
+      "put": {
+        "summary": "Configure private access or a loopback SSH endpoint; direct public access is not enabled",
+        "operationId": "put_database_services_engine",
+        "parameters": [
+          {
+            "name": "engine",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Observed result, or accepted operation with its actual state"
+          },
+          "202": {
+            "description": "Queued operation; success must be observed separately"
+          },
+          "403": {
+            "description": "Insufficient authority"
+          },
+          "409": {
+            "description": "Configuration or infrastructure is not ready"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        }
+      }
+    },
+    "/database-tools": {
+      "get": {
+        "summary": "Observe optional phpMyAdmin/pgAdmin installations",
+        "operationId": "get_database_tools",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Observed result, or accepted operation with its actual state"
+          },
+          "202": {
+            "description": "Queued operation; success must be observed separately"
+          },
+          "403": {
+            "description": "Insufficient authority"
+          },
+          "409": {
+            "description": "Configuration or infrastructure is not ready"
+          }
+        }
+      }
+    },
+    "/database-tools/{engine}": {
+      "post": {
+        "summary": "Install and health-check the optional admin container",
+        "operationId": "post_database_tools_engine",
+        "parameters": [
+          {
+            "name": "engine",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Observed result, or accepted operation with its actual state"
+          },
+          "202": {
+            "description": "Queued operation; success must be observed separately"
+          },
+          "403": {
+            "description": "Insufficient authority"
+          },
+          "409": {
+            "description": "Configuration or infrastructure is not ready"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        }
+      }
+    },
+    "/database-tools/{engine}/access": {
+      "post": {
+        "summary": "Owner-only admin tool access; explicit pgAdmin credential disclosure",
+        "operationId": "post_database_tools_engine_access",
+        "parameters": [
+          {
+            "name": "engine",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Observed result, or accepted operation with its actual state"
+          },
+          "202": {
+            "description": "Queued operation; success must be observed separately"
+          },
+          "403": {
+            "description": "Insufficient authority"
+          },
+          "409": {
+            "description": "Configuration or infrastructure is not ready"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        }
+      }
+    },
+    "/databases/{databaseId}/connection": {
+      "post": {
+        "summary": "Owner-only ephemeral database connection details",
+        "operationId": "post_databases_databaseId_connection",
+        "parameters": [
+          {
+            "name": "databaseId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Observed result, or accepted operation with its actual state"
+          },
+          "202": {
+            "description": "Queued operation; success must be observed separately"
+          },
+          "403": {
+            "description": "Insufficient authority"
+          },
+          "409": {
+            "description": "Configuration or infrastructure is not ready"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        }
+      }
+    },
+    "/databases/{databaseId}/binding": {
+      "post": {
+        "summary": "Bind a permitted database account to an application in the same project",
+        "operationId": "post_databases_databaseId_binding",
+        "parameters": [
+          {
+            "name": "databaseId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Observed result, or accepted operation with its actual state"
+          },
+          "202": {
+            "description": "Queued operation; success must be observed separately"
+          },
+          "403": {
+            "description": "Insufficient authority"
+          },
+          "409": {
+            "description": "Configuration or infrastructure is not ready"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        }
+      }
+    },
+    "/databases/{databaseId}/backups/{operationId}": {
+      "get": {
+        "summary": "Download a completed private SQL export for this database",
+        "operationId": "get_databases_databaseId_backups_operationId",
+        "parameters": [
+          {
+            "name": "databaseId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "operationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Observed result, or accepted operation with its actual state"
+          },
+          "202": {
+            "description": "Queued operation; success must be observed separately"
+          },
+          "403": {
+            "description": "Insufficient authority"
+          },
+          "409": {
+            "description": "Configuration or infrastructure is not ready"
+          }
+        }
+      }
+    },
+    "/domains": {
+      "get": {
+        "summary": "Observe domain zones, addresses, records and real status",
+        "operationId": "get_domains",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Observed result, or accepted operation with its actual state"
+          },
+          "202": {
+            "description": "Queued operation; success must be observed separately"
+          },
+          "403": {
+            "description": "Insufficient authority"
+          },
+          "409": {
+            "description": "Configuration or infrastructure is not ready"
+          }
+        }
+      },
+      "post": {
+        "summary": "Register a domain without changing its registrar",
+        "operationId": "post_domains",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Observed result, or accepted operation with its actual state"
+          },
+          "202": {
+            "description": "Queued operation; success must be observed separately"
+          },
+          "403": {
+            "description": "Insufficient authority"
+          },
+          "409": {
+            "description": "Configuration or infrastructure is not ready"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        }
+      }
+    },
+    "/domains/{zoneId}": {
+      "put": {
+        "summary": "Select managed or external DNS hosting",
+        "operationId": "put_domains_zoneId",
+        "parameters": [
+          {
+            "name": "zoneId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Observed result, or accepted operation with its actual state"
+          },
+          "202": {
+            "description": "Queued operation; success must be observed separately"
+          },
+          "403": {
+            "description": "Insufficient authority"
+          },
+          "409": {
+            "description": "Configuration or infrastructure is not ready"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Remove an inactive domain zone",
+        "operationId": "delete_domains_zoneId",
+        "parameters": [
+          {
+            "name": "zoneId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Observed result, or accepted operation with its actual state"
+          },
+          "202": {
+            "description": "Queued operation; success must be observed separately"
+          },
+          "403": {
+            "description": "Insufficient authority"
+          },
+          "409": {
+            "description": "Configuration or infrastructure is not ready"
+          }
+        }
+      }
+    },
+    "/domains/{zoneId}/records": {
+      "post": {
+        "summary": "Reviewed managed DNS record creation and authoritative publish job",
+        "operationId": "post_domains_zoneId_records",
+        "parameters": [
+          {
+            "name": "zoneId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Observed result, or accepted operation with its actual state"
+          },
+          "202": {
+            "description": "Queued operation; success must be observed separately"
+          },
+          "403": {
+            "description": "Insufficient authority"
+          },
+          "409": {
+            "description": "Configuration or infrastructure is not ready"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        }
+      }
+    },
+    "/domains/{zoneId}/records/{recordId}": {
+      "put": {
+        "summary": "Update one managed DNS record",
+        "operationId": "put_domains_zoneId_records_recordId",
+        "parameters": [
+          {
+            "name": "zoneId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "recordId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Observed result, or accepted operation with its actual state"
+          },
+          "202": {
+            "description": "Queued operation; success must be observed separately"
+          },
+          "403": {
+            "description": "Insufficient authority"
+          },
+          "409": {
+            "description": "Configuration or infrastructure is not ready"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Remove one managed DNS record",
+        "operationId": "delete_domains_zoneId_records_recordId",
+        "parameters": [
+          {
+            "name": "zoneId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "recordId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Observed result, or accepted operation with its actual state"
+          },
+          "202": {
+            "description": "Queued operation; success must be observed separately"
+          },
+          "403": {
+            "description": "Insufficient authority"
+          },
+          "409": {
+            "description": "Configuration or infrastructure is not ready"
+          }
+        }
+      }
+    },
+    "/domains/{zoneId}/subdomains": {
+      "post": {
+        "summary": "Create a subdomain without inventing a public connection",
+        "operationId": "post_domains_zoneId_subdomains",
+        "parameters": [
+          {
+            "name": "zoneId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Observed result, or accepted operation with its actual state"
+          },
+          "202": {
+            "description": "Queued operation; success must be observed separately"
+          },
+          "403": {
+            "description": "Insufficient authority"
+          },
+          "409": {
+            "description": "Configuration or infrastructure is not ready"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        }
+      }
+    },
+    "/domains/{zoneId}/check": {
+      "post": {
+        "summary": "Queue public DNS, delegation and HTTPS serving verification",
+        "operationId": "post_domains_zoneId_check",
+        "parameters": [
+          {
+            "name": "zoneId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Observed result, or accepted operation with its actual state"
+          },
+          "202": {
+            "description": "Queued operation; success must be observed separately"
+          },
+          "403": {
+            "description": "Insufficient authority"
+          },
+          "409": {
+            "description": "Configuration or infrastructure is not ready"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        }
+      }
+    },
+    "/domains/{zoneId}/certificates": {
+      "post": {
+        "summary": "Queue verified HTTPS publication for selected destinations",
+        "operationId": "post_domains_zoneId_certificates",
+        "parameters": [
+          {
+            "name": "zoneId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Observed result, or accepted operation with its actual state"
+          },
+          "202": {
+            "description": "Queued operation; success must be observed separately"
+          },
+          "403": {
+            "description": "Insufficient authority"
+          },
+          "409": {
+            "description": "Configuration or infrastructure is not ready"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        }
+      }
+    },
+    "/domain-addresses": {
+      "post": {
+        "summary": "Attach an application hostname or redirect",
+        "operationId": "post_domain_addresses",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Observed result, or accepted operation with its actual state"
+          },
+          "202": {
+            "description": "Queued operation; success must be observed separately"
+          },
+          "403": {
+            "description": "Insufficient authority"
+          },
+          "409": {
+            "description": "Configuration or infrastructure is not ready"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        }
+      }
+    },
+    "/domain-addresses/{addressId}": {
+      "put": {
+        "summary": "Assign a destination and queue HTTPS publication",
+        "operationId": "put_domain_addresses_addressId",
+        "parameters": [
+          {
+            "name": "addressId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Observed result, or accepted operation with its actual state"
+          },
+          "202": {
+            "description": "Queued operation; success must be observed separately"
+          },
+          "403": {
+            "description": "Insufficient authority"
+          },
+          "409": {
+            "description": "Configuration or infrastructure is not ready"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Remove an owned HTTPS route",
+        "operationId": "delete_domain_addresses_addressId",
+        "parameters": [
+          {
+            "name": "addressId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Observed result, or accepted operation with its actual state"
+          },
+          "202": {
+            "description": "Queued operation; success must be observed separately"
+          },
+          "403": {
+            "description": "Insufficient authority"
+          },
+          "409": {
+            "description": "Configuration or infrastructure is not ready"
+          }
+        }
+      }
+    },
+    "/domain-addresses/{addressId}/repair": {
+      "post": {
+        "summary": "Replace website address records with the VPS address, preserving unrelated DNS",
+        "operationId": "post_domain_addresses_addressId_repair",
+        "parameters": [
+          {
+            "name": "addressId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Observed result, or accepted operation with its actual state"
+          },
+          "202": {
+            "description": "Queued operation; success must be observed separately"
+          },
+          "403": {
+            "description": "Insufficient authority"
+          },
+          "409": {
+            "description": "Configuration or infrastructure is not ready"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        }
+      }
+    },
+    "/domain-addresses/{addressId}/publish": {
+      "post": {
+        "summary": "Publish and verify one owned address",
+        "operationId": "post_domain_addresses_addressId_publish",
+        "parameters": [
+          {
+            "name": "addressId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Observed result, or accepted operation with its actual state"
+          },
+          "202": {
+            "description": "Queued operation; success must be observed separately"
+          },
+          "403": {
+            "description": "Insufficient authority"
+          },
+          "409": {
+            "description": "Configuration or infrastructure is not ready"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        }
+      }
+    },
+    "/dns-settings": {
+      "get": {
+        "summary": "Read centrally configured authoritative nameservers",
+        "operationId": "get_dns_settings",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Observed result, or accepted operation with its actual state"
+          },
+          "202": {
+            "description": "Queued operation; success must be observed separately"
+          },
+          "403": {
+            "description": "Insufficient authority"
+          },
+          "409": {
+            "description": "Configuration or infrastructure is not ready"
+          }
+        }
+      },
+      "put": {
+        "summary": "Configure the nameserver pair and queue CoreDNS publication",
+        "operationId": "put_dns_settings",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Observed result, or accepted operation with its actual state"
+          },
+          "202": {
+            "description": "Queued operation; success must be observed separately"
+          },
+          "403": {
+            "description": "Insufficient authority"
+          },
+          "409": {
+            "description": "Configuration or infrastructure is not ready"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        }
+      }
+    },
+    "/applications/{applicationId}/runtime-logs": {
+      "get": {
+        "summary": "Read a bounded, redacted snapshot of actual container output",
+        "operationId": "get_applications_applicationId_runtime_logs",
+        "parameters": [
+          {
+            "name": "applicationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Observed result, or accepted operation with its actual state"
+          },
+          "202": {
+            "description": "Queued operation; success must be observed separately"
+          },
+          "403": {
+            "description": "Insufficient authority"
+          },
+          "409": {
+            "description": "Configuration or infrastructure is not ready"
           }
         }
       }

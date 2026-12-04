@@ -23,14 +23,14 @@ try {
   }
   const client = new DrevantaClient({ url: option('server') || process.env.DREVANTA_URL || 'http://127.0.0.1:8787', token: process.env.DREVANTA_TOKEN });
   let outcome;
-  if (command === 'login') outcome = await client.request('POST', '/login', { username: option('username') || 'admin', password: await hiddenPassword() });
+  if (command === 'login') outcome = await client.request('POST', '/login', { username: option('username') || 'admin', password: await hiddenPassword(), ...(option('mfa-code') ? { mfaCode: option('mfa-code') } : {}) });
   else {
     if (!process.env.DREVANTA_TOKEN) throw Error('Set DREVANTA_TOKEN to an owner session or a scoped agent token.');
     if (command === 'projects') outcome = await client.request('GET', '/projects');
     else if (command === 'applications') outcome = await client.request('GET', '/applications');
     else if (command === 'create-project') outcome = await client.request('POST', '/projects', { name: option('name') });
     else if (command === 'create-app') outcome = await client.request('POST', '/applications', { projectId: option('project'), name: option('name') });
-    else if (command === 'logs') outcome = await client.request('GET', `/applications/${option('app')}/logs`);
+    else if (command === 'logs') outcome = await client.request('GET', `/applications/${option('app')}/${args.includes('--deployment') ? 'logs' : 'runtime-logs'}`);
     else if (command === 'operation') outcome = await client.request('GET', `/operations/${option('id')}`);
     else if (command === 'deploy') {
       if (!option('app')) throw Error('Choose an application with --app.');
