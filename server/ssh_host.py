@@ -56,8 +56,12 @@ def reconcile(data, config, root=pathlib.Path('/'), command=run, account_lookup=
     root = pathlib.Path(root)
     home = root / HOME.lstrip('/')
     ssh_config = root / 'etc/ssh/sshd_config'
-    if not re.search(r'^\s*Include\s+/etc/ssh/sshd_config\.d/\*\.conf\s*(?:#.*)?$', ssh_config.read_text(), re.M):
+    include_match = re.search(r'^\s*Include\s+/etc/ssh/sshd_config\.d/\*\.conf\s*(?:#.*)?$', ssh_config.read_text(), re.M)
+    if not include_match:
         raise ValueError('SSH configuration must include /etc/ssh/sshd_config.d/*.conf before managed access can be enabled.')
+    prefix = ssh_config.read_text()[:include_match.start()]
+    matches = re.findall(r'^\s*Match\s+(.+)$', prefix, re.M | re.I)
+    if matches and matches[-1].strip().lower() != 'all':raise ValueError('The SSH drop-in Include must be in global scope; the existing SSH configuration was preserved.')
     for path in [home, home / '.ssh', home / '.ssh/authorized_keys', root / 'etc/ssh/sshd_config.d/drevanta.conf']:
         if path.is_symlink():
             raise ValueError('A managed SSH path cannot be a symbolic link.')

@@ -20,7 +20,7 @@ export async function execute(command, args, { input, env, signal, timeout = 120
     const consume = bytes => { const value = bytes.toString('utf8'); text = (text + value).slice(-2 * 1024 * 1024); pendingLine += value; const lines = pendingLine.split(/\r?\n/); pendingLine = lines.pop(); for (const line of lines) log(line); if (pendingLine.length > 1000000) { process.kill('SIGTERM'); } };
     if (!file) process.stdout.on('data', consume); process.stderr.on('data', consume);
     process.on('error', error => { if (!settled) { settled = true; clearTimeout(timer); reject(error); } });
-    process.on('close', async code => { if (!settled) { settled = true; clearTimeout(timer); try { if (pendingLine) log(pendingLine); if (file) await finished(file); if (code === 0) resolvePromise(text.trim()); else { const error = new Problem(502, `The ${command} operation exited with status ${code}. Inspect its redacted job logs.`, 'host_operation_failed'); error.exitCode = code; reject(error); } } catch (error) { reject(error); } } });
+    process.on('close', async code => { if (!settled) { settled = true; clearTimeout(timer); try { if (pendingLine) log(pendingLine); if (file) await finished(file); if (code === 0) resolvePromise(text.trim()); else { const error = new Problem(502, `The ${command} operation exited with status ${code}. Inspect its redacted job logs.`, 'host_operation_failed'); error.exitCode = code; error.output = text; reject(error); } } catch (error) { reject(error); } } });
     process.stdin.on('error', () => {}); process.stdin.end(input);
   });
 }
@@ -136,7 +136,10 @@ export class HostDriver {
     context.store.put('engine', { ...saved, id: engine, passwordRef: rootRef, container: name });
     let ready = false;
     for (let attempt = 0; attempt < 80; attempt++) {
-      try { await this.admin(engine, 'SELECT 1;', context, false); ready = true; break; } catch { await wait(context.signal); }
+      try {
+        if (engine === 'postgres') await this.docker(['exec', '--user', 'postgres', name, 'pg_isready', '--host=127.0.0.1', '--username=postgres', '--dbname=postgres'], context, { log: () => {} });
+        else await this.docker(['exec', name, 'mysqladmin', '--defaults-extra-file=/run/drevanta/root.cnf', '--host=127.0.0.1', '--protocol=TCP', 'ping'], context, { log: () => {} });
+        await this.admin(engine, 'SELECT 1;', context, false); ready = true; break; } catch { await wait(context.signal); }
     }
     ensure(ready, 'The database service did not become ready.', 502); return name;
   }

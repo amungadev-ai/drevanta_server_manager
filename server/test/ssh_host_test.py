@@ -83,6 +83,12 @@ class SSHHostContract(unittest.TestCase):
             self.reconcile([self.key])
         self.assertEqual((self.root / 'root/.ssh/authorized_keys').read_text(), 'existing-root-key')
 
+    def test_drop_in_include_inside_a_match_block_is_refused_before_mutation(self):
+        self.file('etc/ssh/sshd_config', 'Match User root\n    Include /etc/ssh/sshd_config.d/*.conf\n')
+        with self.assertRaisesRegex(ValueError, 'global scope'):
+            self.reconcile([self.key])
+        self.assertEqual(self.calls, [])
+
     def test_failed_sshd_validation_rolls_back_the_key_file_and_match_configuration(self):
         target = self.file('var/lib/drevanta-shell/.ssh/authorized_keys', 'unmanaged-key\n')
         def fail(args):
