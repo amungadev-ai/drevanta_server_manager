@@ -22,7 +22,7 @@ from install import Installer, atomic
 SERVICES = ['drevanta', 'drevanta-agent', 'drevanta-renew.timer', 'drevanta-renew.service']
 FILES = ['/etc/drevanta/server.env', '/etc/drevanta/agent.json', '/etc/drevanta/install.json',
          '/usr/local/libexec/drevanta/host-agent.py', '/usr/local/libexec/drevanta/console_tls.py',
-         '/usr/local/libexec/drevanta/management.py', '/usr/local/libexec/drevanta/ssh_host.py', '/usr/local/bin/drevanta', '/usr/local/bin/drevanta-client',
+         '/usr/local/libexec/drevanta/management.py', '/usr/local/libexec/drevanta/ssh_host.py', '/usr/local/libexec/drevanta/mail_tls.py', '/usr/local/bin/drevanta', '/usr/local/bin/drevanta-client',
          '/var/lib/drevanta-shell/.ssh/authorized_keys', '/etc/ssh/sshd_config.d/drevanta.conf',
          '/etc/systemd/system/drevanta.service', '/etc/systemd/system/drevanta-agent.service',
          '/etc/systemd/system/drevanta-renew.service', '/etc/systemd/system/drevanta-renew.timer',
@@ -118,7 +118,7 @@ class FreshSetup:
             database = name in ['drevanta-mysql', 'drevanta-postgres']
             if database and labels.get('drevanta.database') != name.removeprefix('drevanta-'):
                 raise RuntimeError('An unmanaged container uses ' + name + '; it was preserved.')
-            fixed_tools = {'drevanta-phpmyadmin': ('drevanta.tool', 'mysql'), 'drevanta-pgadmin': ('drevanta.tool', 'postgres'), 'drevanta-dns': ('drevanta.dns', 'true')}
+            fixed_tools = {'drevanta-phpmyadmin': ('drevanta.tool', 'mysql'), 'drevanta-pgadmin': ('drevanta.tool', 'postgres'), 'drevanta-dns': ('drevanta.dns', 'true'), 'drevanta-mail': ('drevanta.mail', 'true')}
             if name in fixed_tools and labels.get(fixed_tools[name][0]) != fixed_tools[name][1]:raise RuntimeError('An unmanaged container uses ' + name + '; it was preserved.')
             if labels.get('drevanta.managed') == 'true' or database:
                 if not re.fullmatch(r'[a-f0-9]{12,64}', item['Id']):

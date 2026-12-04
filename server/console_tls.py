@@ -130,6 +130,12 @@ def configure(identifier,is_ip=False):
         raise
 def renew():
     config=json.loads(CONFIG.read_text());names=set(config.get('consoleCertificates',[]));routes=ROOT/'routes'
+    mail_path=ROOT/'mail.json';mail=None;mail_before=None
+    if mail_path.exists():
+        mail=json.loads(mail_path.read_text());hostname=validate(mail['hostname'])
+        if mail['certificateName']!='drevanta-mail-'+hostname:raise ValueError('Invalid managed mail certificate name.')
+        names.add(mail['certificateName']);mail_certificate=CERTIFICATES/mail['certificateName']/'fullchain.pem'
+        if mail_certificate.exists():mail_before=mail_certificate.read_bytes()
     if routes.exists():
         for route in routes.glob('application_*.json'):names.add(validate(json.loads(route.read_text())['hostname']))
     errors=[]
@@ -138,6 +144,16 @@ def renew():
         try:certbot(['renew','--cert-name',name,'--non-interactive','--no-directory-hooks','--quiet'])
         except Exception as error:errors.append(str(error))
     reload_nginx()
+    if mail and mail_certificate.exists()and mail_certificate.read_bytes()!=mail_before:
+        try:container=json.loads(run(['/usr/bin/docker','inspect','drevanta-mail'],20))[0]
+        except RuntimeError as error:
+            if 'No such object'not in str(error):errors.append(str(error))
+        else:
+            labels=container['Config'].get('Labels')or{}
+            if labels.get('drevanta.mail')!='true'or labels.get('drevanta.managed')!='true':errors.append('An unmanaged mail container was preserved; renew its TLS manually.')
+            elif container['State']['Running']:
+                try:run(['/usr/bin/docker','restart','drevanta-mail'],90)
+                except Exception as error:errors.append(str(error))
     if errors:raise RuntimeError('Certificate renewal needs attention: '+'; '.join(errors))
 if __name__=='__main__':
     os.umask(0o077)

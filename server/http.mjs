@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { createReadStream } from 'node:fs';
-import { readFile, stat } from 'node:fs/promises';
+import { readFile, stat, rm } from 'node:fs/promises';
 import { resolve, join, extname, sep } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { authenticate, ensure, Problem, digest } from './security.mjs';
@@ -67,14 +67,15 @@ export function createControlServer(plane, options = {}) {
       let actor;
       if (credential.startsWith('dv_media_')) { ensure(!browserSession, 'Use a browser sign-in session.', 401); const record = plane.store.list('mediaCredential').find(value => value.hash === digest(credential) && !value.revokedAt); ensure(record, 'Invalid storage credential.', 401); actor = { ...record, media: true }; ensure(path.startsWith('/storage/'), 'This credential only accesses its private storage bucket.', 403); }
       else { actor = authenticate(plane.store, credential); if (browserSession) ensure(actor.owner && actor.kind === 'session', 'Use an administrator sign-in session.', 401, 'authentication_required'); }
-      const bytes = ['POST', 'PUT', 'PATCH'].includes(method) ? await body(request, 50 * 1024 * 1024) : Buffer.alloc(0);
-      const contentType = request.headers['content-type'] || '', isJSON = contentType.split(';')[0] === 'application/json';
+      const mailUpload = /^\/email\/mailboxes\/[^/]+\/uploads$/.test(path);
+      const bytes = ['POST', 'PUT', 'PATCH'].includes(method) ? await body(request, (mailUpload ? 10 : 50) * 1024 * 1024) : Buffer.alloc(0);
+      const contentType = request.headers['content-type'] || '', isJSON = !mailUpload && contentType.split(';')[0] === 'application/json';
       let input = {};
-      if (isJSON && bytes.length) { ensure(bytes.length <= 128 * 1024, 'JSON input exceeds 128 KiB.', 413); input = JSON.parse(bytes.toString('utf8')); ensure(input && !Array.isArray(input) && typeof input === 'object', 'Send a JSON object.'); }
-      else if (bytes.length) ensure(/\/sources(?:\/folder)?$|\/files\/archive$|\/imports$|\/objects$|^\/file-archives$/.test(path), 'Send application/json for this operation.', 415);
+      if (isJSON && bytes.length) { const message = /^\/email\/mailboxes\/[^/]+\/(?:send|draft)$/.test(path); ensure(bytes.length <= (message ? 2 * 1024 * 1024 : 128 * 1024), 'JSON input exceeds this operation’s size limit.', 413); input = JSON.parse(bytes.toString('utf8')); ensure(input && !Array.isArray(input) && typeof input === 'object', 'Send a JSON object.'); }
+      else if (bytes.length) ensure(mailUpload || /\/sources(?:\/folder)?$|\/files\/archive$|\/imports$|\/objects$|^\/file-archives$/.test(path), 'Send application/json for this operation.', 415);
       const outcome = await plane.handle(actor, method, path, input, { raw: !isJSON ? bytes : null, contentType, filename: request.headers['x-file-name'] ? decodeURIComponent(request.headers['x-file-name']) : null, idempotencyKey: request.headers['idempotency-key'], query: url.searchParams });
       if (path === '/session' && method === 'DELETE') writeSessionCookie(plane, response, '', options);
-      if (outcome.file) { const information = await stat(outcome.file); response.writeHead(outcome.status, { 'Content-Type': outcome.type, 'Content-Length': information.size, 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(outcome.filename)}` }); await pipeline(createReadStream(outcome.file), response); }
+      if (outcome.file) { try { const information = await stat(outcome.file); response.writeHead(outcome.status, { 'Content-Type': outcome.type, 'Content-Length': information.size, 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(outcome.filename)}` }); await pipeline(createReadStream(outcome.file), response); } finally { if (outcome.cleanup) await rm(outcome.file, { force: true }); } }
       else send(outcome.status, outcome.body);
     } catch (error) {
       if (response.headersSent) { response.destroy(); return; }

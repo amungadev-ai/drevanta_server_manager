@@ -13,6 +13,7 @@ import { overview } from './overview.mjs';
 import { domainOperations, checkDomain, publishAddress, removeAddress, syncApplicationDomain } from './domains.mjs';
 import { databaseOperations, initialUser, assignInitial, migrateDatabaseUsers, permission } from './databases.mjs';
 import { fileArchives, archiveBytes } from './file-archives.mjs';
+import { mailOperations, mailEnvironment } from './mail.mjs';
 
 const now = () => new Date().toISOString();
 const terminal = new Set(['succeeded', 'failed', 'canceled', 'blocked', 'recovery_required']);
@@ -110,7 +111,7 @@ export class ControlPlane {
         deploymentSource = source;
         const root = resolve(source.directory, app.rootDirectory); ensure(root === source.directory || root.startsWith(source.directory + sep), 'Invalid application root.');
         ensure((await lstat(root)).isDirectory(), 'The selected project root is not a directory.');
-        for (const binding of app.bindings) { const dependency = this.store.get(binding.kind, binding.resourceId); ensure(dependency?.state === 'ready', 'A connected database or storage resource is not ready.', 409, 'dependency_not_ready'); }
+        for (const binding of app.bindings) { const dependency = this.store.get(binding.kind, binding.resourceId); ensure(dependency?.state === 'ready', 'An application dependency is not ready. Review its database, storage or Email configuration.', 409, 'dependency_not_ready'); }
         ensure(this.driver?.deploy, 'The VPS execution adapter is not enabled. Configure the host worker before deploying.', 503, 'host_not_configured');
         if (source.kind === 'github') await this.feedback(source, 'pending', 'Deployment in progress', log);
         const release = await this.driver.deploy({ ...context, source, root, environment: this.environment(app) });
@@ -144,6 +145,14 @@ export class ControlPlane {
       } else if (['database.users', 'database.network', 'database.tool'].includes(job.type)) {
         const action = { 'database.users': 'databaseUsers', 'database.network': 'databaseNetwork', 'database.tool': 'databaseTool' }[job.type]; ensure(this.driver?.[action], 'This database service adapter is not enabled.', 503, 'host_not_configured');
         const observed = await this.driver[action](context); this.finish(job, 'succeeded', observed);
+      } else if (job.type === 'mail.reconcile') {
+        ensure(this.driver?.mailReconcile, 'The mail execution adapter is not enabled.', 503, 'host_not_configured');
+        this.finish(job, 'succeeded', await this.driver.mailReconcile(context));
+      } else if (job.type === 'mail.send' || job.type === 'mail.draft') {
+        const mailbox = this.store.get('mailbox', job.input.mailboxId); mailEnvironment(this, mailbox);
+        ensure(this.driver?.mailClient, 'The mail execution adapter is not enabled.', 503, 'host_not_configured');
+        const response = await this.driver.mailClient({ ...context, mailbox, request: { action: job.type === 'mail.send' ? 'send' : 'draft', message: JSON.parse(this.store.reveal(job.input.messageRef)) } });
+        this.finish(job, 'succeeded', response);
       } else if (job.type === 'storage.scan') {
         ensure(this.driver?.scan, 'A malware scanner is not configured. The file remains quarantined.', 503, 'scanner_not_configured');
         const object = this.store.get('object', job.resourceId), observed = await this.driver.scan({ ...context, object });
@@ -158,7 +167,7 @@ export class ControlPlane {
       this.log(job.id, error.message || 'Operation failed.'); this.finish(job, state, null, this.store.redact(error.message || 'Operation failed.'));
       if (job.type === 'database.provision') { const db = this.store.get('database', job.resourceId); if (db) this.store.put('database', { ...db, state }); }
       const source = deploymentSource || this.store.get('source', job.input.sourceId); if (source?.kind === 'github') await this.feedback(source, error.partial ? 'error' : 'failure', error.partial ? 'Publication needs administrator review' : 'Deployment did not publish a new release', message => this.log(job.id, message));
-    } finally { if (job.type === 'ai.run') this.store.forget(job.input.promptRef); this.running.delete(job.id); }
+    } finally { if (job.type === 'ai.run') this.store.forget(job.input.promptRef); if (job.input.messageRef && this.store.get('operation', job.id)?.state !== 'recovery_required') { this.store.forget(job.input.messageRef); for (const id of job.input.attachmentIds || []) { const attachment = this.store.get('mailUpload', id); if (attachment) { this.store.forget(attachment.contentRef); this.store.remove('mailUpload', id); } } } this.running.delete(job.id); }
     return true;
   }
   finish(job, state, outcome, error) {
@@ -177,6 +186,9 @@ export class ControlPlane {
         const host = resource.host || `drevanta-${resource.engine}`, password = this.store.reveal(account?.passwordRef || resource.passwordRef), port = resource.port || (resource.engine === 'mysql' ? 3306 : 5432), ssl = resource.external ? { rejectUnauthorized: true, ...(resource.caRef ? { ca: this.store.reveal(resource.caRef) } : {}) } : undefined;
         env[binding.variable] = `${protocol}://${encodeURIComponent(dbUsername)}:${encodeURIComponent(password)}@${host.includes(':') ? '[' + host + ']' : host}:${port}/${resource.database}${resource.external && resource.engine === 'postgres' ? '?sslmode=verify-full' : ''}`;
         env[binding.variable + '_CONFIG'] = JSON.stringify({ host, port, database: resource.database, user: dbUsername, password, ...(ssl ? { ssl } : {}) });
+      } else if (binding.kind === 'mailbox') {
+        const config = mailEnvironment(this, resource), prefix = binding.variable;
+        Object.assign(env, { [prefix + '_HOST']: config.host, [prefix + '_PORT']: String(config.port), [prefix + '_SECURE']: 'true', [prefix + '_USER']: config.auth.user, [prefix + '_PASSWORD']: config.auth.pass, [prefix + '_CONFIG']: JSON.stringify(config) });
       } else if (binding.kind === 'bucket') {
         env[binding.variable] = this.store.reveal(binding.credentialRef);
         ensure(this.options.publicURL?.startsWith('https://'), 'A storage-bound backend needs the control plane’s reachable HTTPS address. Configure DREVANTA_PUBLIC_URL before deploying this binding.', 409, 'storage_endpoint_required');
@@ -211,7 +223,7 @@ export class ControlPlane {
     this.store.db.prepare('INSERT INTO deliveries(id,digest,result) VALUES(?,?,?)').run(delivery, hash, JSON.stringify(response)); return response;
   }
   async handle(actor, method, path, input = {}, context = {}) {
-    const create = method === 'POST' && (['/projects', '/applications', '/databases', '/storage', '/ai/runs', '/file-archives', '/database-users', '/domains', '/domain-addresses'].includes(path) || /^\/applications\/[^/]+\/(?:sources(?:\/folder)?|files\/archive)$/.test(path) || /^\/storage\/[^/]+\/objects$/.test(path));
+    const create = (path.startsWith('/email/') && !['GET', 'HEAD'].includes(method) && !path.endsWith('/credentials')) || method === 'POST' && (['/projects', '/applications', '/databases', '/storage', '/ai/runs', '/file-archives', '/database-users', '/domains', '/domain-addresses'].includes(path) || /^\/applications\/[^/]+\/(?:sources(?:\/folder)?|files\/archive)$/.test(path) || /^\/storage\/[^/]+\/objects$/.test(path));
     if (!create) return this.dispatch(actor, method, path, input, context);
     const key = context.idempotencyKey;
     ensure(key && /^[\w.:/-]{8,160}$/.test(key), 'Provide an Idempotency-Key header of 8–160 characters.', 428, 'idempotency_required');
@@ -230,6 +242,7 @@ export class ControlPlane {
     const parts = path.split('/').filter(Boolean), [collection, id, action, detail] = parts, key = context.idempotencyKey;
     const domainResult = await domainOperations(this, actor, method, parts, input, context); if (domainResult) return domainResult;
     const databaseResult = await databaseOperations(this, actor, method, parts, input, context); if (databaseResult) return databaseResult;
+    const mailResult = await mailOperations(this, actor, method, parts, input, context); if (mailResult) return mailResult;
     if (collection === 'overview' && method === 'GET') return result(await overview(this, actor));
     if (collection === 'file-archives') return fileArchives(this, actor, method, id, input, context);
     if (collection === 'mfa') return mfaRequest(this, actor, method, id, input);

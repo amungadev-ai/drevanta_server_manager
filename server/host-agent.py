@@ -268,6 +268,9 @@ class Handler(socketserver.StreamRequestHandler):
             elif isinstance(data, dict) and data.get('action') == 'ssh.reconcile':
                 from ssh_host import reconcile
                 result = reconcile(data, config)
+            elif isinstance(data, dict) and data.get('action') == 'mail.certificate':
+                from mail_tls import configure
+                result = configure(data, config)
             elif isinstance(data, dict) and data.get('action') == 'proxy.remove':
                 result = remove_route(data, config)
             elif isinstance(data, dict) and data.get('action') == 'proxy.reassign':
