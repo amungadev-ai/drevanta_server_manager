@@ -6,7 +6,7 @@ Adds managed public-key SSH access through a fixed unprivileged account, host fi
 
 Verified running application URLs gain sandboxed Preview and Open application actions in the native console; private releases do not receive invented public URLs. Branch-isolated previews, custom TLS uploads, direct public database TLS, live GitHub App installation, target-VPS acceptance and pixel-level browser comparison remain explicit limits. See implementation-checklist.md for the complete implementation/test matrix.
 
-The workflow gates release on API/DOM checks, unchanged prototype hashes, real Docker deployment/database/admin-tool/DNS acceptance, actual isolated SSH authentication/forwarding/revocation, and extracted-package smoke verification. Existing update, claim, onboarding and session flows remain available.
+The workflow gates release on API/DOM checks, unchanged prototype hashes, real Docker deployment/database/admin-tool/DNS acceptance (including deployed apps querying their bound MySQL and PostgreSQL databases), actual isolated SSH authentication/forwarding/revocation, and extracted-package smoke verification. Existing update, claim, onboarding and session flows remain available.
 
 ## Previous release: Drevanta 0.5.0 — administrator login and fresh setup
 
@@ -48,4 +48,4 @@ Supported initial package: Linux x86_64 on Ubuntu 22.04+ or Debian 12+, systemd 
 
 An interrupted packaged installation can be resumed by rerunning the installer. Existing initialized installations are left intact; this release does not implement unattended upgrades or automatic database restoration. A partial legacy source installation requires review rather than deleting or overwriting its data. The source-build installer from 0.2 is superseded.
 
-This release does not activate the original general DNS hosting, mail, fleet management, full monitoring, Cron or unified backup/restore previews. Per-application TLS and the new console HTTPS adapter are separate from an authoritative DNS hosting service. File uploads remain quarantined until the optional scanner is configured and healthy.
+The original installer release did not activate general DNS hosting, mail, fleet management, full monitoring, Cron or unified backup/restore previews. Authoritative DNS is added in 0.6.0 as described above; mail, fleet management, full monitoring, Cron and complete platform recovery remain unavailable. File uploads remain quarantined until the optional scanner is configured and healthy.
