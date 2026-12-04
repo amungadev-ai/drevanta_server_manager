@@ -72,7 +72,7 @@ def doctor():
         if oomkilled=='true':oom.append(name+' (exit '+exitcode+')')
         if oomkilled!='true'and running=='false'and exitcode!='0':oom.append(name+' (stopped, exit '+exitcode+')')
     ok=not oom;failures+=not ok
-    check('managed containers healthy',ok,'; '.join(oom)if oom else(str(out.count('\n'))+' running')if out else 'none running')
+    check('managed containers healthy',ok,'; '.join(oom)if oom else(str(len([line for line in out.splitlines()if line.strip()]))+' running')if out else 'none running')
     ufw=pathlib.Path('/usr/sbin/ufw')
     if ufw.exists():
         code,out,_=shell([str(ufw),'status'])
