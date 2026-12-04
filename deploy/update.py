@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 import urllib.request
-from install import atomic
+from install import atomic, BACKUP_SERVICE, BACKUP_TIMER
 
 class Updater:
     def __init__(self,package,digest,root='/',command=None,probe=None):
@@ -87,14 +87,19 @@ class Updater:
                     snapshot=backup/name.lstrip('/');snapshot.parent.mkdir(parents=True,mode=0o700,exist_ok=True);shutil.copyfile(path,snapshot);snapshot.chmod(0o600);saved.append((path,snapshot,path.stat().st_mode&0o777))
             for name in ['host-agent.py','console_tls.py','ssh_host.py']:shutil.copyfile(target/'server'/name,self.path('/usr/local/libexec/drevanta')/name)
             shutil.copyfile(target/'deploy/management.py',self.path('/usr/local/libexec/drevanta/management.py'))
+            shutil.copyfile(target/'deploy/control_backup.py',self.path('/usr/local/libexec/drevanta/control_backup.py'))
+            for name,text in [('drevanta-backup.service',BACKUP_SERVICE),('drevanta-backup.timer',BACKUP_TIMER)]:atomic(self.path('/etc/systemd/system/'+name),text,0o644)
             atomic(self.path('/usr/local/bin/drevanta-client'),'#!/usr/bin/env bash\nexec /opt/drevanta/current/runtime/bin/node /opt/drevanta/current/server/cli.mjs "$@"\n',0o755)
             link=current.with_name('current.next');link.unlink(missing_ok=True);link.symlink_to(target);os.replace(link,current)
-            self.command(['systemctl','restart','drevanta-agent']);self.command(['systemctl','start','drevanta'])
+            self.command(['systemctl','daemon-reload']);self.command(['systemctl','restart','drevanta-agent']);self.command(['systemctl','start','drevanta'])
             healthy=False
             for attempt in range(30):
                 if self.healthy():healthy=True;break
                 if not self.external_probe:time.sleep(1)
             if not healthy:raise RuntimeError('The new console did not pass its health check.')
+            self.command(['systemctl','enable','--now','drevanta-backup.timer'])
+            try:self.command(['systemctl','start','drevanta-backup.service'])
+            except Exception as backup_error:print('The first scheduled backup needs attention: '+str(backup_error))
             installation.update({'version':self.meta['version'],'sourceCommit':self.meta['sourceCommit'],'archiveSha256':self.digest,'previousVersion':old_version,'updatedAt':stamp,'updateBackup':str(backup)})
             atomic(marker,json.dumps(installation));print('Updated Drevanta '+old_version+' → '+self.meta['version']+'.');print('Administrator, MFA, secrets and application data retained.');print('Metadata backup: '+str(backup));print('Open your console and sign in. No new claim link is issued.')
         except Exception as error:

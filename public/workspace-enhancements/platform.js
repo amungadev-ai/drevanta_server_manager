@@ -60,7 +60,7 @@
     results.forEach((outcome, index) => { data[collections[index][0]] = outcome.status === 'fulfilled' ? outcome.value : []; });
     if (selectedProject && !data.projects.some(project => project.id === selectedProject)) selectedProject = '';
     if (!selectedProject && data.projects.length === 1) selectedProject = data.projects[0].id;
-    if (session.owner) { const extra = await Promise.allSettled([request('/database-services'), request('/database-tools'), request('/domains'), request('/ssh-keys')]); [['dbServices', []], ['dbTools', []], ['domainState', null], ['ssh', null]].forEach(([name, fallback], index) => { data[name] = extra[index].status === 'fulfilled' ? extra[index].value : fallback; }); const results = await Promise.allSettled([request('/overview'), request('/integrations/github'), request('/tokens')]); data.overview = results[0].status === 'fulfilled' ? results[0].value : null; data.github = results[1].status === 'fulfilled' ? results[1].value : null; data.tokens = results[2].status === 'fulfilled' ? results[2].value : []; }
+    if (session.owner) { const extra = await Promise.allSettled([request('/database-services'), request('/database-tools'), request('/domains'), request('/ssh-keys'), request('/cron-jobs'), request('/preferences'), request('/sessions'), request('/mfa'), request('/infrastructure')]); [['dbServices', []], ['dbTools', []], ['domainState', null], ['ssh', null], ['cronJobs', []], ['preferences', null], ['sessions', []], ['mfa', null], ['infrastructure', null]].forEach(([name, fallback], index) => { data[name] = extra[index].status === 'fulfilled' ? extra[index].value : fallback; }); const results = await Promise.allSettled([request('/overview'), request('/integrations/github'), request('/tokens')]); data.overview = results[0].status === 'fulfilled' ? results[0].value : null; data.github = results[1].status === 'fulfilled' ? results[1].value : null; data.tokens = results[2].status === 'fulfilled' ? results[2].value : []; }
     revision++;
   }
   function appList() {
@@ -124,7 +124,7 @@
     if (section === 'api') content = await accessSettings();
     if (section === 'security') content = await mfaSettings() + await sshSettings();
     if (section === 'infrastructure') content = panel('Local control plane', 'Host execution and optional services are activated on your VPS.', `<div class="platform-resource-row"><strong>API</strong>${state('connected')}</div><div class="platform-resource-row"><strong>Host execution</strong>${state(status?.hostExecutionEnabled ? 'enabled' : 'disabled')}</div><div class="platform-resource-row"><strong>File scanning</strong>${state(status?.scannerConfigured ? 'configured' : 'not_configured')}</div><div class="platform-resource-row"><strong>SSH account</strong>${state(status?.sshConfigured ? 'configured' : 'not_configured')}</div><p class="small muted">These are configuration states. Individual jobs verify actual outcomes. The server address remains usable independently of an optional custom hostname.</p><a class="text-button" href="/platform-setup.md" target="_blank" rel="noopener">VPS setup and recovery</a>`);
-    return heading('Settings', 'Connected integration and access settings.') + settingsTabs(section) + content;
+    return '<div class="page-header"><div><h1>Settings</h1><p>Connected integration and access settings.</p></div></div>' + settingsTabs(section) + content;
   }
   function assistant() {
     const project = currentProject();
@@ -139,7 +139,7 @@
       if (!main.querySelector('#platform-connect-entry') && (path[0] === 'settings' || path[0] === 'developer')) { const section = document.createElement('div'); section.id = 'platform-connect-entry'; section.className = 'platform-workspace'; section.innerHTML = connection(); main.prepend(section); }
       return;
     }
-    if (window.DrevantaLiveWorkspace && !(path[0] === 'settings' && path[1] === 'infrastructure')) {
+    if (window.DrevantaLiveWorkspace) {
       await window.DrevantaLiveWorkspace.present({ request, refresh, data, session, status, revision, endpoint, showJob });
       return;
     }

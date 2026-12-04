@@ -69,6 +69,26 @@ Persistent=true
 [Install]
 WantedBy=timers.target
 '''
+BACKUP_SERVICE='''[Unit]
+Description=Back up Drevanta control data and configuration
+After=drevanta.service
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/libexec/drevanta/control_backup.py
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+'''
+BACKUP_TIMER='''[Unit]
+Description=Run the Drevanta control backup daily
+[Timer]
+OnBootSec=10min
+OnCalendar=daily
+RandomizedDelaySec=15min
+Persistent=true
+[Install]
+WantedBy=timers.target
+'''
 def atomic(path,text,mode=0o600):
     path.parent.mkdir(mode=0o755,parents=True,exist_ok=True);descriptor,temporary=tempfile.mkstemp(prefix='.drevanta-',dir=path.parent)
     try:
@@ -151,6 +171,7 @@ class Installer:
         library=self.path('/usr/local/libexec/drevanta');library.mkdir(mode=0o755,parents=True,exist_ok=True);library.chmod(0o755);library.parent.chmod(0o755)
         for name in ['host-agent.py','console_tls.py','ssh_host.py']:shutil.copyfile(current/'server'/name,library/name);(library/name).chmod(0o644)
         shutil.copyfile(current/'deploy/management.py',library/'management.py');(library/'management.py').chmod(0o644)
+        shutil.copyfile(current/'deploy/control_backup.py',library/'control_backup.py');(library/'control_backup.py').chmod(0o644)
         atomic(self.path('/usr/local/bin/drevanta'),'#!/usr/bin/env bash\nexec /usr/bin/python3 /usr/local/libexec/drevanta/management.py "$@"\n',0o755)
         atomic(self.path('/usr/local/bin/drevanta-client'),'#!/usr/bin/env bash\nexec /opt/drevanta/current/runtime/bin/node /opt/drevanta/current/server/cli.mjs "$@"\n',0o755)
         agent_path=config/'agent.json';agent=json.loads(agent_path.read_text())if agent_path.exists()else{};agent.update({'controlUser':'drevanta','serverIP':self.address,'certbotImage':self.meta.get('certbotImage','docker.io/certbot/certbot:v5.10.0'),'reservedHostnames':sorted(set(agent.get('reservedHostnames',[])+[self.address]))});atomic(agent_path,json.dumps(agent))
@@ -165,7 +186,7 @@ class Installer:
             self.step('Preparing optional file scanning',lambda:self.command(['apt-get','install','-y','--no-install-recommends','clamav-daemon','clamav-freshclam']));self.command(['usermod','-aG','clamav','drevanta']);self.command(['systemctl','enable','--now','clamav-freshclam','clamav-daemon']);environment['DREVANTA_SCANNER']='clamdscan'
         atomic(environment_path,'\n'.join(key+'='+json.dumps(value)for key,value in environment.items())+'\n')
         atomic(self.path('/etc/nginx/conf.d/drevanta-upgrade.conf'),"# Drevanta application WebSocket upgrade mapping.\nmap $http_upgrade $drevanta_upgrade { default upgrade; '' close; }\n",0o644)
-        for name,text in [('drevanta.service',SERVICE),('drevanta-agent.service',AGENT),('drevanta-renew.service',RENEW_SERVICE),('drevanta-renew.timer',RENEW_TIMER)]:atomic(self.path('/etc/systemd/system/'+name),text,0o644)
+        for name,text in [('drevanta.service',SERVICE),('drevanta-agent.service',AGENT),('drevanta-renew.service',RENEW_SERVICE),('drevanta-renew.timer',RENEW_TIMER),('drevanta-backup.service',BACKUP_SERVICE),('drevanta-backup.timer',BACKUP_TIMER)]:atomic(self.path('/etc/systemd/system/'+name),text,0o644)
         for command in [['systemctl','daemon-reload'],['systemctl','enable','--now','docker','nginx','drevanta-agent'],['systemctl','restart','drevanta-agent'],['systemctl','enable','--now','drevanta'],['systemctl','restart','drevanta']]:self.command(command)
         healthy=False
         for attempt in range(30):
@@ -174,13 +195,15 @@ class Installer:
         if not healthy:raise RuntimeError('The console did not become healthy. Run “drevanta logs”. Configuration was preserved.')
         self.step('Preparing automatic IP HTTPS',lambda:self.command(['/usr/bin/docker','pull',agent['certbotImage']]))
         firewall=self.path('/usr/sbin/ufw')
-        if firewall.exists()and'Status: active'in self.command([str(firewall),'status']):self.command([str(firewall),'allow','80/tcp']);self.command([str(firewall),'allow','443/tcp'])
+        firewall_note='The host firewall (UFW) is inactive. Drevanta serves ports 80 and 443 only; consider "ufw allow 22,80,443/tcp" and "ufw enable" at your provider or host level.'
+        if firewall.exists()and'Status: active'in self.command([str(firewall),'status']):self.command([str(firewall),'allow','80/tcp']);self.command([str(firewall),'allow','443/tcp']);firewall_note=None
         try:self.step('Verifying public HTTPS',lambda:self.command(['/usr/bin/python3',str(library/'console_tls.py'),'configure-ip',self.address],timeout=420,diagnostic=True))
         except Exception as error:raise RuntimeError('HTTPS setup stopped: '+str(error)+'\nSaved state was preserved. Correct the reported cause, then rerun the installer. Details: /var/log/drevanta-install.log')from error
-        self.command(['systemctl','enable','--now','drevanta-renew.timer']);existing['phase']='installed';atomic(marker,json.dumps(existing))
+        self.command(['systemctl','enable','--now','drevanta-renew.timer']);self.command(['systemctl','enable','--now','drevanta-backup.timer']);existing['phase']='installed';atomic(marker,json.dumps(existing))
         claim=self.command(['runuser','-u','drevanta','--',str(current/'runtime/bin/node'),str(current/'server/setup-cli.mjs'),'claim','--directory','/var/lib/drevanta/control-plane','--server-ip',self.address,'--public-url',public_url],sensitive=True)
         if not claim.startswith(public_url+'/#claim=dv_claim_')or'\n'in claim:raise RuntimeError('The console is ready, but the claim link was not generated. Run “drevanta claim” over SSH.')
         print('\nDrevanta is ready. Open this private link to finish setup:\n\n'+claim+'\n\nCreate your administrator account and finish setup in your browser.\nIf you lose the link, run: drevanta claim\n',flush=True)
+        if firewall_note:print(firewall_note,flush=True)
 def main():
     if os.geteuid()!=0:raise RuntimeError('Run this installer in your root SSH session.')
     parser=argparse.ArgumentParser();parser.add_argument('--package',required=True);parser.add_argument('--archive-sha',required=True);parser.add_argument('--ip');parser.add_argument('--with-scanner',action='store_true');args=parser.parse_args();Installer(args.package,args.archive_sha,args.ip,args.with_scanner).install()

@@ -19,13 +19,15 @@ import sys
 
 from install import Installer, atomic
 
-SERVICES = ['drevanta', 'drevanta-agent', 'drevanta-renew.timer', 'drevanta-renew.service']
+SERVICES = ['drevanta', 'drevanta-agent', 'drevanta-renew.timer', 'drevanta-renew.service', 'drevanta-backup.timer', 'drevanta-backup.service']
 FILES = ['/etc/drevanta/server.env', '/etc/drevanta/agent.json', '/etc/drevanta/install.json',
          '/usr/local/libexec/drevanta/host-agent.py', '/usr/local/libexec/drevanta/console_tls.py',
-         '/usr/local/libexec/drevanta/management.py', '/usr/local/libexec/drevanta/ssh_host.py', '/usr/local/bin/drevanta', '/usr/local/bin/drevanta-client',
+         '/usr/local/libexec/drevanta/management.py', '/usr/local/libexec/drevanta/ssh_host.py',
+         '/usr/local/libexec/drevanta/control_backup.py', '/usr/local/bin/drevanta', '/usr/local/bin/drevanta-client',
          '/var/lib/drevanta-shell/.ssh/authorized_keys', '/etc/ssh/sshd_config.d/drevanta.conf',
          '/etc/systemd/system/drevanta.service', '/etc/systemd/system/drevanta-agent.service',
          '/etc/systemd/system/drevanta-renew.service', '/etc/systemd/system/drevanta-renew.timer',
+         '/etc/systemd/system/drevanta-backup.service', '/etc/systemd/system/drevanta-backup.timer',
          '/etc/nginx/conf.d/drevanta-upgrade.conf', '/etc/nginx/conf.d/drevanta-console-ip.conf']
 
 
@@ -134,7 +136,7 @@ class FreshSetup:
         archive.chmod(0o700)
         for path in moved:
             if path.exists() and path.stat().st_dev != archive.stat().st_dev:
-                raise RuntimeError('Fresh setup needs the data and archive on the same filesystem. No services were stopped.')
+                raise RuntimeError('Fresh setup needs the data and archive on the same filesystem. No services were stopped. Observed filesystem devices: ' + str(path.stat().st_dev) + ' and ' + str(archive.stat().st_dev) + '. Move the archive target onto the data filesystem or run fresh setup from the standard paths.')
         state = {'format': 1, 'phase': 'preparing', 'previousRelease': str(previous), 'containers': owned,
                  'services': {name: self.active(name) for name in SERVICES}, 'moved': [], 'snapshots': [], 'renamed': []}
         original_paths = {str(path.relative_to(self.root)) for path in moved if path.exists()}
@@ -191,8 +193,14 @@ class FreshSetup:
             self.install()
             state['phase'] = 'complete'
             journal()
+            for item in owned:
+                if not item['database'] and not item.get('renameOnFresh'):
+                    try:
+                        self.command(['docker', 'rm', item['id']])
+                    except RuntimeError as cleanup_error:
+                        print('Retired container cleanup deferred: ' + str(cleanup_error), file=sys.stderr)
             print('Previous Drevanta data was archived privately at ' + str(archive), flush=True)
-            print('Previous application/database containers remain stopped; their volumes were retained.', flush=True)
+            print('Retired application containers were removed; database containers and their volumes were retained.', flush=True)
         except Exception as error:
             try:
                 self.command(['systemctl', 'stop', *SERVICES])

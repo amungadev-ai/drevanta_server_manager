@@ -100,8 +100,15 @@ export async function databaseTool(context) {
   try { const label = await this.docker(['inspect', '--format', '{{index .Config.Labels "drevanta.tool"}}', container], context, { log: () => {} }); ensure(label === engine, 'An unmanaged container uses the admin tool name.'); found = true; } catch (error) { if (error.code !== 'host_operation_failed') throw error; }
   const rootURL = context.options.publicURL; ensure(rootURL?.startsWith('https://') || /^http:\/\/(?:127\.0\.0\.1|localhost):\d+$/.test(rootURL || ''), 'Configure the console HTTPS address before opening database tools.', 409);
   let secretRef = existing?.secretRef, email = store.get('owner', 'owner')?.email || 'admin@example.com';
+  if (found && engine === 'mysql') {
+    const environment = await this.docker(['inspect', '--format', '{{json .Config.Env}}', container], context, { log: () => {} }).catch(() => '[]');
+    if (!environment.includes('PMA_USER=')) { await this.docker(['rm', '--force', container], context); found = false; }
+  }
   if (!found) {
-    const environment = engine === 'mysql' ? ['--env', 'PMA_HOST=drevanta-mysql', '--env', 'PMA_ARBITRARY=0', '--env', 'PMA_ABSOLUTE_URI=' + rootURL + '/tools/mysql/'] : [];
+    const rootPassword = store.reveal(store.get('engine', engine)?.passwordRef);
+    const environment = engine === 'mysql'
+      ? ['--env', 'PMA_HOST=drevanta-mysql', '--env', 'PMA_ARBITRARY=0', '--env', 'PMA_ABSOLUTE_URI=' + rootURL + '/tools/mysql/', '--env', 'PMA_USER=root', '--env', 'PMA_PASSWORD=' + rootPassword]
+      : [];
     const mounts = [];
     if (engine === 'postgres') {
       secretRef ||= store.secret(randomBytes(32).toString('base64url')); const directory = join(store.directory, 'tool-secrets', engine); await mkdir(directory, { recursive: true, mode: 0o700 });

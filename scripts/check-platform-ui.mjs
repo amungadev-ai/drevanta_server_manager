@@ -33,13 +33,15 @@ try {
   await settle(() => document.getElementById('drevantaFirstRun').classList.contains('is-complete'));
   assert.ok(document.querySelector('[data-platform-form=connect] input[name=password]'));
   submit('connect', { endpoint: address, username: 'owner', password: 'Platform-UI-test-password-123' });
-  await settle(() => w.DrevantaConnectedPlatform.connected() && !!document.querySelector('[data-platform-action=new-project]'));
+  await settle(() => w.DrevantaConnectedPlatform.connected() && !!document.querySelector('.workspace-settings-tabs .tab.active'));
   assert.equal(document.querySelector('[data-platform-form=connect]'), null);
+  assert.equal(document.querySelector('.platform-project-filter'), null, 'settings pages carry no project filter');
   assert.equal([...Array(w.localStorage.length)].map((_, index) => w.localStorage.getItem(w.localStorage.key(index))).join('').includes('dv_session_'), false);
   assert.equal([...Array(w.localStorage.length)].map((_, index) => w.localStorage.getItem(w.localStorage.key(index))).join('').includes('Platform-UI-test-password'), false);
+  await route('applications'); await settle(() => !!document.querySelector('[data-platform-action=new-project]'));
   click('new-project'); submit('project', { name: 'School <img onerror=alert(1)>' });
   await settle(() => plane.store.list('project').length === 1 && !document.querySelector('dialog[open]'));
-  await route('applications'); await settle(() => !!document.querySelector('[data-platform-action=new-app]'));
+  await settle(() => !!document.querySelector('[data-platform-action=new-app]'));
   click('new-app'); submit('app', { name: 'School API', projectId: plane.store.list('project')[0].id });
   await settle(() => !!document.querySelector('[data-platform-form=app-config]'));
   assert.equal(document.querySelector('img[onerror]'), null);
