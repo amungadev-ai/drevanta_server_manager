@@ -71,15 +71,24 @@ try {
     let path = access.url, page;
     for (let redirects = 0; redirects < 6; redirects++) { const result = await toolRequest(path); if (result.status >= 300 && result.status < 400) { const location = new URL(result.headers.get('location')); assert.ok(location.pathname.startsWith('/tools/' + engine + '/')); path = location.pathname + location.search; continue; } assert.equal(result.status, 200); page = await result.text(); break; }
     assert.ok(page && (engine === 'mysql' ? /phpMyAdmin|pma_username/.test(page) : /pgAdmin|email/.test(page)));
-    const dom = new JSDOM(page, { url: 'https://panel.example.com' + path }), form = engine === 'mysql' ? dom.window.document.querySelector('form[name="login_form"]') : dom.window.document.querySelector('form'); assert.ok(form, 'Real admin-tool login form');
-    const fields = new URLSearchParams(); for (const input of form.querySelectorAll('input[name]')) fields.set(input.name, input.value);
-    if (engine === 'mysql') { fields.set('pma_username', primary.username); fields.set('pma_password', dbPassword); } else { fields.set('email', access.email); fields.set('password', access.password); }
-    const action = new URL(form.getAttribute('action') || path, 'https://panel.example.com' + path); assert.ok(action.pathname.startsWith('/tools/' + engine + '/'));
+    const dom = new JSDOM(page, { url: 'https://panel.example.com' + path }), fields = new URLSearchParams(); let loginAction;
+    if (engine === 'mysql') {
+      const form = dom.window.document.querySelector('form[name="login_form"]'); assert.ok(form, 'Real phpMyAdmin login form');
+      for (const input of form.querySelectorAll('input[name]')) fields.set(input.name, input.value);
+      fields.set('pma_username', primary.username); fields.set('pma_password', dbPassword); loginAction = form.getAttribute('action') || path;
+    } else {
+      // pgAdmin renders its form in React; parse its JSON props, never execute server-supplied JavaScript.
+      const props = /window\.renderSecurityPage\(['"]login_user['"],\s*(\{[^\r\n]*\}),/.exec(page); assert.ok(props, 'Real pgAdmin login page properties');
+      const configuration = JSON.parse(props[1]); assert.ok(configuration.csrfToken); loginAction = configuration.loginUrl;
+      fields.set('csrf_token', configuration.csrfToken); fields.set('email', access.email); fields.set('password', access.password); fields.set('language', configuration.userLanguage || 'en'); fields.set('internal_button', 'Login');
+      const unauthenticated = await toolRequest('/tools/postgres/browser/'); assert.ok(unauthenticated.status >= 300 && unauthenticated.status < 400, 'pgAdmin browser requires its own login'); await unauthenticated.body?.cancel();
+    }
+    const action = new URL(loginAction, 'https://panel.example.com' + path); assert.ok(action.pathname.startsWith('/tools/' + engine + '/'));
     let signed = await toolRequest(action.pathname + action.search, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Referer: 'https://panel.example.com' + path }, body: fields }), signedPath = action.pathname + action.search;
     for (let redirects = 0; redirects < 6 && signed.status >= 300 && signed.status < 400; redirects++) { const destination = new URL(signed.headers.get('location'), 'https://panel.example.com' + signedPath); assert.ok(destination.pathname.startsWith('/tools/' + engine + '/')); signedPath = destination.pathname + destination.search; await signed.body?.cancel(); signed = await toolRequest(signedPath); }
     assert.equal(signed.status, 200, 'Admin tool login must reach an authenticated page'); const body = await signed.text(), authenticated = new JSDOM(body);
     assert.equal(authenticated.window.document.querySelector(engine === 'mysql' ? 'input[name="pma_username"]' : 'input[name="email"]'), null, 'Admin tool must not return the login form');
-    assert.ok(!(engine === 'mysql' ? /Access denied for user|Cannot log in to the MySQL server/.test(body) : /Invalid email|Invalid password/.test(body))); authenticated.window.close();
+    assert.ok(!(engine === 'mysql' ? /Access denied for user|Cannot log in to the MySQL server/.test(body) : /Invalid email|Invalid password|renderSecurityPage\(['"]login_user/.test(body))); authenticated.window.close();
     if (engine === 'postgres') { const browser = await toolRequest('/tools/postgres/browser/'); assert.equal(browser.status, 200, 'Authenticated pgAdmin browser'); await browser.body?.cancel(); }
     const asset = [...dom.window.document.querySelectorAll('script[src],link[href]')].map(node => node.getAttribute('src') || node.getAttribute('href')).find(value => value && !/^https?:\/\//.test(value)); if (asset) { const assetURL = new URL(asset, 'https://panel.example.com' + path); assert.equal((await toolRequest(assetURL.pathname + assetURL.search)).status, 200, 'Proxied admin tool asset'); }
     dom.window.close(); record(engine + ': actual admin-tool container, owner gateway, authenticated login page and assets');
