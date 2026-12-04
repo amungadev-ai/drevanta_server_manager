@@ -4,7 +4,7 @@
   const e = n.escape, ic = n.icons, $ = id => document.getElementById(id); let context, busy = false, timer;
   const button = (label, action, id = '', tone = '') => `<button type="button" class="button ${tone}" data-mail-action="${action}" data-id="${e(id)}">${e(label)}</button>`;
   const field = (label, name, value = '', type = 'text', extra = '') => `<div class="field"><label for="email-${name}">${e(label)}</label><input id="email-${name}" name="${name}" type="${type}" value="${e(value)}" ${extra}></div>`;
-  const projectOptions = id => context.data.projects.map(item => `<option value="${e(item.id)}" ${item.id === id ? 'selected' : ''}>${e(item.name)}</option>`).join('');
+  const projectOptions = id => context.data.projects.map(item => `<option value="${e(item.id)}" ${item.id === id ? 'selected' : ''}>${e(item.name)}</option>`).join('') || '<option value="">My workspace (created with this mailbox)</option>';
   const zone = () => context?.data.domainState?.domainZones.find(item => item.id === location.hash.split('/')[1]);
   const failure = error => { if (!context) return; const body = $('modal')?.querySelector('.modal-body'); let node = body?.querySelector('[data-mail-error]'); if (!node && body) { node = document.createElement('p'); node.className = 'field-error'; node.dataset.mailError = '1'; node.setAttribute('role', 'alert'); body.prepend(node); } if (node) node.textContent = error.message; else n.toast(error.message, 'error'); };
   async function watch(job, title) {
@@ -20,7 +20,6 @@
   }
   function createMailbox() {
     if (!context.data.email?.service?.hostname) return configure();
-    if (!context.data.projects.length) { n.toast('Create a project before adding its mailbox.', 'error'); return; }
     n.setModal('Create mailbox', 'Create a real account for ' + zone().name, `<form id="live-mail-create">${field('Email address', 'address', '', 'email', `required placeholder="hello@${e(zone().name)}"`)}<div class="field"><label for="email-projectId">Project</label><select id="email-projectId" name="projectId">${projectOptions()}</select></div>${field('Mailbox password', 'password', '', 'password', 'required minlength="16" maxlength="128" autocomplete="new-password"')}${field('Mailbox quota (GiB)', 'quotaGiB', '5', 'number', 'required min="0.01" max="1024" step="0.01"')}<p class="mini-note">The first mailbox activates the optional mail service. DNS and the mail hostname’s TLS certificate must be ready. Account passwords are encrypted on the server.</p></form>`, `${button('Cancel', 'close', '', 'ghost')}<button class="button primary" type="submit" form="live-mail-create">Create mailbox</button>`, true);
   }
   function manage(id) {
@@ -71,7 +70,7 @@
     const form = event.target, values = Object.fromEntries(new FormData(form)), currentZone = zone();
     (async () => { let result, title;
       if (form.id === 'live-mail-config') { result = await context.request('/email/configure', 'POST', { ...values, relayPort: Number(values.relayPort) }); title = 'Configure Email'; }
-      else if (form.id === 'live-mail-create') { result = await context.request('/email/mailboxes', 'POST', { zoneId: currentZone.id, projectId: values.projectId, address: values.address, password: values.password, quotaBytes: Math.round(Number(values.quotaGiB) * 1024 ** 3) }); title = 'Create mailbox'; }
+      else if (form.id === 'live-mail-create') { let projectId = values.projectId || context.data.projects[0]?.id; if (!projectId) { const project = await context.request('/projects', 'POST', { name: n.state.workspace.name || 'My workspace' }); context.data.projects.push(project); projectId = project.id; } result = await context.request('/email/mailboxes', 'POST', { zoneId: currentZone.id, projectId, address: values.address, password: values.password, quotaBytes: Math.round(Number(values.quotaGiB) * 1024 ** 3) }); title = 'Create mailbox'; }
       else if (form.id === 'live-mail-manage') { result = await context.request('/email/mailboxes/' + form.dataset.id, 'PUT', { ...(values.password ? { password: values.password } : {}), quotaBytes: Math.round(Number(values.quotaGiB) * 1024 ** 3), disabled: values.disabled === 'on' }); title = 'Configure mailbox'; }
       else if (form.id === 'live-mail-alias') { result = await context.request('/email/aliases', 'POST', { ...values, zoneId: currentZone.id }); title = 'Apply forwarder'; }
       else if (form.id === 'live-mail-binding') { await context.request(`/email/mailboxes/${form.dataset.id}/binding`, 'POST', values); n.closeModal(); await context.refresh(); n.toast('Mailbox connected. Redeploy the application to apply its SMTP settings.'); return; }

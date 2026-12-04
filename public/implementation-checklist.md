@@ -1,4 +1,4 @@
-# Drevanta 0.7.0 implementation and verification checklist
+# Drevanta 0.7.1 implementation and verification checklist
 
 Implemented does not mean verified on the target VPS. The release workflow must pass before the package is published. Its container and SSH checks run on a disposable Linux worker. No item in this document establishes “100% working” on 95.211.164.33.
 

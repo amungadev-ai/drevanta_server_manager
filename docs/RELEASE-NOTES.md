@@ -1,4 +1,8 @@
-# Drevanta 0.7.0 — optional mail hosting and application SMTP
+# Drevanta 0.7.1 — mail-first setup on an empty server
+
+The native mailbox creation form now creates the workspace project when the server has no projects. An administrator can start with domain email without first creating an application or database. The native Email UI/API acceptance begins with an empty project list and verifies the first mailbox and its subsequent application binding. Existing 0.7.0 release assets are preserved; packaged installations from 0.3.0 through 0.7.0 can upgrade without resetting the administrator or mail data.
+
+## Previous release: Drevanta 0.7.0 — optional mail hosting and application SMTP
 
 Connects the existing domain Email components to on-demand Postfix, Dovecot and Rspamd: project mailboxes, quotas, password rotation, disabling without data deletion, aliases/catch-all, dedicated hostname TLS/renewal, reviewed DNS proposals and actual DNS/PTR checks. Mail is activated by the first mailbox and remains independent of unbound deployments. Mail-hostname migration and permanent mail deletion are not exposed as ordinary settings.
 
