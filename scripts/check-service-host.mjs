@@ -67,9 +67,9 @@ try {
     record(engine + ': deployed application connects through its bound DATABASE_URL and reads the actual database');
     const tool = await request('POST', '/database-tools/' + engine); await finish(tool); const access = await request('POST', `/database-tools/${engine}/access`);
     let cookies = new Map();
-    async function toolRequest(path, options = {}) { const result = await fetch(origin + path, { ...options, headers: { ...options.headers, Origin: 'https://panel.example.com', Authorization: 'Bearer ' + login.token, Cookie: [...cookies].map(([key, value]) => key + '=' + value).join('; ') }, redirect: 'manual' }); for (const value of result.headers.getSetCookie()) { const item = value.split(';')[0], index = item.indexOf('='); cookies.set(item.slice(0, index), item.slice(index + 1)); } return result; }
+    async function toolRequest(path, options = {}) { const result = await fetch(origin + path, { ...options, headers: { ...options.headers, Origin: 'https://panel.example.com', Authorization: 'Bearer ' + login.token, Cookie: [...cookies].map(([key, value]) => key + '=' + value).join('; ') }, redirect: 'manual', signal: AbortSignal.timeout(30000) }); for (const value of result.headers.getSetCookie()) { const item = value.split(';')[0], index = item.indexOf('='); cookies.set(item.slice(0, index), item.slice(index + 1)); } return result; }
     let path = access.url, page;
-    for (let redirects = 0; redirects < 6; redirects++) { const result = await toolRequest(path); if (result.status >= 300 && result.status < 400) { const location = new URL(result.headers.get('location')); assert.ok(location.pathname.startsWith('/tools/' + engine + '/')); path = location.pathname + location.search; continue; } assert.equal(result.status, 200); page = await result.text(); break; }
+    for (let redirects = 0; redirects < 6; redirects++) { const result = await toolRequest(path); if (result.status >= 300 && result.status < 400) { const location = new URL(result.headers.get('location')); assert.ok(location.pathname.startsWith('/tools/' + engine + '/')); path = location.pathname + location.search; await result.body?.cancel(); continue; } assert.equal(result.status, 200); page = await result.text(); break; }
     assert.ok(page && (engine === 'mysql' ? /phpMyAdmin|pma_username/.test(page) : /pgAdmin|email/.test(page)));
     const dom = new JSDOM(page, { url: 'https://panel.example.com' + path }), fields = new URLSearchParams(); let loginAction;
     if (engine === 'mysql') {
@@ -90,7 +90,7 @@ try {
     assert.equal(authenticated.window.document.querySelector(engine === 'mysql' ? 'input[name="pma_username"]' : 'input[name="email"]'), null, 'Admin tool must not return the login form');
     assert.ok(!(engine === 'mysql' ? /Access denied for user|Cannot log in to the MySQL server/.test(body) : /Invalid email|Invalid password|renderSecurityPage\(['"]login_user/.test(body))); authenticated.window.close();
     if (engine === 'postgres') { const browser = await toolRequest('/tools/postgres/browser/'); assert.equal(browser.status, 200, 'Authenticated pgAdmin browser'); await browser.body?.cancel(); }
-    const asset = [...dom.window.document.querySelectorAll('script[src],link[href]')].map(node => node.getAttribute('src') || node.getAttribute('href')).find(value => value && !/^https?:\/\//.test(value)); if (asset) { const assetURL = new URL(asset, 'https://panel.example.com' + path); assert.equal((await toolRequest(assetURL.pathname + assetURL.search)).status, 200, 'Proxied admin tool asset'); }
+    const asset = [...dom.window.document.querySelectorAll('script[src],link[href]')].map(node => node.getAttribute('src') || node.getAttribute('href')).find(value => value && !/^https?:\/\//.test(value)); if (asset) { const assetURL = new URL(asset, 'https://panel.example.com' + path), result = await toolRequest(assetURL.pathname + assetURL.search); assert.equal(result.status, 200, 'Proxied admin tool asset'); let bytes = 0; for await (const chunk of result.body) bytes += chunk.length; assert.ok(bytes > 0, 'Admin tool asset is fully readable'); }
     dom.window.close(); record(engine + ': actual admin-tool container, owner gateway, authenticated login page and assets');
   }
   const zone = await request('POST', '/domains', { name: 'school.test', dnsMode: 'managed' });
@@ -106,7 +106,7 @@ try {
   record('authoritative DNS: real UDP and TCP SOA, A, NS, MX and multi-string TXT responses');
   console.log(JSON.stringify({ verifiedOn: 'isolated Linux CI host', evidence, notVerified: ['target VPS', 'registrar glue/delegation', 'public provider firewall', 'public CA issuance for application aliases'] }, null, 2));
 } finally {
-  await new Promise(resolve => server.close(resolve));
+  server.closeAllConnections(); await new Promise(resolve => server.close(resolve));
   for (const release of plane.store.list('release')) { try { await execute('docker', ['rm', '--force', release.container], { log() {} }); } catch {} try { await execute('docker', ['image', 'rm', release.image], { log() {} }); } catch {} }
   plane.close();
   for (const name of names) try { await execute('docker', ['rm', '--force', name], { log() {} }); } catch {}
