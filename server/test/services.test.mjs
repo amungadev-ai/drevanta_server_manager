@@ -9,6 +9,8 @@ import { authenticate } from '../security.mjs';
 import { HostDriver } from '../host-driver.mjs';
 import { permission } from '../databases.mjs';
 import { zoneFile } from '../dns-host.mjs';
+import { databaseTool } from '../database-host.mjs';
+import { join } from 'node:path';
 
 await mkdir('var/tests', { recursive: true });
 async function fixture(options = {}) {
@@ -116,4 +118,46 @@ test('in-flight DNS publication preserves newer hosting choices and nameserver s
   await driver.publishDNS({ store: f.plane.store, signal: new AbortController().signal, log() {} });
   assert.equal(f.plane.store.get('domainZone', zone.zone.id).dnsMode, 'external'); assert.deepEqual(f.plane.store.get('setting', 'dns').nameservers, ['new1.example.com', 'new2.example.com']); assert.equal(f.plane.store.get('setting', 'dns').state, 'pending');
  } finally { await f.close(); }
+});
+
+function toolDriver(script) {
+  const calls = [];
+  return { calls, options: {}, async service() {}, async docker(argv) { calls.push(argv); return script(argv); } };
+}
+
+test('phpMyAdmin mounts the hide-system-schemas config; existing containers converge on reinstall', async () => {
+  const f = await fixture(); try {
+    f.plane.store.put('engine', { id: 'mysql', passwordRef: f.plane.store.secret('Root-password-123456') });
+    const realFetch = globalThis.fetch; globalThis.fetch = async () => new Response('ok', { status: 200 });
+    try {
+    const port = 32791;
+    const context = { job: { input: { engine: 'mysql' } }, store: f.plane.store, options: { publicURL: 'https://panel.example.com' } };
+    const answer = script => argv => {
+      const format = argv[1] === '--format' ? argv[2] : '';
+      if (format.includes('drevanta.tool')) return typeof script.label === 'function' ? script.label() : script.label;
+      if (format === '{{json .Config.Env}}') return script.env || '[]';
+      if (format === '{{json .Mounts}}') return script.mounts || '[]';
+      if (argv[0] === 'port') return `127.0.0.1:${port}`;
+      return '';
+    };
+    // Fresh install: the config file is written and mounted read-only.
+    const fresh = toolDriver(answer({ label: () => { throw Object.assign(new Error('no such container'), { code: 'host_operation_failed' }); } }));
+    await databaseTool.call(fresh, context);
+    const run = fresh.calls.find(argv => argv[0] === 'run');
+    assert.ok(run.join(' ').includes('/etc/phpmyadmin/config.user.inc.php'), 'the hide_db config is mounted');
+    const config = await readFile(join(f.plane.store.directory, 'tool-secrets', 'mysql', 'config.user.inc.php'), 'utf8');
+    assert.match(config, /hide_db.*information_schema.*performance_schema.*mysql.*sys/);
+    assert.equal(f.plane.store.get('databaseTool', 'mysql').port, port);
+    // Stale container without the mount is removed and recreated.
+    const stale = toolDriver(answer({ label: 'mysql', env: '["PMA_USER=root","PMA_PASSWORD=x"]', mounts: '[]' }));
+    await databaseTool.call(stale, context);
+    assert.ok(stale.calls.some(argv => argv[0] === 'rm' && argv[1] === '--force'), 'the stale container is removed');
+    assert.ok(stale.calls.some(argv => argv[0] === 'run' && argv.join(' ').includes('config.user.inc.php')), 'it is recreated with the config mount');
+    // A compliant container is only started, never recreated.
+    const current = toolDriver(answer({ label: 'mysql', env: '["PMA_USER=root"]', mounts: '[{"Destination":"/etc/phpmyadmin/config.user.inc.php"}]' }));
+    await databaseTool.call(current, context);
+    assert.ok(!current.calls.some(argv => argv[0] === 'rm'), 'a compliant container is kept');
+    assert.ok(current.calls.some(argv => argv[0] === 'start'), 'it is started');
+    } finally { globalThis.fetch = realFetch; }
+  } finally { await f.close(); }
 });

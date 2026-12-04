@@ -7,6 +7,12 @@ import { privileges, databaseOwnerRole } from './databases.mjs';
 const name = value => { ensure(/^[a-z_][a-z0-9_]{0,47}$/.test(value), 'Invalid SQL identifier.'); return value; };
 const quoted = value => "'" + value.replaceAll("'", "''") + "'";
 const sleep = () => new Promise(resolve => setTimeout(resolve, 500));
+/* Loaded by the phpMyAdmin image from /etc/phpmyadmin/config.user.inc.php.
+ * The four system catalogs are MySQL internals — they stay reachable by
+ * typing a name under Server > Databases, just out of the navigation. */
+const phpMyAdminConfig = `<?php
+$cfg['Servers'][$i]['hide_db'] = '^(information_schema|performance_schema|mysql|sys)$';
+`;
 async function postgresSQL(db, sql, context) { return this.docker(['exec', '-i', '--user', 'postgres', 'drevanta-postgres', 'psql', '--no-psqlrc', '--username=postgres', '--dbname', name(db.database), '--set=ON_ERROR_STOP=1'], context, { input: sql, log: () => {} }); }
 export async function provisionDatabase(context) {
   const db = context.database; await this.service(db.engine, context); const identifier = name(db.database);
@@ -102,7 +108,8 @@ export async function databaseTool(context) {
   let secretRef = existing?.secretRef, email = store.get('owner', 'owner')?.email || 'admin@example.com';
   if (found && engine === 'mysql') {
     const environment = await this.docker(['inspect', '--format', '{{json .Config.Env}}', container], context, { log: () => {} }).catch(() => '[]');
-    if (!environment.includes('PMA_USER=')) { await this.docker(['rm', '--force', container], context); found = false; }
+    const mounts = await this.docker(['inspect', '--format', '{{json .Mounts}}', container], context, { log: () => {} }).catch(() => '[]');
+    if (!environment.includes('PMA_USER=') || !mounts.includes('config.user.inc.php')) { await this.docker(['rm', '--force', container], context); found = false; }
   }
   if (!found) {
     const rootPassword = store.reveal(store.get('engine', engine)?.passwordRef);
@@ -110,6 +117,11 @@ export async function databaseTool(context) {
       ? ['--env', 'PMA_HOST=drevanta-mysql', '--env', 'PMA_ARBITRARY=0', '--env', 'PMA_ABSOLUTE_URI=' + rootURL + '/tools/mysql/', '--env', 'PMA_USER=root', '--env', 'PMA_PASSWORD=' + rootPassword]
       : [];
     const mounts = [];
+    if (engine === 'mysql') {
+      const directory = join(store.directory, 'tool-secrets', engine); await mkdir(directory, { recursive: true, mode: 0o700 });
+      await writeFile(join(directory, 'config.user.inc.php'), phpMyAdminConfig, { mode: 0o644 });
+      mounts.push('--mount', `type=bind,src=${directory}/config.user.inc.php,dst=/etc/phpmyadmin/config.user.inc.php,readonly`);
+    }
     if (engine === 'postgres') {
       secretRef ||= store.secret(randomBytes(32).toString('base64url')); const directory = join(store.directory, 'tool-secrets', engine); await mkdir(directory, { recursive: true, mode: 0o700 });
       await writeFile(join(directory, 'password.next'), store.reveal(secretRef), { mode: 0o600 }); await chmod(join(directory, 'password.next'), 0o444); await rename(join(directory, 'password.next'), join(directory, 'password'));
