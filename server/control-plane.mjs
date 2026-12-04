@@ -134,12 +134,12 @@ export class ControlPlane {
         ensure(this.driver?.database, 'The database host adapter is not enabled.', 503, 'host_not_configured');
         let observed;
         try { observed = await this.driver.database(context); } catch (error) { if (error.status !== 503) error.partial = true; throw error; }
-        this.store.put('database', { ...database, ...observed, state: 'ready' }); this.finish(job, 'succeeded', { databaseId: database.id });
+        this.store.put('database', { ...this.store.get('database', database.id), ...observed, state: 'ready' }); this.finish(job, 'succeeded', { databaseId: database.id });
       } else if (job.type === 'database.import' || job.type === 'database.backup' || job.type === 'database.test') {
         const action = job.type.split('.')[1]; ensure(this.driver?.[action], 'The database operation adapter is not enabled.', 503, 'host_not_configured');
         const observed = await this.driver[action](context);
-        if (action === 'import') this.store.put('database', { ...database, hasData: true, lastImportAt: now() });
-        if (action === 'test') this.store.put('database', { ...database, state: 'ready', testedAt: now() });
+        if (action === 'import') this.store.put('database', { ...this.store.get('database', database.id), hasData: true, lastImportAt: now() });
+        if (action === 'test') this.store.put('database', { ...this.store.get('database', database.id), state: 'ready', testedAt: now() });
         this.finish(job, 'succeeded', observed);
       } else if (['database.users', 'database.network', 'database.tool'].includes(job.type)) {
         const action = { 'database.users': 'databaseUsers', 'database.network': 'databaseNetwork', 'database.tool': 'databaseTool' }[job.type]; ensure(this.driver?.[action], 'This database service adapter is not enabled.', 503, 'host_not_configured');

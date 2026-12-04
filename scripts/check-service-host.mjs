@@ -20,9 +20,11 @@ const server = createControlServer(plane, { publicURL: 'https://panel.example.co
 async function finish(job) { while (['queued', 'running'].includes(plane.store.get('operation', job.id).state)) await plane.runNext(); const result = plane.store.get('operation', job.id); assert.equal(result.state, 'succeeded', JSON.stringify({ type: result.type, error: result.error, logs: result.logs.slice(-8) })); return result; }
 const dbPassword = 'Host-test-private-password-123', rotatedPassword = 'Host-test-rotated-password-456';
 async function sql(engine, username, password, database, query) {
-  return execute('docker', engine === 'mysql' ? ['exec', '-e', 'MYSQL_PWD=' + password, '-i', 'drevanta-mysql', 'mysql', '--host=127.0.0.1', '--user=' + username, '--database=' + database, '--batch', '--skip-column-names'] : ['exec', '-e', 'PGPASSWORD=' + password, '-i', 'drevanta-postgres', 'psql', '--host=127.0.0.1', '--username=' + username, '--dbname=' + database, '--no-psqlrc', '--tuples-only', '--no-align', '--set=ON_ERROR_STOP=1'], { input: query, log() {} });
+  const client = ['run', '--rm', '--label', 'drevanta.test-client=' + namespace, '--network', 'drevanta-private'];
+  return execute('docker', engine === 'mysql' ? [...client, '--env', 'MYSQL_PWD=' + password, '-i', 'mysql:8.4', 'mysql', '--host=drevanta-mysql', '--user=' + username, '--database=' + database, '--batch', '--skip-column-names'] : [...client, '--env', 'PGPASSWORD=' + password, '-i', 'postgres:17-alpine', 'psql', '--host=drevanta-postgres', '--username=' + username, '--dbname=' + database, '--no-psqlrc', '--tuples-only', '--no-align', '--set=ON_ERROR_STOP=1'], { input: query, log() {} });
 }
-const evidence = [];
+
+const evidence = []; const record = value => { evidence.push(value); console.log('Verified on isolated host: ' + value); };
 try {
   const project = await request('POST', '/projects', { name: 'Acceptance school' });
   for (const engine of ['mysql', 'postgres']) {
@@ -47,7 +49,7 @@ try {
     const mapping = await execute('docker', ['port', 'drevanta-' + engine], { log() {} }); assert.ok(mapping.includes('127.0.0.1:')); assert.ok(!mapping.includes('0.0.0.0:'));
     const connection = await request('POST', `/databases/${db.id}/connection`, { userId: primary.id, method: 'ssh' }); assert.ok(connection.ssh.includes('127.0.0.1:' + service.tunnelPort));
     assert.equal((await sql(engine, primary.username, dbPassword, db.database, 'SELECT COUNT(*) FROM students;')).trim(), '2');
-    evidence.push(engine + ': real create, reader/write/DDL restrictions, password rotation, revocation, dump+restore and loopback SSH endpoint');
+    record(engine + ': real create, reader/write/DDL restrictions, password rotation, revocation, dump+restore and loopback SSH endpoint');
     const tool = await request('POST', '/database-tools/' + engine); await finish(tool); const access = await request('POST', `/database-tools/${engine}/access`);
     let cookies = new Map();
     async function toolRequest(path, options = {}) { const result = await fetch(origin + path, { ...options, headers: { ...options.headers, Origin: 'https://panel.example.com', Authorization: 'Bearer ' + login.token, Cookie: [...cookies].map(([key, value]) => key + '=' + value).join('; ') }, redirect: 'manual' }); for (const value of result.headers.getSetCookie()) { const item = value.split(';')[0], index = item.indexOf('='); cookies.set(item.slice(0, index), item.slice(index + 1)); } return result; }
@@ -61,7 +63,7 @@ try {
     const signed = await toolRequest(action.pathname + action.search, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Referer: 'https://panel.example.com' + path }, body: fields }); const body = await signed.text(); assert.ok(signed.status >= 200 && signed.status < 400, body.slice(0, 1000));
     if (signed.status === 200) assert.ok(!(engine === 'mysql' ? /Access denied for user|Cannot log in to the MySQL server/.test(body) : /Invalid email|Invalid password/.test(body)));
     const asset = [...dom.window.document.querySelectorAll('script[src],link[href]')].map(node => node.getAttribute('src') || node.getAttribute('href')).find(value => value && !/^https?:\/\//.test(value)); if (asset) { const assetURL = new URL(asset, 'https://panel.example.com' + path); assert.equal((await toolRequest(assetURL.pathname + assetURL.search)).status, 200, 'Proxied admin tool asset'); }
-    dom.window.close(); evidence.push(engine + ': actual admin-tool container, owner gateway, login form submission and assets');
+    dom.window.close(); record(engine + ': actual admin-tool container, owner gateway, login form submission and assets');
   }
   const zone = await request('POST', '/domains', { name: 'school.test', dnsMode: 'managed' });
   await request('PUT', '/dns-settings', { ns1: 'ns1.school.test', ns2: 'ns2.school.test', ipv4: '127.0.0.1', ipv6: '' });
@@ -73,7 +75,7 @@ try {
   const resolver = new Resolver(); resolver.setServers(['127.0.0.1:15353']); assert.deepEqual(await resolver.resolve4('external.school.test'), ['203.0.113.7']); assert.equal((await resolver.resolveTxt('_verify.school.test'))[0].join(''), txt); assert.equal((await resolver.resolveMx('school.test'))[0].exchange, 'mail.school.test'); assert.ok((await resolver.resolveNs('school.test')).includes('ns1.school.test'));
   const labels = Buffer.concat('school.test'.split('.').map(value => Buffer.concat([Buffer.from([value.length]), Buffer.from(value)]))), header = Buffer.alloc(12); header.writeUInt16BE(42); header.writeUInt16BE(1, 4); const packet = Buffer.concat([header, labels, Buffer.from([0, 0, 6, 0, 1])]), length = Buffer.alloc(2); length.writeUInt16BE(packet.length);
   await new Promise((resolve, reject) => { const socket = createConnection({ host: '127.0.0.1', port: 15353 }); let response = Buffer.alloc(0); socket.setTimeout(5000, () => socket.destroy(Error('DNS TCP timed out'))); socket.on('error', reject); socket.on('connect', () => socket.write(Buffer.concat([length, packet]))); socket.on('data', chunk => { response = Buffer.concat([response, chunk]); if (response.length >= 2 && response.length >= 2 + response.readUInt16BE(0)) { try { assert.ok(response.readUInt16BE(4) & 0x0400); assert.equal(response.readUInt16BE(4) & 15, 0); socket.end(); resolve(); } catch (error) { reject(error); socket.destroy(); } } }); });
-  evidence.push('authoritative DNS: real UDP and TCP SOA, A, NS, MX and multi-string TXT responses');
+  record('authoritative DNS: real UDP and TCP SOA, A, NS, MX and multi-string TXT responses');
   console.log(JSON.stringify({ verifiedOn: 'isolated Linux CI host', evidence, notVerified: ['target VPS', 'registrar glue/delegation', 'public provider firewall', 'public CA issuance for application aliases'] }, null, 2));
 } finally {
   await new Promise(resolve => server.close(resolve)); plane.close();

@@ -71,7 +71,7 @@ export async function databaseUsers(context) {
     if (engine === 'postgres') await this.admin(engine, `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename=${quoted(user.username)} AND pid<>pg_backend_pid();`, context, false);
     else { const ids = await this.admin(engine, `SELECT ID FROM information_schema.PROCESSLIST WHERE USER=${quoted(user.username)};`, context, false); for (const id of ids.split(/\s+/).filter(id => /^\d+$/.test(id))) { try { await this.admin(engine, 'KILL ' + id + ';', context, false); } catch {} } }
   }
-  for (const user of users) store.put('databaseUser', { ...user, state: 'ready', needsDisconnect: false, appliedGrants: user.grants, appliedAt: new Date().toISOString() });
+  for (const user of users) { const current = store.get('databaseUser', user.id); if (!current) continue; const unchanged = current.passwordRef === user.passwordRef && JSON.stringify(current.grants) === JSON.stringify(user.grants); store.put('databaseUser', { ...current, state: unchanged ? 'ready' : 'pending', needsDisconnect: unchanged ? false : current.needsDisconnect, appliedGrants: user.grants, appliedAt: new Date().toISOString() }); }
   return { users: users.length, engine, applied: true };
 }
 export async function databaseNetwork(context) {

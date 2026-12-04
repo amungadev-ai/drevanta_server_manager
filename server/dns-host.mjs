@@ -61,8 +61,9 @@ export async function publishDNS(context) {
       await new Promise(resolve => setTimeout(resolve, 1000));
     }
     ensure(ready, 'The authoritative DNS service did not verify the new SOA serial. Inspect port 53 and the DNS container.', 502);
-    for (const zone of zones) store.put('domainZone', { ...zone, appliedSerial: serial, dnsAppliedAt: new Date().toISOString() });
-    store.put('setting', { ...infrastructure, id: 'dns', state: 'ready', serial, servedZones: zones.length, checkedAt: new Date().toISOString() });
+    for (const zone of zones) { const current = store.get('domainZone', zone.id); if (current?.dnsMode === 'managed') store.put('domainZone', { ...current, appliedSerial: serial, dnsAppliedAt: new Date().toISOString() }); }
+    const latest = store.get('setting', 'dns'), unchanged = JSON.stringify(latest?.nameservers) === JSON.stringify(infrastructure.nameservers) && latest?.ipv4 === infrastructure.ipv4 && latest?.ipv6 === infrastructure.ipv6;
+    store.put('setting', { ...latest, id: 'dns', state: unchanged ? 'ready' : 'pending', serial, servedZones: zones.length, checkedAt: new Date().toISOString() });
     context.log('The authoritative DNS listener answered the published SOA serial. Registrar delegation and external TCP/UDP reachability must be checked separately.');
     return { servedZones: zones.length, serial, listenerVerified: true, publicDelegationVerified: false };
   } catch (error) {

@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { generateKeyPairSync } from 'node:crypto';
 import { ControlPlane } from '../control-plane.mjs';
 import { createControlServer } from '../http.mjs';
 import { authenticate } from '../security.mjs';
+import { HostDriver } from '../host-driver.mjs';
 import { permission } from '../databases.mjs';
 import { zoneFile } from '../dns-host.mjs';
 
@@ -70,4 +71,29 @@ test('admin tool proxy requires owner authority, strips console secrets and conf
 });
 test('SSH key operations are real queued jobs and private keys are rejected', async () => {
   const f = await fixture(); try { await assert.rejects(f.request('POST', '/ssh-keys', { name: 'bad', publicKey: '-----BEGIN PRIVATE KEY-----' })); const { publicKey } = generateKeyPairSync('ed25519'), key = publicKey.export({ format: 'der', type: 'spki' }).subarray(-32), algorithm = Buffer.from('ssh-ed25519'), bytes = Buffer.alloc(4 + algorithm.length + 4 + 32); bytes.writeUInt32BE(algorithm.length); algorithm.copy(bytes, 4); bytes.writeUInt32BE(32, 4 + algorithm.length); key.copy(bytes, 8 + algorithm.length); const item = await f.request('POST', '/ssh-keys', { name: 'My laptop', publicKey: 'ssh-ed25519 ' + bytes.toString('base64') }); assert.equal(item.operation.type, 'ssh.reconcile'); assert.equal((await f.request('GET', '/ssh-keys')).keys[0].appliedAt, undefined); await f.plane.runNext(); assert.equal(f.plane.store.get('operation', item.operation.id).state, 'blocked'); } finally { await f.close(); }
+});
+
+test('in-flight SQL reconciliation preserves newer desired passwords and grants', async () => {
+ const f = await fixture(); try {
+  const created = await f.request('POST', '/databases', { projectId: f.project.id, engine: 'mysql', database: 'race', username: 'race_user', password: 'Original-race-password-123' });
+  const id = created.database.userId, before = f.plane.store.get('databaseUser', id), nextRef = f.plane.store.secret('Newer-race-password-456');
+  f.plane.store.put('database', { ...f.plane.store.get('database', created.database.id), state: 'ready' });
+  const driver = new HostDriver({ enabled: true }); driver.service = async () => {}; let changed = false;
+  driver.admin = async () => { if (!changed) { changed = true; f.plane.store.put('databaseUser', { ...before, passwordRef: nextRef, grants: [], state: 'pending', needsDisconnect: true }); } return ''; };
+  await driver.databaseUsers({ store: f.plane.store, job: { input: { engine: 'mysql' } }, log() {} });
+  const after = f.plane.store.get('databaseUser', id); assert.equal(after.passwordRef, nextRef); assert.deepEqual(after.grants, []); assert.equal(after.state, 'pending'); assert.deepEqual(after.appliedGrants, before.grants);
+ } finally { await f.close(); }
+});
+
+test('in-flight DNS publication preserves newer hosting choices and nameserver settings', async () => {
+ const f = await fixture(); try {
+  const zone = await f.request('POST', '/domains', { name: 'race.example.com', dnsMode: 'managed' });
+  await f.request('PUT', '/dns-settings', { ns1: 'ns1.race.example.com', ns2: 'ns2.race.example.com', ipv4: '95.211.164.33', ipv6: '' });
+  const driver = new HostDriver({ enabled: true, serverIP: '95.211.164.33', execute: async (command, args) => { if (args[0] === 'inspect') throw Object.assign(Error('missing fixture container'), { code: 'host_operation_failed' }); return ''; }, resolveSOA: async () => {
+   const text = await readFile(f.plane.store.directory + '/dns/' + zone.zone.id + '.zone', 'utf8'), serial = Number(/\bSOA\s+\S+\s+\S+\s+(\d+)/.exec(text)[1]);
+   f.plane.store.put('domainZone', { ...f.plane.store.get('domainZone', zone.zone.id), dnsMode: 'external' }); f.plane.store.put('setting', { ...f.plane.store.get('setting', 'dns'), nameservers: ['new1.example.com', 'new2.example.com'] }); return { serial };
+  } });
+  await driver.publishDNS({ store: f.plane.store, signal: new AbortController().signal, log() {} });
+  assert.equal(f.plane.store.get('domainZone', zone.zone.id).dnsMode, 'external'); assert.deepEqual(f.plane.store.get('setting', 'dns').nameservers, ['new1.example.com', 'new2.example.com']); assert.equal(f.plane.store.get('setting', 'dns').state, 'pending');
+ } finally { await f.close(); }
 });

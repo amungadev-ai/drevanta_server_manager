@@ -41,13 +41,13 @@ async function domainOperationsInternal(plane, actor, method, parts, input, cont
     if (method === 'PUT') {
       ensure(isIP(input.ipv4) === 4 && input.ipv4 === plane.options.serverIP, 'Use this VPS’s public IPv4 address for the local nameserver.');
       if (input.ipv6) ensure(isIP(input.ipv6) === 6 && input.ipv6 === plane.options.serverIPv6, 'Configure this VPS’s IPv6 address before using it for DNS.');
-      kernel.saveNameserverInfrastructure(state, input); plane.store.put('setting', { ...state.dnsInfrastructure, id: 'dns' }); save(plane, state);
+      kernel.saveNameserverInfrastructure(state, input); plane.store.put('setting', { ...plane.store.get('setting', 'dns'), ...state.dnsInfrastructure, id: 'dns', state: 'pending' }); save(plane, state);
       return result(enqueue('dns.publish'), 202);
     }
   }
   if (collection === 'domains') {
     if (!id && method === 'GET') {
-      for (const app of state.apps.filter(app => app.hostname)) if (!state.domains.some(address => address.name === app.hostname)) syncApplicationDomain(plane, app, plane.store.get('release', app.activeReleaseId));
+      for (const app of state.apps.filter(app => app.hostname).sort((a, b) => Number(!!plane.store.get('release', b.activeReleaseId)?.url) - Number(!!plane.store.get('release', a.activeReleaseId)?.url))) if (!plane.store.list('domainAddress').some(address => address.name === app.hostname)) syncApplicationDomain(plane, app, plane.store.get('release', app.activeReleaseId));
       return result(domainState(plane));
     }
     if (!id && method === 'POST') {
