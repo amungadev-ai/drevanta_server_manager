@@ -59,7 +59,7 @@ class Updater:
         if installation.get('format')!=1 or installation.get('phase')!='installed':raise RuntimeError('Resume the unfinished installer before using update.')
         if not previous.is_relative_to(self.path('/opt/drevanta/releases')):raise RuntimeError('The selected release is outside the managed release directory.')
         if old_version==self.meta['version']:print('Drevanta '+old_version+' is already installed.');return
-        if old_version not in ['0.3.0','0.3.1','0.4.0','0.5.0']or self.meta['version']!='0.6.0':raise RuntimeError('This release supports updates from 0.3.0/0.3.1/0.4.0/0.5.0 to 0.6.0. Other migrations need a reviewed updater.')
+        if old_version not in ['0.3.0','0.3.1','0.4.0','0.5.0','0.6.0']or self.meta['version']!='0.7.0':raise RuntimeError('This release supports updates from 0.3.0/0.3.1/0.4.0/0.5.0/0.6.0 to 0.7.0. Other migrations need a reviewed updater.')
         self.check_idle();target=self.path('/opt/drevanta/releases')/(self.meta['version']+'-linux-x64')
         if target.exists():
             if(target/'release.json').read_bytes()!=(self.package/'release.json').read_bytes():raise RuntimeError('A different package already uses this version.')
@@ -81,11 +81,11 @@ class Updater:
                 destination=sqlite3.connect(backup/'control.sqlite');connection.backup(destination);destination.close();(backup/'control.sqlite').chmod(0o600)
             finally:connection.close();self.restore_sidecars(directory)
             shutil.copyfile(directory/'master.key',backup/'master.key');(backup/'master.key').chmod(0o600)
-            for name in ['/etc/drevanta/server.env','/etc/drevanta/agent.json','/etc/drevanta/install.json','/usr/local/libexec/drevanta/host-agent.py','/usr/local/libexec/drevanta/console_tls.py','/usr/local/libexec/drevanta/management.py','/usr/local/libexec/drevanta/ssh_host.py']:
+            for name in ['/etc/drevanta/server.env','/etc/drevanta/agent.json','/etc/drevanta/install.json','/usr/local/libexec/drevanta/host-agent.py','/usr/local/libexec/drevanta/console_tls.py','/usr/local/libexec/drevanta/management.py','/usr/local/libexec/drevanta/ssh_host.py','/usr/local/libexec/drevanta/mail_tls.py']:
                 path=self.path(name)
                 if path.exists():
                     snapshot=backup/name.lstrip('/');snapshot.parent.mkdir(parents=True,mode=0o700,exist_ok=True);shutil.copyfile(path,snapshot);snapshot.chmod(0o600);saved.append((path,snapshot,path.stat().st_mode&0o777))
-            for name in ['host-agent.py','console_tls.py','ssh_host.py']:shutil.copyfile(target/'server'/name,self.path('/usr/local/libexec/drevanta')/name)
+            for name in ['host-agent.py','console_tls.py','ssh_host.py','mail_tls.py']:shutil.copyfile(target/'server'/name,self.path('/usr/local/libexec/drevanta')/name)
             shutil.copyfile(target/'deploy/management.py',self.path('/usr/local/libexec/drevanta/management.py'))
             atomic(self.path('/usr/local/bin/drevanta-client'),'#!/usr/bin/env bash\nexec /opt/drevanta/current/runtime/bin/node /opt/drevanta/current/server/cli.mjs "$@"\n',0o755)
             link=current.with_name('current.next');link.unlink(missing_ok=True);link.symlink_to(target);os.replace(link,current)

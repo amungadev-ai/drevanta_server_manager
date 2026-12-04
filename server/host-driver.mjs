@@ -6,6 +6,7 @@ import { mkdir, writeFile, readFile, lstat, rename, chmod, realpath, unlink } fr
 import { join, resolve } from 'node:path';
 import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import { databaseOwnerRole } from './databases.mjs';
+import { mailReconcile, mailClient } from './mail-host.mjs';
 import { publishDNS } from './dns-host.mjs';
 import { provisionDatabase, databaseUsers, databaseNetwork, databaseTool } from './database-host.mjs';
 import { ensure, Problem, digest, externalHost } from './security.mjs';
@@ -30,6 +31,8 @@ const wait = signal => new Promise((resolvePromise, reject) => { const timer = s
 export class HostDriver {
   constructor(options = {}) { this.options = options; this.enabled = options.enabled === true; this.run = options.execute || execute; this.connect = options.createConnection || createConnection; }
   requireHost() { ensure(this.enabled, 'Host execution is disabled. Enable the local worker after completing the VPS preflight.', 503, 'host_not_configured'); }
+  async mailReconcile(context) { return mailReconcile.call(this, context); }
+  async mailClient(context) { return mailClient.call(this, context); }
   async docker(args, context, extra = {}) { this.requireHost(); try { return await this.run('docker', args, { signal: context.signal, log: context.log, ...extra }); } catch (error) { if (error.code === 'ENOENT') throw new Problem(503, 'Docker is not installed or available to this worker.', 'host_not_configured'); throw error; } }
   async network(context) { try { await this.docker(['network', 'inspect', 'drevanta-private'], context, { log: () => {} }); } catch { await this.docker(['network', 'create', '--label', 'drevanta.managed=true', 'drevanta-private'], context); } }
   async deploy(context) {

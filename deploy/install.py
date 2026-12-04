@@ -149,7 +149,7 @@ class Installer:
         current=self.path('/opt/drevanta/current');next_link=current.with_name('current.next');next_link.unlink(missing_ok=True);next_link.symlink_to(target);os.replace(next_link,current)
         self.step('Checking the bundled application runtime',lambda:self.command([str(current/'runtime/bin/node'),'-e','if(Number(process.versions.node.split(".")[0])<24)process.exit(1);require("node:sqlite")']))
         library=self.path('/usr/local/libexec/drevanta');library.mkdir(mode=0o755,parents=True,exist_ok=True);library.chmod(0o755);library.parent.chmod(0o755)
-        for name in ['host-agent.py','console_tls.py','ssh_host.py']:shutil.copyfile(current/'server'/name,library/name);(library/name).chmod(0o644)
+        for name in ['host-agent.py','console_tls.py','ssh_host.py','mail_tls.py']:shutil.copyfile(current/'server'/name,library/name);(library/name).chmod(0o644)
         shutil.copyfile(current/'deploy/management.py',library/'management.py');(library/'management.py').chmod(0o644)
         atomic(self.path('/usr/local/bin/drevanta'),'#!/usr/bin/env bash\nexec /usr/bin/python3 /usr/local/libexec/drevanta/management.py "$@"\n',0o755)
         atomic(self.path('/usr/local/bin/drevanta-client'),'#!/usr/bin/env bash\nexec /opt/drevanta/current/runtime/bin/node /opt/drevanta/current/server/cli.mjs "$@"\n',0o755)

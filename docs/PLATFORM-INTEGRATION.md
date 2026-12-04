@@ -37,12 +37,12 @@ The application backend owns its end-user login, roles, database schema and docu
 | Applications: deployments | Exact source/revision jobs, health check and optional hostname publication | Full rollout strategies, preview environments, traffic splitting and a reviewed rollback UI |
 | Applications: logs | Redacted operation/build/readiness output | Continuous container log streaming, search/retention and metrics |
 | Applications: environment | Encrypted runtime values; public build variables kept separately | Build secret mounts and third-party secret vault adapters |
-| Applications: domains | One configured serving hostname can be published through the restricted local proxy/TLS adapter | General DNS ownership workflow, aliases, multiple hostnames and automatic route migration |
+| Applications: domains | Primary hostname, aliases/redirects, owned Nginx/TLS publication and actual DNS checks | Public VPS acceptance, branch-isolated preview environments and automatic preview-domain configuration |
 | File Manager: projects | Original folder/upload/extract/deploy controls, saved private server ZIPs that survive refresh, actual source editing and immutable deployment snapshots | Broader file operations, quotas, trash restoration/retention UI, large streamed transfers and project-specific SSH accounts |
 | File Manager: stored files | Private buckets, typed uploads, quarantine/scans, authorized reads, expiring/revocable grants, backend credential rotation/revocation | Lifecycle policies, off-site object replication, total-storage quotas and content-specific processing |
-| Databases | Private managed MySQL/PostgreSQL, generated application accounts, binding, backup, guarded SQL import and explicit external connection testing | General user/permission editing, safe remote-public-access rules, GUI clients, automated restore and scheduled restore drills |
-| Domains & DNS | Original compact rows, address grid/list, DNS records, nameservers and management flows preserved | Authoritative DNS daemon/API, registrar delegation checks, external-record verification and unified domain-resource binding |
-| Email / mailbox / delivery-dependent services | Original per-mailbox mail actions and setup kept in prototype sections | Mail transport/store, mailbox credentials, queue/delivery worker, DNS authentication and deliverability checks |
+| Databases | Private MySQL/PostgreSQL, users/grants/rotation, application bindings, guarded SQL transfers, optional phpMyAdmin/pgAdmin and SSH tunnels | Direct public database TLS/IP rules, complete automated restore and production restore drills |
+| Domains & DNS | Preserved compact views with managed CoreDNS publication, external-provider instructions, delegation/address checks and application routing | Public registrar/provider acceptance, independent DNS redundancy and external-provider API automation |
+| Email / mailbox / delivery-dependent services | Optional Postfix/Dovecot/Rspamd, mailbox/alias jobs, native Mail, encrypted credentials, reviewed DNS and protected application SMTP bindings | Public inbound/outbound acceptance, provider PTR/ports/reputation, actual external relay verification, complete mail migration/backup and customer webmail accounts |
 | Cron jobs | Original schedule/setup preserved | Typed scheduler runner, permissions, timezones, overlap policy and execution history |
 | Deployments | Durable live operation history, inspect/cancel, redacted output, observed outcomes | Multi-worker leases, resource-level parallelism and long-term history pruning |
 | Services / one-click applications | Original optional-service previews | Reviewed WordPress/n8n/etc. recipes, resource budgets, updates and persistence/backup policies |
@@ -113,13 +113,13 @@ Media is private by default, scanned before reads and not mounted into app code 
 
 | Feature | Prerequisite |
 | --- | --- |
-| Console through server address | Working SSH tunnel to loopback; no custom hostname required |
+| Console through server address | Installer-provisioned verified IP HTTPS; localhost SSH tunnel remains an optional access path |
 | Remote browser/API | Verified HTTPS address and exact allowed browser origin |
 | GitHub callbacks/webhooks | Reachable HTTPS control address, owner-approved GitHub App and selected installation |
 | Public app | Runtime/image, healthy app port/path, DNS pointing to VPS, owned Nginx route and verified TLS |
 | Database-dependent app | Ready database, tested client configuration, schema/migration and project binding |
 | Private uploads | Backend user authorization, bucket binding, reachable control HTTPS and healthy scanner |
-| Email-dependent services | Operational mail transport, identity/domain DNS and verified sending configuration; future adapter |
+| Email-dependent services | Ready mailbox/project binding, actual application SMTP code, TLS, appropriate identity/domain DNS and separate delivery verification |
 | One-click application | Reviewed deployment recipe, persistent volume plan, resource budget and update/backup ownership |
 | AI action | Protected provider key/model, explicit project policy and ordinary action scope |
 | Backup recovery | Original encryption key, consistent metadata/resource backup and tested restore procedure |
@@ -128,4 +128,4 @@ Media is private by default, scanned before reads and not mounted into app code 
 
 `npm run control:test` exercises actual local HTTP/auth/SQLite/filesystem behavior with test adapters for privileged operations. `npm run check:platform-ui` runs the preserved console and new connected layer against that API in jsdom. Python adapter tests validate the proxy request/configuration and rollback contract. Original parity/domain/console checks continue to cover the preserved product.
 
-These checks are not evidence of a live Docker build, reachable VPS, delivered email, authoritative DNS response, installed SSH account, real ClamAV scan, issued certificate or restored production database. Use the [setup and recovery guide](../public/platform-setup.md) for VPS acceptance and the [agent guide](../public/platform-api.md) for client integration. No existing prototype interaction should be silently relabeled as a completed infrastructure operation.
+Dedicated isolated CI also executes real application builds, database/admin-tool/DNS services, SSH authentication and local mail delivery; see IMPLEMENTATION-CHECKLIST.md and EMAIL-WORKFLOW.md for the exact assertions. None establishes target-VPS reachability, public certificate issuance, external mail deliverability, a real ClamAV scan or restored production customer data. Use the [setup and recovery guide](../public/platform-setup.md) for VPS acceptance and the [agent guide](../public/platform-api.md) for client integration. No existing prototype interaction should be silently relabeled as a completed infrastructure operation.

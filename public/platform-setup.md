@@ -132,7 +132,7 @@ Interrupted running jobs become recovery_required after restart; they are not si
 
 ## Current boundaries
 
-Mail/delivery services, monitoring, Cron, general firewall controls, full platform backups/restore, fleet management and the one-click catalog retain their prototype flows. Database and domain service wiring is described below. A banner identifies those sections in connected mode. Installed first-run claim/account/MFA/address setup and the Infrastructure authenticator panel use real server records. App-hostname TLS publishing is implemented independently of a general authoritative DNS service. Mail remains a dependency before email-based services can become operational.
+Monitoring history, Cron, general firewall controls, full platform backups/restore, fleet management and the one-click catalog retain their prototype flows. Database/domain wiring is described below, and optional Email is connected in 0.7.0. Installed first-run claim/account/MFA/address setup and the Infrastructure authenticator panel use real server records. Mailboxes and application SMTP bindings are managed from the existing domain Email tab; delivery-dependent services require a ready mailbox and actual application email logic.
 
 Browser rendering/native dialog/focus/file-picker verification is separate from DOM tests. Live VPS acceptance must still cover Docker images, OS packages, HTTPS/renewals, database import+restore, scanner signatures, user-level media authorization, SSH permissions and rollback/restart recovery. No successful live deployment should be inferred from local tests alone.
 
@@ -175,3 +175,9 @@ Domains & DNS preserves its existing tabs/forms. Leave DNS with an external prov
 Application addresses publish through the owned HTTPS adapter. The native application pages/cards and successful deployment dialog can open a verified public URL in another tab. Preview embeds the same live release on its separate origin; applications may block framing. No automatic wildcard or per-branch preview domain is invented. Without a connected public hostname, a release remains private.
 
 Read the full [implementation and verification checklist](/implementation-checklist.md). Target-VPS tests and browser visual acceptance remain pending until executed on the installation.
+
+## Optional Email in 0.7.0
+
+Use **Domains & DNS → your domain → Email → Configure**. Set a dedicated mail hostname, point its A record to the VPS, and create a project mailbox to activate optional Postfix/Dovecot/Rspamd hosting. Review the proposed MX/SPF/DKIM/DMARC records; existing DNS records are preserved. Configure PTR through your VPS provider and verify provider access on mail ports. Use **Manage mailbox → Connect application**, then redeploy to provide protected SMTP settings. Each mailbox opens the preserved native Mail client in its own tab using the administrator session.
+
+Read [Email setup, workflow and verification limits](/email-workflow.md). Isolated CI verifies actual local SMTP/IMAP operation and application authentication. It does not establish public inbound/outbound delivery, provider DNS/PTR, public mail certificates or external relay delivery on your VPS. SMTP acceptance alone is not inbox delivery.
