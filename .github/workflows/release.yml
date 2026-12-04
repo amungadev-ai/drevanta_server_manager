@@ -6,7 +6,9 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: drevanta-release-${{ github.ref }}
+  # Each revision uses an isolated worker; a stalled older check must not block a fix.
+  # The publication step separately verifies that this is still the latest source.
+  group: drevanta-release-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: false
 jobs:
   release:
