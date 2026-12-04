@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { ensure, owner } from './security.mjs';
 
 export const MAIL_LIMITS = Object.freeze({ attachmentBytes: 10 * 1024 * 1024, textBytes: 1024 * 1024, recipients: 50 });
+export const bindingVariableKeys = binding => binding.kind === 'mailbox' ? ['_HOST', '_PORT', '_SECURE', '_USER', '_PASSWORD', '_CONFIG'].map(suffix => binding.variable + suffix) : [binding.variable, binding.variable + '_CONFIG', binding.variable + '_URL'];
 export function mailHostname(value) { ensure(typeof value === 'string' && value.length <= 253 && /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(value), 'Use a complete lowercase mail hostname, such as mail.example.com.'); return value; }
 export function mailAddress(value, catchall = false) { ensure(typeof value === 'string' && value.length <= 254, 'Use a complete email address.'); const [local, domain, extra] = value.toLowerCase().split('@'); ensure(extra === undefined && typeof domain === 'string' && (local === '' && catchall || /^[a-z0-9][a-z0-9._+-]{0,63}$/.test(local)) && !/[.]$|[.][.]/.test(local), 'Use a mailbox name with letters, numbers, dots, underscores, plus or hyphen.'); mailHostname(domain); return local + '@' + domain; }
 const safeMailbox = ({ passwordRef, appliedPasswordRef, hashRef, ...value }) => value;
@@ -128,6 +129,8 @@ export async function mailOperations(plane, actor, method, parts, input, context
     if (action === 'binding' && method === 'POST') {
       mailboxFor(plane, id, true); const app = plane.resource(actor, 'application', input.appId, 'apps:write'); ensure(app.projectId === mailbox.projectId, 'Choose an application in this mailbox’s project.');
       const prefix = input.prefix || 'SMTP'; ensure(/^[A-Z][A-Z0-9_]{0,40}$/.test(prefix), 'Use an uppercase SMTP variable prefix.');
+      const keys = bindingVariableKeys({ kind: 'mailbox', variable: prefix });
+      ensure(!app.env.some(entry => keys.includes(entry.key)) && !app.bindings.some(binding => !(binding.kind === 'mailbox' && binding.variable === prefix) && bindingVariableKeys(binding).some(key => keys.includes(key))), 'Remove colliding environment values or choose a different SMTP prefix before binding.', 409);
       plane.store.put('application', { ...app, bindings: [...app.bindings.filter(item => item.variable !== prefix), { kind: 'mailbox', resourceId: id, variable: prefix }], configRevision: app.configRevision + 1 }); plane.store.audit(actor, 'mailbox.bind', app.id); return result({ bound: true, redeployRequired: true });
     }
     if (action === 'credentials' && method === 'POST') { const config = mailEnvironment(plane, mailbox); plane.store.audit(actor, 'mailbox.credentials', id); return result({ host: config.host, smtpPort: 465, submissionPort: 587, imapPort: 993, username: mailbox.address, password: config.auth.pass, tls: true }); }

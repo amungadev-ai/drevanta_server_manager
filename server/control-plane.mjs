@@ -13,7 +13,7 @@ import { overview } from './overview.mjs';
 import { domainOperations, checkDomain, publishAddress, removeAddress, syncApplicationDomain } from './domains.mjs';
 import { databaseOperations, initialUser, assignInitial, migrateDatabaseUsers, permission } from './databases.mjs';
 import { fileArchives, archiveBytes } from './file-archives.mjs';
-import { mailOperations, mailEnvironment } from './mail.mjs';
+import { mailOperations, mailEnvironment, bindingVariableKeys } from './mail.mjs';
 
 const now = () => new Date().toISOString();
 const terminal = new Set(['succeeded', 'failed', 'canceled', 'blocked', 'recovery_required']);
@@ -302,7 +302,7 @@ export class ControlPlane {
       if (action === 'environment' && method === 'PUT') {
         ensure(input.expectedRevision === app.configRevision, 'Refresh the application before changing its environment.', 409);
         envName(input.key); ensure(!['DREVANTA_MASTER_KEY', 'DREVANTA_OWNER_PASSWORD'].includes(input.key), 'That variable is reserved.');
-        ensure(!app.bindings.some(binding => [binding.variable, binding.variable + '_CONFIG', binding.variable + '_URL'].includes(input.key)), 'This variable is supplied by a resource binding. Choose a different name.', 409);
+        ensure(!app.bindings.some(binding => bindingVariableKeys(binding).includes(input.key)), 'This variable is supplied by a resource binding. Choose a different name.', 409);
         const existing = app.env.find(entry => entry.key === input.key); const env = app.env.filter(entry => entry.key !== input.key);
         if (!input.remove) { ensure(typeof input.value === 'string' && input.value.length <= 16000, 'Enter a value of at most 16,000 characters.'); env.push({ key: input.key, secretRef: this.store.secret(input.value) }); }
         const updated = this.store.put('application', { ...app, env, configRevision: app.configRevision + 1 }); this.store.audit(actor, 'application.environment', id); return result(this.safeApplication(updated));
@@ -311,6 +311,7 @@ export class ControlPlane {
         ensure(['database', 'bucket'].includes(input.kind), 'Choose a database or private storage resource.');
         const dependency = this.resource(actor, input.kind, input.resourceId, input.kind === 'database' ? 'databases:read' : 'storage:read'); ensure(dependency.projectId === app.projectId, 'Resources must belong to the same project.', 403);
         const variable = input.variable || (input.kind === 'database' ? 'DATABASE_URL' : 'DREVANTA_MEDIA_TOKEN'); envName(variable);
+        ensure(!app.bindings.some(binding => binding.kind === 'mailbox' && bindingVariableKeys(binding).some(key => [variable, variable + '_CONFIG', variable + '_URL'].includes(key))), 'Choose a variable that does not collide with the mailbox SMTP binding.', 409);
         ensure(!app.env.some(entry => [variable, variable + '_CONFIG', variable + '_URL'].includes(entry.key)), 'Remove colliding manual environment values before binding this variable.', 409);
         const old = app.bindings.find(item => item.variable === variable);
         if (old?.kind === input.kind && old.resourceId === dependency.id && input.rotate !== true) return result(this.safeApplication(app));

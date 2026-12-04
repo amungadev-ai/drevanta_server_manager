@@ -36,6 +36,7 @@ test('mailbox bindings share a project, protect credentials, and block stale pas
     const box = await mailbox(f), app = await f.request('POST', '/applications', { projectId: f.project.id, name: 'School API' });
     await assert.rejects(f.request('POST', `/email/mailboxes/${box.id}/binding`, { appId: app.id }), /Wait/); ready(f, box.id);
     await f.request('POST', `/email/mailboxes/${box.id}/binding`, { appId: app.id }); const bound = f.plane.store.get('application', app.id), env = f.plane.environment(bound); assert.equal(env.SMTP_HOST, 'mail.school.test'); assert.equal(env.SMTP_PORT, '465'); assert.equal(JSON.parse(env.SMTP_CONFIG).auth.pass, 'Mailbox-private-password-123');
+    await assert.rejects(f.request('PUT', `/applications/${app.id}/environment`, { expectedRevision: bound.configRevision, key: 'SMTP_PASSWORD', value: 'Conflicting-manual-value' }), /resource binding/);
     const connection = await f.request('POST', `/email/mailboxes/${box.id}/credentials`); assert.equal(connection.password, env.SMTP_PASSWORD); assert.ok(!JSON.stringify(f.plane.store.list('request')).includes(connection.password));
     await f.request('PUT', `/email/mailboxes/${box.id}`, { password: 'Rotated-mail-password-1234' }); assert.ok(f.plane.store.get('application', app.id).configRevision > bound.configRevision); assert.throws(() => f.plane.environment(f.plane.store.get('application', app.id)), /not ready/);
     ready(f, box.id); assert.equal(f.plane.environment(f.plane.store.get('application', app.id)).SMTP_PASSWORD, 'Rotated-mail-password-1234');
