@@ -23,12 +23,18 @@ export class Telemetry {
     });
   }
   alertsFrom(samples) {
+    /* Alerts reflect the latest sample only and are reconciled against live
+     * applications, so a container that exited once and was later removed (or
+     * whose application was deleted) cannot linger as a ghost for 24 hours. */
+    const latest = samples.at(-1);
+    if (!latest) return [];
+    const liveApps = new Set(this.plane.store.list('application').map(item => item.id));
     const alerts = new Map();
-    for (const sample of samples) for (const container of sample.containers || []) {
-      if (container.oomKilled) alerts.set(container.name, { type: 'oom', container: container.name, appId: container.appId, at: sample.at, detail: `The container exited with signal ${container.exitCode} because it exceeded its memory limit.` });
-      else if (!container.running && container.exitCode !== 0) alerts.set(container.name, { type: 'exited', container: container.name, appId: container.appId, at: sample.at, detail: `The container stopped unexpectedly with exit code ${container.exitCode}.` });
+    for (const container of latest.containers || []) {
+      if (container.oomKilled) alerts.set(container.name, { type: 'oom', container: container.name, appId: container.appId, at: latest.at, detail: `The container exited with signal ${container.exitCode} because it exceeded its memory limit.` });
+      else if (!container.running && container.exitCode !== 0) alerts.set(container.name, { type: 'exited', container: container.name, appId: container.appId, at: latest.at, detail: `The container stopped unexpectedly with exit code ${container.exitCode}.` });
     }
-    return [...alerts.values()];
+    return [...alerts.values()].filter(alert => !alert.appId || liveApps.has(alert.appId));
   }
   async collect(force = false) {
     const plane = this.plane;
