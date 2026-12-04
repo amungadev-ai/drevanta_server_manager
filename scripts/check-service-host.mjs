@@ -90,7 +90,20 @@ try {
     assert.equal(authenticated.window.document.querySelector(engine === 'mysql' ? 'input[name="pma_username"]' : 'input[name="email"]'), null, 'Admin tool must not return the login form');
     assert.ok(!(engine === 'mysql' ? /Access denied for user|Cannot log in to the MySQL server/.test(body) : /Invalid email|Invalid password|renderSecurityPage\(['"]login_user/.test(body))); authenticated.window.close();
     if (engine === 'postgres') { const browser = await toolRequest('/tools/postgres/browser/'); assert.equal(browser.status, 200, 'Authenticated pgAdmin browser'); await browser.body?.cancel(); }
-    const asset = [...dom.window.document.querySelectorAll('script[src],link[href]')].map(node => node.getAttribute('src') || node.getAttribute('href')).find(value => value && !/^https?:\/\//.test(value)); if (asset) { const assetURL = new URL(asset, 'https://panel.example.com' + path), result = await toolRequest(assetURL.pathname + assetURL.search); assert.equal(result.status, 200, 'Proxied admin tool asset'); let bytes = 0; for await (const chunk of result.body) bytes += chunk.length; assert.ok(bytes > 0, 'Admin tool asset is fully readable'); }
+    const assets = ['link[rel*="icon"][href]', 'link[rel="stylesheet"][href]', 'script[src]'].map(selector => [...dom.window.document.querySelectorAll(selector)].map(node => new URL(node.getAttribute('src') || node.getAttribute('href'), 'https://panel.example.com' + path)).find(url => url.origin === 'https://panel.example.com')).filter(Boolean);
+    assert.ok(assets.length >= 2, 'Admin tool exposes local scripts and styles');
+    for (const assetURL of assets) {
+      let address = assetURL, result;
+      for (let redirects = 0; redirects < 6; redirects++) {
+        assert.ok(address.pathname.startsWith('/tools/' + engine + '/'), 'Asset stays inside its tool gateway');
+        result = await toolRequest(address.pathname + address.search);
+        if (result.status < 300 || result.status >= 400) break;
+        address = new URL(result.headers.get('location'), address); assert.equal(address.origin, 'https://panel.example.com'); await result.body?.cancel();
+      }
+      assert.equal(result.status, 200, 'Proxied admin tool asset ' + assetURL.pathname);
+      assert.ok(!/text\/html/i.test(result.headers.get('content-type') || ''), 'Asset must not redirect back to a login page');
+      let bytes = 0; for await (const chunk of result.body) bytes += chunk.length; assert.ok(bytes > 0, 'Admin tool asset is fully readable');
+    }
     dom.window.close(); record(engine + ': actual admin-tool container, owner gateway, authenticated login page and assets');
   }
   const zone = await request('POST', '/domains', { name: 'school.test', dnsMode: 'managed' });
