@@ -15,14 +15,15 @@ export async function databaseToolHTTP(plane, request, response, options, url) {
   const headers = {};
   for (const [key, value] of Object.entries(request.headers)) {
     const normalized = key.toLowerCase().replaceAll('_', '-');
-    if (['authorization', 'cookie', 'connection', 'proxy-connection', 'forwarded', 'host'].includes(normalized) || /^(?:x-forwarded-|x-script-name|x-pgadmin-|remote-user|x-remote-user|x-real-ip)/.test(normalized)) continue;
+    if (['authorization', 'cookie', 'connection', 'proxy-connection', 'forwarded', 'host', 'x-scheme'].includes(normalized) || /^(?:x-forwarded-|x-script-name|x-pgadmin-|remote-user|x-remote-user|x-real-ip)/.test(normalized)) continue;
     headers[key] = value;
   }
   const origin = new URL(options.publicURL || plane.options.publicURL);
-  headers.host = origin.host; headers['x-forwarded-proto'] = origin.protocol.slice(0, -1); headers['x-forwarded-host'] = origin.host; headers['x-script-name'] = prefix; headers['x-forwarded-prefix'] = prefix;
+  headers.host = origin.host; headers['x-forwarded-proto'] = origin.protocol.slice(0, -1); headers['x-forwarded-host'] = origin.host; headers['x-script-name'] = prefix; headers['x-forwarded-prefix'] = prefix; headers['x-scheme'] = origin.protocol.slice(0, -1);
   headers.cookie = (request.headers.cookie || '').split(';').filter(value => !/^\s*(?:__Host-)?drevanta[_-]/i.test(value)).join(';');
   await new Promise((resolve, reject) => {
-    const upstream = httpRequest({ host: '127.0.0.1', port: tool.port, method: request.method, path: match[2] + url.search, headers, timeout: 120000 }, incoming => {
+    // Gunicorn validates SCRIPT_NAME against the incoming path before pgAdmin runs.
+    const upstream = httpRequest({ host: '127.0.0.1', port: tool.port, method: request.method, path: (match[1] === 'postgres' ? url.pathname : match[2]) + url.search, headers, timeout: 120000 }, incoming => {
       try {
       const output = {};
       for (const [key, value] of Object.entries(incoming.headers)) if (!['connection', 'transfer-encoding', 'set-cookie', 'location', 'cache-control', 'x-frame-options', 'referrer-policy'].includes(key)) output[key] = value;
@@ -33,7 +34,7 @@ export async function databaseToolHTTP(plane, request, response, options, url) {
       if (incoming.headers.location) {
         const location = new URL(incoming.headers.location, origin);
         ensure(['http:', 'https:'].includes(location.protocol), 'The administration tool returned an invalid redirect.', 502);
-        output.Location = origin.origin + (location.pathname.startsWith(prefix + '/') ? location.pathname : prefix + (location.pathname.startsWith('/') ? '' : '/') + location.pathname) + location.search + location.hash;
+        output.Location = origin.origin + (location.pathname === prefix ? prefix + '/' : location.pathname.startsWith(prefix + '/') ? location.pathname : prefix + (location.pathname.startsWith('/') ? '' : '/') + location.pathname) + location.search + location.hash;
       }
       output['Cache-Control'] = 'no-store'; output['X-Frame-Options'] = 'SAMEORIGIN'; output['Referrer-Policy'] = 'no-referrer';
       response.writeHead(incoming.statusCode, output); pipeline(incoming, response).then(resolve, reject);

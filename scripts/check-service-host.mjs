@@ -17,7 +17,11 @@ const driver = new HostDriver({ execute: async (command, args, options) => { try
 await plane.initialize('owner', 'Isolated-host-password-123'); const login = await plane.login('owner', 'Isolated-host-password-123'), actor = authenticate(plane.store, login.token); let sequence = 0;
 const request = async (method, path, body = {}, extra = {}) => (await plane.handle(actor, method, path, body, { idempotencyKey: 'host-service:' + ++sequence, ...extra })).body;
 const server = createControlServer(plane, { publicURL: 'https://panel.example.com' }); await new Promise(resolve => server.listen(0, '127.0.0.1', resolve)); const origin = 'http://127.0.0.1:' + server.address().port;
-async function finish(job) { while (['queued', 'running'].includes(plane.store.get('operation', job.id).state)) await plane.runNext(); const result = plane.store.get('operation', job.id); assert.equal(result.state, 'succeeded', JSON.stringify({ type: result.type, error: result.error, logs: result.logs.slice(-8) })); return result; }
+async function finish(job) {
+  while (['queued', 'running'].includes(plane.store.get('operation', job.id).state)) await plane.runNext(); const result = plane.store.get('operation', job.id);
+  if (result.state !== 'succeeded') for (const name of names) { try { const output = await execute('docker', ['logs', '--tail', '35', name], { log() {} }); console.error('Isolated container diagnostic (' + name + '): ' + plane.store.redact(output)); } catch {} }
+  assert.equal(result.state, 'succeeded', JSON.stringify({ type: result.type, error: result.error, logs: result.logs.slice(-8) })); return result;
+}
 const dbPassword = 'Host-test-private-password-123', rotatedPassword = 'Host-test-rotated-password-456';
 async function sql(engine, username, password, database, query) {
   const client = ['run', '--rm', '--label', 'drevanta.test-client=' + namespace, '--network', 'drevanta-private'];
@@ -60,10 +64,14 @@ try {
     const fields = new URLSearchParams(); for (const input of form.querySelectorAll('input[name]')) fields.set(input.name, input.value);
     if (engine === 'mysql') { fields.set('pma_username', primary.username); fields.set('pma_password', dbPassword); } else { fields.set('email', access.email); fields.set('password', access.password); }
     const action = new URL(form.getAttribute('action') || path, 'https://panel.example.com' + path); assert.ok(action.pathname.startsWith('/tools/' + engine + '/'));
-    const signed = await toolRequest(action.pathname + action.search, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Referer: 'https://panel.example.com' + path }, body: fields }); const body = await signed.text(); assert.ok(signed.status >= 200 && signed.status < 400, body.slice(0, 1000));
-    if (signed.status === 200) assert.ok(!(engine === 'mysql' ? /Access denied for user|Cannot log in to the MySQL server/.test(body) : /Invalid email|Invalid password/.test(body)));
+    let signed = await toolRequest(action.pathname + action.search, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Referer: 'https://panel.example.com' + path }, body: fields }), signedPath = action.pathname + action.search;
+    for (let redirects = 0; redirects < 6 && signed.status >= 300 && signed.status < 400; redirects++) { const destination = new URL(signed.headers.get('location'), 'https://panel.example.com' + signedPath); assert.ok(destination.pathname.startsWith('/tools/' + engine + '/')); signedPath = destination.pathname + destination.search; await signed.body?.cancel(); signed = await toolRequest(signedPath); }
+    assert.equal(signed.status, 200, 'Admin tool login must reach an authenticated page'); const body = await signed.text(), authenticated = new JSDOM(body);
+    assert.equal(authenticated.window.document.querySelector(engine === 'mysql' ? 'input[name="pma_username"]' : 'input[name="email"]'), null, 'Admin tool must not return the login form');
+    assert.ok(!(engine === 'mysql' ? /Access denied for user|Cannot log in to the MySQL server/.test(body) : /Invalid email|Invalid password/.test(body))); authenticated.window.close();
+    if (engine === 'postgres') { const browser = await toolRequest('/tools/postgres/browser/'); assert.equal(browser.status, 200, 'Authenticated pgAdmin browser'); await browser.body?.cancel(); }
     const asset = [...dom.window.document.querySelectorAll('script[src],link[href]')].map(node => node.getAttribute('src') || node.getAttribute('href')).find(value => value && !/^https?:\/\//.test(value)); if (asset) { const assetURL = new URL(asset, 'https://panel.example.com' + path); assert.equal((await toolRequest(assetURL.pathname + assetURL.search)).status, 200, 'Proxied admin tool asset'); }
-    dom.window.close(); record(engine + ': actual admin-tool container, owner gateway, login form submission and assets');
+    dom.window.close(); record(engine + ': actual admin-tool container, owner gateway, authenticated login page and assets');
   }
   const zone = await request('POST', '/domains', { name: 'school.test', dnsMode: 'managed' });
   await request('PUT', '/dns-settings', { ns1: 'ns1.school.test', ns2: 'ns2.school.test', ipv4: '127.0.0.1', ipv6: '' });

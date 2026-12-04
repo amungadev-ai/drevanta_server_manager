@@ -58,15 +58,19 @@ test('DNS zone files escape TXT bytes, include real SOA/NS/glue, and retain exte
   assert.ok(text.includes('IN SOA ns1.school.example.com.')); assert.ok(text.includes('ns1 3600 IN A 95.211.164.33')); assert.ok(text.includes('\\010')); assert.ok(text.includes('other-host 300 IN A 203.0.113.7')); assert.ok(!text.includes('\n; IN A'));
 });
 test('admin tool proxy requires owner authority, strips console secrets and confines cookies and redirects', async () => {
-  let seen;
-  const upstream = createServer((request, response) => { seen = request.headers; response.setHeader('Set-Cookie', ['tool_session=abc; Path=/; HttpOnly', '__Host-drevanta_session=evil; Path=/; Secure']); response.writeHead(302, { Location: '/login' }); response.end(); }); await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  let seen, seenPath, redirect = '/login';
+  const upstream = createServer((request, response) => { seen = request.headers; seenPath = request.url; response.setHeader('Set-Cookie', ['tool_session=abc; Path=/; HttpOnly', '__Host-drevanta_session=evil; Path=/; Secure']); response.writeHead(302, { Location: redirect }); response.end(); }); await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
   const f = await fixture(); const server = createControlServer(f.plane, { publicURL: 'https://panel.example.com' }); await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   try {
     f.plane.store.put('databaseTool', { id: 'mysql', state: 'ready', port: upstream.address().port }); const url = 'http://127.0.0.1:' + server.address().port;
     const noAuth = await fetch(url + '/tools/mysql/', { redirect: 'manual' }); assert.equal(noAuth.status, 303); assert.ok(noAuth.headers.get('location').startsWith('/login/'));
-    const result = await fetch(url + '/tools/mysql/', { headers: { Authorization: 'Bearer ' + f.token, Cookie: '__Host-drevanta_session=private; tool_session=old', 'X-Script-Name': '/evil', 'X-Forwarded-User': 'attacker' }, redirect: 'manual' });
+    const result = await fetch(url + '/tools/mysql/', { headers: { Authorization: 'Bearer ' + f.token, Cookie: '__Host-drevanta_session=private; tool_session=old', 'X-Script-Name': '/evil', 'X-Forwarded-User': 'attacker', 'X-Scheme': 'http' }, redirect: 'manual' });
     assert.equal(result.status, 302); assert.equal(seen.authorization, undefined); assert.equal(seen.cookie, 'tool_session=old'); assert.equal(seen['x-forwarded-user'], undefined); assert.equal(seen['x-script-name'], '/tools/mysql');
+    assert.equal(seenPath, '/'); assert.equal(seen['x-scheme'], 'https');
     assert.equal(result.headers.getSetCookie().length, 1); assert.ok(result.headers.getSetCookie()[0].includes('Path=/tools/mysql/')); assert.equal(result.headers.get('location'), 'https://panel.example.com/tools/mysql/login');
+    f.plane.store.put('databaseTool', { id: 'postgres', state: 'ready', port: upstream.address().port }); redirect = '/tools/postgres';
+    const pg = await fetch(url + '/tools/postgres/browser/?test=1', { headers: { Authorization: 'Bearer ' + f.token }, redirect: 'manual' });
+    assert.equal(seenPath, '/tools/postgres/browser/?test=1'); assert.equal(seen['x-script-name'], '/tools/postgres'); assert.equal(pg.headers.get('location'), 'https://panel.example.com/tools/postgres/');
   } finally { await new Promise(resolve => server.close(resolve)); await new Promise(resolve => upstream.close(resolve)); await f.close(); }
 });
 test('SSH key operations are real queued jobs and private keys are rejected', async () => {

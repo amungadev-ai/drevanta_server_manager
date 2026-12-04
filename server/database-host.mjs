@@ -114,7 +114,8 @@ export async function databaseTool(context) {
   } else await this.docker(['start', container], context);
   const mapping = await this.docker(['port', container, '80/tcp'], context, { log: () => {} }), match = /^127\.0\.0\.1:(\d+)$/m.exec(mapping); ensure(match, 'The database tool did not bind to loopback.');
   const port = Number(match[1]); let ready = false;
-  for (let attempt = 0; attempt < 100; attempt++) { context.signal?.throwIfAborted(); try { const response = await fetch(`http://127.0.0.1:${port}/`, { redirect: 'manual', signal: AbortSignal.timeout(1500) }); await response.body?.cancel(); if (response.status >= 200 && response.status < 400) { ready = true; break; } } catch {} await sleep(); }
+  const prefix = '/tools/' + engine, healthPath = engine === 'postgres' ? prefix + '/' : '/';
+  for (let attempt = 0; attempt < 100; attempt++) { context.signal?.throwIfAborted(); try { const response = await fetch(`http://127.0.0.1:${port}${healthPath}`, { headers: { Host: new URL(rootURL).host, 'X-Script-Name': prefix, 'X-Scheme': new URL(rootURL).protocol.slice(0, -1) }, redirect: 'manual', signal: AbortSignal.timeout(1500) }); await response.body?.cancel(); if (response.status >= 200 && response.status < 400) { ready = true; break; } } catch {} await sleep(); }
   ensure(ready, 'The database administration tool did not pass its HTTP readiness check.', 502);
   store.put('databaseTool', { id: engine, state: 'ready', container, port, url: '/tools/' + engine + '/', ...(secretRef ? { secretRef, email } : {}), checkedAt: new Date().toISOString() });
   return { engine, url: '/tools/' + engine + '/', ready: true };
