@@ -267,7 +267,11 @@ def main():
         result = {'ok': False, 'code': 'smtp_rejected', 'error': 'SMTP rejected the message. No delivery success is claimed.'}
     except (OSError, smtplib.SMTPException):
         result = {'ok': False, 'code': 'mail_unavailable', 'error': 'The mail service did not complete the operation.'}
-    except (ValueError, KeyError, TypeError):
+    except ValueError as error:
+        # Deliberately report only our bounded, static validation messages.
+        safe = str(error)
+        result = {'ok': False, 'code': 'invalid_mail_request', 'error': safe if safe.startswith(('Invalid ', 'The folder changed.', 'The message ', 'The mailbox ', 'Message flags ', 'Message search ', 'This IMAP server ', 'Attachment ', 'Use at most ', 'A message ', 'Choose at least ')) and len(safe) < 240 else 'The mail request or message state is invalid. Refresh the mailbox and review the input.'}
+    except (KeyError, TypeError):
         result = {'ok': False, 'code': 'invalid_mail_request', 'error': 'The mail request or message state is invalid. Refresh the mailbox and review the input.'}
     print(json.dumps(result))
 
