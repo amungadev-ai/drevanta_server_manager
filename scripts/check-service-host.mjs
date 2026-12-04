@@ -8,6 +8,7 @@ import { ControlPlane } from '../server/control-plane.mjs';
 import { HostDriver, execute } from '../server/host-driver.mjs';
 import { createControlServer } from '../server/http.mjs';
 import { authenticate } from '../server/security.mjs';
+import { createZip } from '../server/archive.mjs';
 
 if (!process.env.CI) throw Error('Run host acceptance only on an isolated CI worker.');
 const names = ['drevanta-mysql', 'drevanta-postgres', 'drevanta-phpmyadmin', 'drevanta-pgadmin', 'drevanta-dns'];
@@ -54,6 +55,16 @@ try {
     const connection = await request('POST', `/databases/${db.id}/connection`, { userId: primary.id, method: 'ssh' }); assert.ok(connection.ssh.includes('127.0.0.1:' + service.tunnelPort));
     assert.equal((await sql(engine, primary.username, dbPassword, db.database, 'SELECT COUNT(*) FROM students;')).trim(), '2');
     record(engine + ': real create, reader/write/DDL restrictions, password rotation, revocation, dump+restore and loopback SSH endpoint');
+    let application = await request('POST', '/applications', { projectId: project.id, name: 'Bound ' + engine + ' application' });
+    application = await request('PATCH', '/applications/' + application.id, { expectedRevision: application.configRevision, startCommand: 'npm start', healthPath: '/health', nodeVersion: '24', source: { kind: 'zip' } });
+    await request('POST', `/databases/${db.id}/binding`, { appId: application.id, userId: primary.id }); application = plane.store.get('application', application.id);
+    const query = engine === 'mysql' ? `const connection = await (await import('mysql2/promise')).createConnection(process.env.DATABASE_URL); try { const [rows] = await connection.query('SELECT COUNT(*) AS count FROM students'); return Number(rows[0].count); } finally { await connection.end(); }` : `const { Client } = await import('pg'); const client = new Client({ connectionString: process.env.DATABASE_URL }); await client.connect(); try { return Number((await client.query('SELECT COUNT(*) AS count FROM students')).rows[0].count); } finally { await client.end(); }`;
+    const packageJSON = { name: 'bound-database-acceptance', private: true, version: '1.0.0', scripts: { start: 'node server.mjs' }, dependencies: engine === 'mysql' ? { mysql2: '3.26.0' } : { pg: '8.23.1' } };
+    const appCode = `import http from 'node:http'; async function count() { ${query} } http.createServer(async (request, response) => { try { const students = await count(); response.setHeader('Content-Type','application/json'); response.end(JSON.stringify({students})); } catch { response.statusCode=503; response.end('Database not ready'); } }).listen(Number(process.env.PORT),'0.0.0.0');`;
+    const archive = createZip([{ name: 'package.json', data: Buffer.from(JSON.stringify(packageJSON)) }, { name: 'server.mjs', data: Buffer.from(appCode) }]);
+    const source = await request('POST', `/applications/${application.id}/sources`, {}, { raw: archive }); const deployment = await request('POST', `/applications/${application.id}/deployments`, { expectedRevision: application.configRevision, sourceId: source.id }); await finish(deployment);
+    const release = plane.store.get('release', plane.store.get('application', application.id).activeReleaseId), appResponse = await fetch('http://127.0.0.1:' + release.privatePort + '/health'); assert.equal(appResponse.status, 200); assert.equal((await appResponse.json()).students, 2);
+    record(engine + ': deployed application connects through its bound DATABASE_URL and reads the actual database');
     const tool = await request('POST', '/database-tools/' + engine); await finish(tool); const access = await request('POST', `/database-tools/${engine}/access`);
     let cookies = new Map();
     async function toolRequest(path, options = {}) { const result = await fetch(origin + path, { ...options, headers: { ...options.headers, Origin: 'https://panel.example.com', Authorization: 'Bearer ' + login.token, Cookie: [...cookies].map(([key, value]) => key + '=' + value).join('; ') }, redirect: 'manual' }); for (const value of result.headers.getSetCookie()) { const item = value.split(';')[0], index = item.indexOf('='); cookies.set(item.slice(0, index), item.slice(index + 1)); } return result; }
@@ -86,7 +97,9 @@ try {
   record('authoritative DNS: real UDP and TCP SOA, A, NS, MX and multi-string TXT responses');
   console.log(JSON.stringify({ verifiedOn: 'isolated Linux CI host', evidence, notVerified: ['target VPS', 'registrar glue/delegation', 'public provider firewall', 'public CA issuance for application aliases'] }, null, 2));
 } finally {
-  await new Promise(resolve => server.close(resolve)); plane.close();
+  await new Promise(resolve => server.close(resolve));
+  for (const release of plane.store.list('release')) { try { await execute('docker', ['rm', '--force', release.container], { log() {} }); } catch {} try { await execute('docker', ['image', 'rm', release.image], { log() {} }); } catch {} }
+  plane.close();
   for (const name of names) try { await execute('docker', ['rm', '--force', name], { log() {} }); } catch {}
   const volumeNames = ['mysql-data', 'postgres-data', 'pgadmin-data'].map(value => 'drevanta-' + namespace + '-' + value);
   for (const name of volumeNames) try { await execute('docker', ['volume', 'rm', name], { log() {} }); } catch {}
