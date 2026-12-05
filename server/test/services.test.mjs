@@ -175,7 +175,8 @@ test('managed databases are deleted through a real host job; bound applications 
     await assert.rejects(f.request('DELETE', `/databases/${dbId}`), error => error.status === 409 && /Unlink/.test(error.message), 'a bound application blocks deletion');
     f.plane.store.put('application', { ...f.plane.store.get('application', app.id), bindings: [] });
     const dropped = [];
-    f.plane.driver = { async service() {}, async admin(engine, sql) { dropped.push(sql); }, async databaseDelete(context) { return databaseDelete.call(this, context); } };
+    // MySQL errors on REVOKE when the user has no db-scoped grant (no REVOKE IF EXISTS); deletion must stay non-fatal.
+    f.plane.driver = { async service() {}, async admin(engine, sql) { dropped.push(sql); if (sql.includes('REVOKE')) throw Error('There is no such grant defined for user'); }, async databaseDelete(context) { return databaseDelete.call(this, context); } };
     const job = await f.request('DELETE', `/databases/${dbId}`);
     assert.equal(job.type, 'database.delete'); assert.equal(job.state, 'queued');
     for (let i = 0; i < 3 && f.plane.store.get('operation', job.id).state === 'queued'; i++) await f.plane.runNext(); // the queued provision job from the create drains first

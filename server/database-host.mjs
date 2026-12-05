@@ -155,13 +155,15 @@ export async function databaseDelete(context) {
   await this.service(engine, context);
   const users = store.list('databaseUser').filter(user => user.engine === engine && (user.grants || []).some(grant => grant.databaseId === db.id));
   if (engine === 'mysql') {
-    // Revoke before dropping: privileges disappear with the database, but the statements must not hit a missing name.
-    for (const user of users) await this.admin(engine, `REVOKE ALL PRIVILEGES, GRANT OPTION ON \`${name(db.database)}\`.* FROM ${quoted(name(user.username))}@'%';`, context, false);
+    // Privileges disappear with the database; the explicit revoke only tightens
+    // the window while connections may still exist. MySQL has no REVOKE IF
+    // EXISTS — a user without that grant errors — so revocation is best effort.
+    for (const user of users) { try { await this.admin(engine, `REVOKE ALL PRIVILEGES, GRANT OPTION ON \`${name(db.database)}\`.* FROM ${quoted(name(user.username))}@'%';`, context, false); } catch (error) { context.log?.(`Revoking ${name(user.username)}'s privileges returned: ${error.message}`); } }
     if (db.userId) await this.admin(engine, `DROP USER IF EXISTS ${quoted(name(db.username))}@'%';`, context, false);
     await this.admin(engine, `DROP DATABASE IF EXISTS \`${name(db.database)}\`;`, context, false);
   } else {
     const role = databaseOwnerRole(db);
-    for (const user of users) await this.admin(engine, `REVOKE "${role}" FROM "${name(user.username)}";`, context, false);
+    for (const user of users) { try { await this.admin(engine, `REVOKE "${role}" FROM "${name(user.username)}";`, context, false); } catch (error) { context.log?.(`Revoking "${role}" from "${name(user.username)}" returned: ${error.message}`); } }
     await this.admin(engine, `DROP DATABASE IF EXISTS "${name(db.database)}" WITH (FORCE);`, context, false);
     try { await this.admin(engine, `DROP ROLE IF EXISTS "${role}";`, context, false); } catch (error) { if (db.userId || users.length) context.log?.(`The owning role "${role}" could not be dropped automatically: ${error.message}`); }
     if (db.userId) try { await this.admin(engine, `DROP ROLE IF EXISTS "${name(db.username)}";`, context, false); } catch (error) { context.log?.(`The database user "${name(db.username)}" could not be dropped automatically: ${error.message}`); }
