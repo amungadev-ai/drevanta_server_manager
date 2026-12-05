@@ -8,11 +8,21 @@ const name = value => { ensure(/^[a-z_][a-z0-9_]{0,47}$/.test(value), 'Invalid S
 const quoted = value => "'" + value.replaceAll("'", "''") + "'";
 const sleep = () => new Promise(resolve => setTimeout(resolve, 500));
 /* Loaded by the phpMyAdmin image from /etc/phpmyadmin/config.user.inc.php.
+ * The image's config.inc.php increments $i before including this file, so the
+ * setting must target every configured server rather than trusting the index.
  * The four system catalogs are MySQL internals — they stay reachable by
  * typing a name under Server > Databases, just out of the navigation. */
 const phpMyAdminConfig = `<?php
-$cfg['Servers'][$i]['hide_db'] = '^(information_schema|performance_schema|mysql|sys)$';
+foreach (array_keys($cfg['Servers']) as $i) {
+    $cfg['Servers'][$i]['hide_db'] = '^(information_schema|performance_schema|mysql|sys)$';
+}
 `;
+async function writePhpMyAdminConfig(store) {
+  const directory = join(store.directory, 'tool-secrets', 'mysql'); await mkdir(directory, { recursive: true, mode: 0o700 });
+  const file = join(directory, 'config.user.inc.php');
+  await writeFile(file, phpMyAdminConfig, { mode: 0o644 }); await chmod(file, 0o644); // the service umask can tighten writeFile's mode; the container reads this bind-mounted file
+  return file;
+}
 async function postgresSQL(db, sql, context) { return this.docker(['exec', '-i', '--user', 'postgres', 'drevanta-postgres', 'psql', '--no-psqlrc', '--username=postgres', '--dbname', name(db.database), '--set=ON_ERROR_STOP=1'], context, { input: sql, log: () => {} }); }
 export async function provisionDatabase(context) {
   const db = context.database; await this.service(db.engine, context); const identifier = name(db.database);
@@ -111,6 +121,7 @@ export async function databaseTool(context) {
     const mounts = await this.docker(['inspect', '--format', '{{json .Mounts}}', container], context, { log: () => {} }).catch(() => '[]');
     if (!environment.includes('PMA_USER=') || !mounts.includes('config.user.inc.php')) { await this.docker(['rm', '--force', container], context); found = false; }
   }
+  if (found && engine === 'mysql') await writePhpMyAdminConfig(store); // the existing container bind-mounts this file, so content and permission fixes apply live
   if (!found) {
     const rootPassword = store.reveal(store.get('engine', engine)?.passwordRef);
     const environment = engine === 'mysql'
@@ -118,9 +129,8 @@ export async function databaseTool(context) {
       : [];
     const mounts = [];
     if (engine === 'mysql') {
-      const directory = join(store.directory, 'tool-secrets', engine); await mkdir(directory, { recursive: true, mode: 0o700 });
-      await writeFile(join(directory, 'config.user.inc.php'), phpMyAdminConfig, { mode: 0o644 });
-      mounts.push('--mount', `type=bind,src=${directory}/config.user.inc.php,dst=/etc/phpmyadmin/config.user.inc.php,readonly`);
+      const file = await writePhpMyAdminConfig(store);
+      mounts.push('--mount', `type=bind,src=${file},dst=/etc/phpmyadmin/config.user.inc.php,readonly`);
     }
     if (engine === 'postgres') {
       secretRef ||= store.secret(randomBytes(32).toString('base64url')); const directory = join(store.directory, 'tool-secrets', engine); await mkdir(directory, { recursive: true, mode: 0o700 });
@@ -138,4 +148,23 @@ export async function databaseTool(context) {
   ensure(ready, 'The database administration tool did not pass its HTTP readiness check.', 502);
   store.put('databaseTool', { id: engine, state: 'ready', container, port, url: '/tools/' + engine + '/', ...(secretRef ? { secretRef, email } : {}), checkedAt: new Date().toISOString() });
   return { engine, url: '/tools/' + engine + '/', ready: true };
+}
+export async function databaseDelete(context) {
+  const db = context.database; ensure(db && !db.external, 'Only managed databases are removed on the host.', 409);
+  const { store } = context, engine = db.engine;
+  await this.service(engine, context);
+  const users = store.list('databaseUser').filter(user => user.engine === engine && (user.grants || []).some(grant => grant.databaseId === db.id));
+  if (engine === 'mysql') {
+    // Revoke before dropping: privileges disappear with the database, but the statements must not hit a missing name.
+    for (const user of users) await this.admin(engine, `REVOKE ALL PRIVILEGES, GRANT OPTION ON \`${name(db.database)}\`.* FROM ${quoted(name(user.username))}@'%';`, context, false);
+    if (db.userId) await this.admin(engine, `DROP USER IF EXISTS ${quoted(name(db.username))}@'%';`, context, false);
+    await this.admin(engine, `DROP DATABASE IF EXISTS \`${name(db.database)}\`;`, context, false);
+  } else {
+    const role = databaseOwnerRole(db);
+    for (const user of users) await this.admin(engine, `REVOKE "${role}" FROM "${name(user.username)}";`, context, false);
+    await this.admin(engine, `DROP DATABASE IF EXISTS "${name(db.database)}" WITH (FORCE);`, context, false);
+    try { await this.admin(engine, `DROP ROLE IF EXISTS "${role}";`, context, false); } catch (error) { if (db.userId || users.length) context.log?.(`The owning role "${role}" could not be dropped automatically: ${error.message}`); }
+    if (db.userId) try { await this.admin(engine, `DROP ROLE IF EXISTS "${name(db.username)}";`, context, false); } catch (error) { context.log?.(`The database user "${name(db.username)}" could not be dropped automatically: ${error.message}`); }
+  }
+  return { removed: db.database, engine };
 }

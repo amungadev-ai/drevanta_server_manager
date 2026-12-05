@@ -158,6 +158,16 @@ export class ControlPlane {
       } else if (['database.users', 'database.network', 'database.tool'].includes(job.type)) {
         const action = { 'database.users': 'databaseUsers', 'database.network': 'databaseNetwork', 'database.tool': 'databaseTool' }[job.type]; ensure(this.driver?.[action], 'This database service adapter is not enabled.', 503, 'host_not_configured');
         const observed = await this.driver[action](context); this.finish(job, 'succeeded', observed);
+      } else if (job.type === 'database.delete') {
+        ensure(this.driver?.databaseDelete, 'The database host adapter is not enabled.', 503, 'host_not_configured');
+        ensure(database, 'The database record is already gone.', 404);
+        const observed = await this.driver.databaseDelete(context);
+        this.store.remove('database', database.id); if (database.passwordRef) this.store.forget(database.passwordRef); if (database.caRef) this.store.forget(database.caRef);
+        for (const user of this.store.list('databaseUser')) {
+          if (user.id === database.userId) { this.store.remove('databaseUser', user.id); this.store.forget(user.passwordRef); }
+          else if ((user.grants || []).some(grant => grant.databaseId === database.id)) this.store.put('databaseUser', { ...user, grants: user.grants.filter(grant => grant.databaseId !== database.id) });
+        }
+        this.finish(job, 'succeeded', observed);
       } else if (job.type === 'storage.scan') {
         ensure(this.driver?.scan, 'A malware scanner is not configured. The file remains quarantined.', 503, 'scanner_not_configured');
         const object = this.store.get('object', job.resourceId), observed = await this.driver.scan({ ...context, object });
@@ -410,6 +420,13 @@ export class ControlPlane {
       }
       const database = this.resource(actor, 'database', id, method === 'GET' ? 'databases:read' : 'databases:write');
       if (!action && method === 'GET') return result(this.safeDatabase(database));
+      if (!action && method === 'DELETE') {
+        const bound = this.store.list('application').filter(app => (app.bindings || []).some(binding => binding.kind === 'database' && binding.resourceId === id));
+        ensure(!bound.length, 'Unlink the bound applications first: ' + bound.map(app => app.name).join(', ') + '.', 409);
+        this.store.audit(actor, 'database.delete', id);
+        if (database.external) { this.store.remove('database', id); this.store.forget(database.passwordRef); if (database.caRef) this.store.forget(database.caRef); return result({ removed: true }); }
+        return result(this.enqueue(actor, 'database.delete', database, {}, key, 'databases:write'), 202);
+      }
       if (action === 'test' && method === 'POST') return result(this.enqueue(actor, 'database.test', database, {}, key, 'databases:write'), 202);
       if (action === 'backups' && detail && method === 'GET') { const backup = this.store.get('operation', detail); ensure(backup?.resourceId === id && backup.type === 'database.backup' && backup.state === 'succeeded' && backup.result?.sha256, 'A completed backup for this database is required.', 404); return { status: 200, file: join(this.store.directory, 'backups', detail + '.sql'), type: 'application/sql', filename: database.database + '.sql' }; }
       if (action === 'backups' && method === 'POST') { ensure(!database.external, 'Back up an external database using its hosting provider first.'); return result(this.enqueue(actor, 'database.backup', database, {}, key, 'databases:write'), 202); }

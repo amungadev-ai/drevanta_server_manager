@@ -2,7 +2,7 @@
   "documentTitle": "Drevanta — Infrastructure, clearly managed",
   "iconHref": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23163e35'/%3E%3Cpath d='M17 40V23l15-8 15 8v17l-15 9-15-9Zm0-17 15 9 15-9M32 32v17' fill='none' stroke='%23c9f493' stroke-width='4' stroke-linejoin='round'/%3E%3C/svg%3E",
   "source": "public/reference/prototype-v1.7.html",
-  "sourceSha256": "350302ff3eb03823b3c09742790fa9589a1a2dbaa51eac59c2780f537a221e35",
+  "sourceSha256": "e3571d2a838ae1420e3a46bb2a121ee5d4f48f6cef229e55f5deca7ad979b833",
   "scripts": [
     {
       "path": "/unified-v1.7/first-run-bridge.js",
@@ -48,8 +48,8 @@
     },
     {
       "path": "/unified-v1.7/workspace-runtime.js",
-      "sha256": "c2a06e9f05c31bea1e7a27c5189ff895518197a39cd843d7286b4c51ff2a2677",
-      "bytes": 304406,
+      "sha256": "64632de72ce8ed2345a58a5f5f17db2daf5f1338afd6d2ff9e7eedbc31ec0296",
+      "bytes": 305821,
       "sourceStartLine": 1035
     }
   ],
@@ -70,19 +70,19 @@
       "path": "/unified-v1.7/source-2.css",
       "sha256": "b7a671178b20fd6869afb11518cce92d4990a587e066975cab1e11714ca3f43d",
       "bytes": 1568,
-      "sourceStartLine": 2237
+      "sourceStartLine": 2238
     },
     {
       "path": "/unified-v1.7/source-3.css",
       "sha256": "dd1b2c74bddb7a07f128e7c35dda2b7218786e207310a686c5c424001fb5fa00",
       "bytes": 1185,
-      "sourceStartLine": 2243
+      "sourceStartLine": 2244
     },
     {
       "path": "/unified-v1.7/source-4.css",
       "sha256": "9e95a7d32c27b3a898ba9ae61c4c2e1b053465221785828a4072728b964567f5",
       "bytes": 1894,
-      "sourceStartLine": 2287
+      "sourceStartLine": 2288
     }
   ],
   "pages": {

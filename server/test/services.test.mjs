@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, readFile, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { generateKeyPairSync } from 'node:crypto';
 import { ControlPlane } from '../control-plane.mjs';
@@ -9,7 +9,7 @@ import { authenticate } from '../security.mjs';
 import { HostDriver } from '../host-driver.mjs';
 import { permission } from '../databases.mjs';
 import { zoneFile } from '../dns-host.mjs';
-import { databaseTool } from '../database-host.mjs';
+import { databaseTool, databaseDelete } from '../database-host.mjs';
 import { join } from 'node:path';
 
 await mkdir('var/tests', { recursive: true });
@@ -147,6 +147,7 @@ test('phpMyAdmin mounts the hide-system-schemas config; existing containers conv
     assert.ok(run.join(' ').includes('/etc/phpmyadmin/config.user.inc.php'), 'the hide_db config is mounted');
     const config = await readFile(join(f.plane.store.directory, 'tool-secrets', 'mysql', 'config.user.inc.php'), 'utf8');
     assert.match(config, /hide_db.*information_schema.*performance_schema.*mysql.*sys/);
+    assert.equal((await stat(join(f.plane.store.directory, 'tool-secrets', 'mysql', 'config.user.inc.php'))).mode & 0o777, 0o644, 'the mounted config stays readable for the container');
     assert.equal(f.plane.store.get('databaseTool', 'mysql').port, port);
     // Stale container without the mount is removed and recreated.
     const stale = toolDriver(answer({ label: 'mysql', env: '["PMA_USER=root","PMA_PASSWORD=x"]', mounts: '[]' }));
@@ -159,5 +160,36 @@ test('phpMyAdmin mounts the hide-system-schemas config; existing containers conv
     assert.ok(!current.calls.some(argv => argv[0] === 'rm'), 'a compliant container is kept');
     assert.ok(current.calls.some(argv => argv[0] === 'start'), 'it is started');
     } finally { globalThis.fetch = realFetch; }
+  } finally { await f.close(); }
+});
+
+test('managed databases are deleted through a real host job; bound applications and external records are handled', async () => {
+  const f = await fixture(); try {
+    const created = await f.request('POST', '/databases', { projectId: f.project.id, engine: 'mysql', database: 'dev_ke2', username: 'dev_user', password: 'Delete-test-password-123' });
+    const dbId = created.database.id;
+    f.plane.store.put('databaseUser', { ...f.plane.store.get('databaseUser', created.database.userId), state: 'ready' });
+    f.plane.store.put('database', { ...f.plane.store.get('database', dbId), state: 'ready' });
+    const app = await f.request('POST', '/applications', { projectId: f.project.id, name: 'Bound app' });
+    const user = f.plane.store.get('databaseUser', created.database.userId);
+    await f.request('POST', `/databases/${dbId}/binding`, { appId: app.id, userId: user.id });
+    await assert.rejects(f.request('DELETE', `/databases/${dbId}`), error => error.status === 409 && /Unlink/.test(error.message), 'a bound application blocks deletion');
+    f.plane.store.put('application', { ...f.plane.store.get('application', app.id), bindings: [] });
+    const dropped = [];
+    f.plane.driver = { async service() {}, async admin(engine, sql) { dropped.push(sql); }, async databaseDelete(context) { return databaseDelete.call(this, context); } };
+    const job = await f.request('DELETE', `/databases/${dbId}`);
+    assert.equal(job.type, 'database.delete'); assert.equal(job.state, 'queued');
+    for (let i = 0; i < 3 && f.plane.store.get('operation', job.id).state === 'queued'; i++) await f.plane.runNext(); // the queued provision job from the create drains first
+    assert.equal(f.plane.store.get('operation', job.id).state, 'succeeded');
+    assert.equal(f.plane.store.get('database', dbId), null, 'the database record is removed');
+    assert.equal(f.plane.store.get('databaseUser', created.database.userId), null, 'the database\'s own user record is removed');
+    const revoke = dropped.findIndex(sql => sql.includes('REVOKE ALL PRIVILEGES')), dropUser = dropped.findIndex(sql => sql.includes('DROP USER')), dropDb = dropped.findIndex(sql => sql.includes('DROP DATABASE'));
+    assert.ok(dropDb >= 0 && dropDb === dropped.length - 1, 'the database is dropped last');
+    assert.ok(dropUser >= 0 && dropped[dropUser].includes('dev_user'), 'the managed user is dropped');
+    assert.ok(revoke >= 0 && revoke < dropDb, 'privileges are revoked before the drop');
+    // An external database is forgotten on the spot without a host job.
+    const external = await f.request('POST', '/databases', { projectId: f.project.id, engine: 'mysql', database: 'ext_db', external: true, username: 'extuser', password: 'External-pass-123', host: 'db.example.com', port: 3306 });
+    const outcome = await f.request('DELETE', `/databases/${external.database.id}`);
+    assert.deepEqual(outcome, { removed: true });
+    assert.equal(f.plane.store.get('database', external.database.id), null);
   } finally { await f.close(); }
 });

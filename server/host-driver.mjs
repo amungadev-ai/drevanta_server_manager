@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path';
 import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import { databaseOwnerRole } from './databases.mjs';
 import { publishDNS } from './dns-host.mjs';
-import { provisionDatabase, databaseUsers, databaseNetwork, databaseTool } from './database-host.mjs';
+import { provisionDatabase, databaseUsers, databaseNetwork, databaseTool, databaseDelete } from './database-host.mjs';
 import { ensure, Problem, digest, externalHost } from './security.mjs';
 
 export async function execute(command, args, { input, env, signal, timeout = 120000, log = () => {}, stdoutFile } = {}) {
@@ -198,6 +198,7 @@ export class HostDriver {
   async databaseUsers(context) { return databaseUsers.call(this, context); }
   async databaseNetwork(context) { return databaseNetwork.call(this, context); }
   async databaseTool(context) { return databaseTool.call(this, context); }
+  async databaseDelete(context) { return databaseDelete.call(this, context); }
   async backup(context) {
     const db = context.database; ensure(!db.external, 'External backups require the source provider.');
     const directory = join(context.store.directory, 'backups'); await mkdir(directory, { recursive: true, mode: 0o700 });
