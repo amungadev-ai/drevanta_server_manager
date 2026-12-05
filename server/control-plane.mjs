@@ -17,6 +17,8 @@ import { Telemetry } from './telemetry.mjs';
 import { CronJobs, runCronJob, parseCron } from './cron.mjs';
 import { mailboxOperations, mailOperations } from './mail.mjs';
 import { snapshotOperations } from './snapshots.mjs';
+import { websiteOperations, runWebsiteOperation } from './websites.mjs';
+import { serviceOperations, runServiceOperation } from './service-catalog.mjs';
 
 const now = () => new Date().toISOString();
 const terminal = new Set(['succeeded', 'failed', 'canceled', 'blocked', 'recovery_required']);
@@ -176,11 +178,17 @@ export class ControlPlane {
       } else if (job.type === 'ssh.reconcile') {
         ensure(this.driver?.ssh, 'The managed SSH account is not configured on this host.', 503, 'host_not_configured');
         const observed = await this.driver.ssh(context); this.finish(job, 'succeeded', observed);
+      } else if (job.type.startsWith('website.')) {
+        this.finish(job, 'succeeded', await runWebsiteOperation(this, context));
+      } else if (job.type.startsWith('service.')) {
+        this.finish(job, 'succeeded', await runServiceOperation(this, context));
       } else throw new Problem(400, 'Unsupported operation.');
     } catch (error) {
       const state = error.partial ? 'recovery_required' : controller.signal.aborted ? 'canceled' : error.status === 503 ? 'blocked' : 'failed';
       this.log(job.id, error.message || 'Operation failed.'); this.finish(job, state, null, this.store.redact(error.message || 'Operation failed.'));
       if (job.type === 'database.provision') { const db = this.store.get('database', job.resourceId); if (db) this.store.put('database', { ...db, state }); }
+      if (job.type.startsWith('website.')) { const site = this.store.get('website', job.resourceId); if (site) this.store.put('website', { ...site, status: state === 'recovery_required' ? 'blocked' : 'failed', lastError: this.store.redact(error.message || 'The website operation failed.') }); }
+      if (job.type.startsWith('service.')) { const service = this.store.get('service', job.resourceId); if (service && job.type !== 'service.uninstall') this.store.put('service', { ...service, state: state === 'recovery_required' ? 'blocked' : 'failed', lastError: this.store.redact(error.message || 'The service operation failed.') }); }
       const source = deploymentSource || this.store.get('source', job.input.sourceId); if (source?.kind === 'github') await this.feedback(source, error.partial ? 'error' : 'failure', error.partial ? 'Publication needs administrator review' : 'Deployment did not publish a new release', message => this.log(job.id, message));
     } finally { if (job.type === 'ai.run') this.store.forget(job.input.promptRef); this.running.delete(job.id); }
     return true;
@@ -266,6 +274,8 @@ export class ControlPlane {
     const parts = path.split('/').filter(Boolean), [collection, id, action, detail] = parts, key = context.idempotencyKey;
     const domainResult = await domainOperations(this, actor, method, parts, input, context); if (domainResult) return domainResult;
     const databaseResult = await databaseOperations(this, actor, method, parts, input, context); if (databaseResult) return databaseResult;
+    const websiteResult = await websiteOperations(this, actor, method, parts, input, context); if (websiteResult) return websiteResult;
+    const serviceResult = await serviceOperations(this, actor, method, parts, input, context); if (serviceResult) return serviceResult;
     if (collection === 'overview' && method === 'GET') return result(await overview(this, actor));
     if (collection === 'metrics' && method === 'GET') {
       owner(actor);

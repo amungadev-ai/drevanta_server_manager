@@ -10,7 +10,21 @@ import { createZip, inspectZip } from '../server/archive.mjs';
 
 await mkdir('var/tests', { recursive: true });
 const directory = await mkdtemp('var/tests/live-ui-'), deployments = [], errors = [];
-const plane = new ControlPlane({ directory, driver: { enabled: true, async deploy(context) { const pkg = JSON.parse(await readFile(join(context.root, 'package.json'), 'utf8')); assert.ok(pkg.name); deployments.push({ kind: context.source.kind, root: context.root, name: context.app.name }); return { container: 'test-container', image: 'test-image', url: context.app.hostname ? 'https://' + context.app.hostname : null, serving: context.app.hostname ? 'https_proxy' : 'private_only', publicationCommitted: !!context.app.hostname, healthVerifiedAt: new Date().toISOString() }; } } });
+const plane = new ControlPlane({ directory, driver: { enabled: true,
+  async deploy(context) { const pkg = JSON.parse(await readFile(join(context.root, 'package.json'), 'utf8')); assert.ok(pkg.name); deployments.push({ kind: context.source.kind, root: context.root, name: context.app.name }); return { container: 'test-container', image: 'test-image', url: context.app.hostname ? 'https://' + context.app.hostname : null, serving: context.app.hostname ? 'https_proxy' : 'private_only', publicationCommitted: !!context.app.hostname, healthVerifiedAt: new Date().toISOString() }; },
+  async websitePrepare() { return { prepared: true }; },
+  async websiteProvision(context) { return { container: context.website.type === 'static' ? null : 'drevanta-web-' + context.website.name, phpPort: context.website.type === 'static' ? null : 45001 }; },
+  async websitePublish(context) { return { url: 'https://' + context.website.hostname }; },
+  async websiteRemove() { return { removed: true }; },
+  async websiteLifecycle() { return { state: 'running' }; },
+  async websiteCommand() { return 'success'; },
+  async websiteLogs() { return { access: ['test access line'], error: [] }; },
+  async installService(context) { return { container: 'drevanta-' + context.entry.id, port: 45100 }; },
+  async serviceLifecycle(context) { return { state: context.job.type === 'service.stop' ? 'stopped' : 'running' }; },
+  async serviceUninstall() { return { removed: true }; },
+  async servicePublish(context) { return { url: 'https://' + (context.hostname || context.service.hostname) }; },
+  async serviceUnpublish() { return { removed: true }; },
+} });
 await plane.initialize('owner', 'Live-prototype-test-password-123');
 const server = createControlServer(plane); await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const origin = 'http://127.0.0.1:' + server.address().port;
@@ -64,5 +78,15 @@ try {
   plane.github.publicConfig = () => ({ status: 'connected', appId: '1', installationId: '2' }); plane.github.repositories = async () => [{ name: 'school-owner/school-api', private: true, defaultBranch: 'main' }]; plane.github.branches = async () => ['main', 'release/school']; plane.github.archive = async () => ({ bytes: githubBytes, repository: 'school-owner/school-api', commit: 'b'.repeat(40) }); plane.github.status = async () => {};
   await w.DrevantaConnectedPlatform.refresh(); await route('applications'); await new Promise(resolve => setTimeout(resolve, 80)); click('main [data-action="new-app"]'); await settle(() => !!d.querySelector('[data-repo="school-owner/school-api"]'), 'authorized repositories'); click('[data-repo="school-owner/school-api"]'); await settle(() => [...d.getElementById('deploy-branch').options].some(option => option.value === 'release/school'), 'real branches'); assert.equal(d.querySelector('#modal').textContent.includes('my-workspace/'), false);
   await review('native-github-backend'); await runDeployment(); assert.equal(deployments[2].kind, 'github');
+  // Websites: the server-backed page replaces the prototype samples end to end.
+  await route('websites'); await settle(() => d.querySelector('main').textContent.includes('Create website') && !d.querySelector('main').textContent.includes('sample records'), 'websites page is server-backed');
+  click('main [data-live-action="website-create"]'); await settle(() => !!d.getElementById('website-create-form'), 'website creation modal');
+  const websiteForm = d.getElementById('website-create-form'); websiteForm.elements.name.value = 'live-site'; websiteForm.elements.type.value = 'static'; websiteForm.elements.type.dispatchEvent(new w.Event('change', { bubbles: true })); submit(websiteForm);
+  await settle(() => plane.store.list('website').length === 1, 'website operation queued'); await plane.runNext(); await w.DrevantaConnectedPlatform.refresh();
+  await settle(() => d.querySelector('main').textContent.includes('live-site') && d.querySelector('main').textContent.includes('Ready'), 'website listed after provisioning');
+  await route('websites/' + plane.store.list('website')[0].id); await settle(() => d.querySelector('main').textContent.includes('Danger zone'), 'website detail page');
+  await route('services'); await settle(() => d.querySelector('main').textContent.includes('Install Redis') && !d.querySelector('main').textContent.includes('MinIO'), 'services catalogue is real');
+  click('main [data-live-action="service-install"][data-id="redis"]'); await settle(() => plane.store.list('service').length === 1, 'service install queued'); await plane.runNext(); await w.DrevantaConnectedPlatform.refresh();
+  await settle(() => d.querySelector('main').textContent.includes('Running · drevanta-redis'), 'service card shows running state');
   assert.deepEqual(errors, []); process.stdout.write('Passed original connected UI: unchanged overview structure, native application wizard, ZIP/folder/GitHub API jobs, protected environment, server File Manager extraction and file editing. Host execution uses a test adapter here.\n');
 } finally { w.dispatchEvent(new w.Event('pagehide')); dom.window.close(); await new Promise(resolve => server.close(resolve)); plane.close(); await rm(directory, { recursive: true, force: true }); }
