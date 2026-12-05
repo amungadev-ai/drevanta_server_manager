@@ -277,7 +277,7 @@ def validate_website(data, config):
         raise ValueError('Unsupported website kind.')
     if data['kind'] == 'php' and (type(data.get('phpPort')) is not int or not 1024 <= data['phpPort'] <= 65535):
         raise ValueError('Invalid PHP loopback port.')
-    if not isinstance(data['root'], str) or '..' in data['root'] or not re.fullmatch(r'/var/lib/drevanta/websites/[a-z0-9][a-z0-9-]{0,39}(?:/[a-z0-9][a-z0-9_.-]{0,63})?', data['root']):
+    if not isinstance(data['root'], str) or '..' in data['root'] or not re.fullmatch(r'/var/lib/drevanta/(?:control-plane/)?websites/[a-z0-9][a-z0-9-]{0,39}(?:/[a-z0-9][a-z0-9_.-]{0,63})?', data['root']):
         raise ValueError('Invalid website document root.')
     return data
 
@@ -327,6 +327,14 @@ server {{
 
 def website_publish(data, config):
     validate_website(data, config)
+    # nginx workers traverse the site path on the host; keep every parent
+    # traversable without ever making file contents world-readable beyond 0644.
+    try:
+        os.chmod('/var/lib/drevanta', 0o755)
+        os.chmod(str(pathlib.Path(data['root']).parent), 0o755)
+        os.chmod(data['root'], 0o755)
+    except OSError:
+        pass
     metadata = ROOT / 'routes'
     metadata.mkdir(mode=0o700, exist_ok=True)
     for record in metadata.glob('*.json'):
