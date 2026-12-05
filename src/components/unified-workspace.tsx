@@ -27,6 +27,7 @@ export function UnifiedWorkspace({ children, initialRoute='' }:{children:ReactNo
         await loadScript('/workspace-enhancements/console.js');
         await loadScript('/workspace-enhancements/applications.js');
         await loadScript('/workspace-enhancements/services.js');
+        await loadScript('/workspace-enhancements/email.js');
         await loadScript('/workspace-enhancements/live-workspace.js');
         await loadScript('/workspace-enhancements/platform.js');
         const frame=document.getElementById('drevantaFirstRun');

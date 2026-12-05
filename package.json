@@ -1,6 +1,6 @@
 {
   "name": "drevanta-workspace",
-  "version": "0.6.0",
+  "version": "0.7.1",
   "private": true,
   "engines": {
     "node": ">=24.0.0"
@@ -30,7 +30,9 @@
     "check:deployment-host": "node scripts/check-deployment-host.mjs",
     "check:login": "node scripts/check-login-ui.mjs",
     "check:service-host": "node scripts/check-service-host.mjs",
-    "check:service-ui": "node scripts/check-service-ui.mjs"
+    "check:service-ui": "node scripts/check-service-ui.mjs",
+    "check:mail-host": "node scripts/check-mail-host.mjs",
+    "check:mail-ui": "node scripts/check-mail-ui.mjs"
   },
   "dependencies": {
     "next": "^16.0.0",

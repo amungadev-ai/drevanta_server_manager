@@ -15,7 +15,7 @@ import { databaseOperations, initialUser, assignInitial, migrateDatabaseUsers, p
 import { fileArchives, archiveBytes } from './file-archives.mjs';
 import { Telemetry } from './telemetry.mjs';
 import { CronJobs, runCronJob, parseCron } from './cron.mjs';
-import { mailboxOperations, mailOperations } from './mail.mjs';
+import { mailOperations, mailEnvironment, bindingVariableKeys } from './mail.mjs';
 import { snapshotOperations } from './snapshots.mjs';
 
 const now = () => new Date().toISOString();
@@ -120,7 +120,7 @@ export class ControlPlane {
         deploymentSource = source;
         const root = resolve(source.directory, app.rootDirectory); ensure(root === source.directory || root.startsWith(source.directory + sep), 'Invalid application root.');
         ensure((await lstat(root)).isDirectory(), 'The selected project root is not a directory.');
-        for (const binding of app.bindings) { const dependency = this.store.get(binding.kind, binding.resourceId); ensure(dependency?.state === 'ready', 'A connected database or storage resource is not ready.', 409, 'dependency_not_ready'); }
+        for (const binding of app.bindings) { const dependency = this.store.get(binding.kind, binding.resourceId); ensure(dependency?.state === 'ready', 'An application dependency is not ready. Review its database, storage or Email configuration.', 409, 'dependency_not_ready'); }
         ensure(this.driver?.deploy, 'The VPS execution adapter is not enabled. Configure the host worker before deploying.', 503, 'host_not_configured');
         if (source.kind === 'github') await this.feedback(source, 'pending', 'Deployment in progress', log);
         const release = await this.driver.deploy({ ...context, source, root, environment: this.environment(app) });
@@ -168,6 +168,14 @@ export class ControlPlane {
           else if ((user.grants || []).some(grant => grant.databaseId === database.id)) this.store.put('databaseUser', { ...user, grants: user.grants.filter(grant => grant.databaseId !== database.id) });
         }
         this.finish(job, 'succeeded', observed);
+      } else if (job.type === 'mail.reconcile') {
+        ensure(this.driver?.mailReconcile, 'The mail execution adapter is not enabled.', 503, 'host_not_configured');
+        this.finish(job, 'succeeded', await this.driver.mailReconcile(context));
+      } else if (job.type === 'mail.send' || job.type === 'mail.draft') {
+        const mailbox = this.store.get('mailbox', job.input.mailboxId); mailEnvironment(this, mailbox);
+        ensure(this.driver?.mailClient, 'The mail execution adapter is not enabled.', 503, 'host_not_configured');
+        const response = await this.driver.mailClient({ ...context, mailbox, request: { action: job.type === 'mail.send' ? 'send' : 'draft', message: JSON.parse(this.store.reveal(job.input.messageRef)) } });
+        this.finish(job, 'succeeded', response);
       } else if (job.type === 'storage.scan') {
         ensure(this.driver?.scan, 'A malware scanner is not configured. The file remains quarantined.', 503, 'scanner_not_configured');
         const object = this.store.get('object', job.resourceId), observed = await this.driver.scan({ ...context, object });
@@ -182,7 +190,7 @@ export class ControlPlane {
       this.log(job.id, error.message || 'Operation failed.'); this.finish(job, state, null, this.store.redact(error.message || 'Operation failed.'));
       if (job.type === 'database.provision') { const db = this.store.get('database', job.resourceId); if (db) this.store.put('database', { ...db, state }); }
       const source = deploymentSource || this.store.get('source', job.input.sourceId); if (source?.kind === 'github') await this.feedback(source, error.partial ? 'error' : 'failure', error.partial ? 'Publication needs administrator review' : 'Deployment did not publish a new release', message => this.log(job.id, message));
-    } finally { if (job.type === 'ai.run') this.store.forget(job.input.promptRef); this.running.delete(job.id); }
+    } finally { if (job.type === 'ai.run') this.store.forget(job.input.promptRef); if (job.input.messageRef && this.store.get('operation', job.id)?.state !== 'recovery_required') { this.store.forget(job.input.messageRef); for (const id of job.input.attachmentIds || []) { const attachment = this.store.get('mailUpload', id); if (attachment) { this.store.forget(attachment.contentRef); this.store.remove('mailUpload', id); } } } this.running.delete(job.id); }
     return true;
   }
   finish(job, state, outcome, error) {
@@ -213,6 +221,9 @@ export class ControlPlane {
         const host = resource.host || `drevanta-${resource.engine}`, password = this.store.reveal(account?.passwordRef || resource.passwordRef), port = resource.port || (resource.engine === 'mysql' ? 3306 : 5432), ssl = resource.external ? { rejectUnauthorized: true, ...(resource.caRef ? { ca: this.store.reveal(resource.caRef) } : {}) } : undefined;
         env[binding.variable] = `${protocol}://${encodeURIComponent(dbUsername)}:${encodeURIComponent(password)}@${host.includes(':') ? '[' + host + ']' : host}:${port}/${resource.database}${resource.external && resource.engine === 'postgres' ? '?sslmode=verify-full' : ''}`;
         env[binding.variable + '_CONFIG'] = JSON.stringify({ host, port, database: resource.database, user: dbUsername, password, ...(ssl ? { ssl } : {}) });
+      } else if (binding.kind === 'mailbox') {
+        const config = mailEnvironment(this, resource), prefix = binding.variable;
+        Object.assign(env, { [prefix + '_HOST']: config.host, [prefix + '_PORT']: String(config.port), [prefix + '_SECURE']: 'true', [prefix + '_USER']: config.auth.user, [prefix + '_PASSWORD']: config.auth.pass, [prefix + '_CONFIG']: JSON.stringify(config) });
       } else if (binding.kind === 'bucket') {
         env[binding.variable] = this.store.reveal(binding.credentialRef);
         ensure(this.options.publicURL?.startsWith('https://'), 'A storage-bound backend needs the control plane’s reachable HTTPS address. Configure DREVANTA_PUBLIC_URL before deploying this binding.', 409, 'storage_endpoint_required');
@@ -247,7 +258,7 @@ export class ControlPlane {
     this.store.db.prepare('INSERT INTO deliveries(id,digest,result) VALUES(?,?,?)').run(delivery, hash, JSON.stringify(response)); return response;
   }
   async handle(actor, method, path, input = {}, context = {}) {
-    const create = method === 'POST' && (['/projects', '/applications', '/databases', '/storage', '/ai/runs', '/file-archives', '/database-users', '/domains', '/domain-addresses'].includes(path) || /^\/applications\/[^/]+\/(?:sources(?:\/folder)?|files\/archive)$/.test(path) || /^\/storage\/[^/]+\/objects$/.test(path));
+    const create = (path.startsWith('/email/') && !['GET', 'HEAD'].includes(method) && !path.endsWith('/credentials')) || method === 'POST' && (['/projects', '/applications', '/databases', '/storage', '/ai/runs', '/file-archives', '/database-users', '/domains', '/domain-addresses'].includes(path) || /^\/applications\/[^/]+\/(?:sources(?:\/folder)?|files\/archive)$/.test(path) || /^\/storage\/[^/]+\/objects$/.test(path));
     if (!create) return this.dispatch(actor, method, path, input, context);
     const key = context.idempotencyKey;
     ensure(key && /^[\w.:/-]{8,160}$/.test(key), 'Provide an Idempotency-Key header of 8–160 characters.', 428, 'idempotency_required');
@@ -266,6 +277,7 @@ export class ControlPlane {
     const parts = path.split('/').filter(Boolean), [collection, id, action, detail] = parts, key = context.idempotencyKey;
     const domainResult = await domainOperations(this, actor, method, parts, input, context); if (domainResult) return domainResult;
     const databaseResult = await databaseOperations(this, actor, method, parts, input, context); if (databaseResult) return databaseResult;
+    const mailResult = await mailOperations(this, actor, method, parts, input, context); if (mailResult) return mailResult;
     if (collection === 'overview' && method === 'GET') return result(await overview(this, actor));
     if (collection === 'metrics' && method === 'GET') {
       owner(actor);
@@ -349,7 +361,7 @@ export class ControlPlane {
       if (action === 'environment' && method === 'PUT') {
         ensure(input.expectedRevision === app.configRevision, 'Refresh the application before changing its environment.', 409);
         envName(input.key); ensure(!['DREVANTA_MASTER_KEY', 'DREVANTA_OWNER_PASSWORD'].includes(input.key), 'That variable is reserved.');
-        ensure(!app.bindings.some(binding => [binding.variable, binding.variable + '_CONFIG', binding.variable + '_URL'].includes(input.key)), 'This variable is supplied by a resource binding. Choose a different name.', 409);
+        ensure(!app.bindings.some(binding => bindingVariableKeys(binding).includes(input.key)), 'This variable is supplied by a resource binding. Choose a different name.', 409);
         const existing = app.env.find(entry => entry.key === input.key); const env = app.env.filter(entry => entry.key !== input.key);
         if (!input.remove) { ensure(typeof input.value === 'string' && input.value.length <= 16000, 'Enter a value of at most 16,000 characters.'); env.push({ key: input.key, secretRef: this.store.secret(input.value) }); }
         const updated = this.store.put('application', { ...app, env, configRevision: app.configRevision + 1 }); this.store.audit(actor, 'application.environment', id); return result(this.safeApplication(updated));
@@ -358,6 +370,7 @@ export class ControlPlane {
         ensure(['database', 'bucket'].includes(input.kind), 'Choose a database or private storage resource.');
         const dependency = this.resource(actor, input.kind, input.resourceId, input.kind === 'database' ? 'databases:read' : 'storage:read'); ensure(dependency.projectId === app.projectId, 'Resources must belong to the same project.', 403);
         const variable = input.variable || (input.kind === 'database' ? 'DATABASE_URL' : 'DREVANTA_MEDIA_TOKEN'); envName(variable);
+        ensure(!app.bindings.some(binding => binding.kind === 'mailbox' && bindingVariableKeys(binding).some(key => [variable, variable + '_CONFIG', variable + '_URL'].includes(key))), 'Choose a variable that does not collide with the mailbox SMTP binding.', 409);
         ensure(!app.env.some(entry => [variable, variable + '_CONFIG', variable + '_URL'].includes(entry.key)), 'Remove colliding manual environment values before binding this variable.', 409);
         const old = app.bindings.find(item => item.variable === variable);
         if (old?.kind === input.kind && old.resourceId === dependency.id && input.rotate !== true) return result(this.safeApplication(app));
@@ -558,8 +571,6 @@ export class ControlPlane {
         return result(preferences);
       }
     }
-    if (collection === 'mailbox') { const response = await mailboxOperations(this, actor, method, id, action, input, context); return result(response.body, response.status); }
-    if (collection === 'mail') { const response = mailOperations(this, actor, method, id, action, input, context); return result(response.body, response.status); }
     if (collection === 'snapshots') { const response = await snapshotOperations(this, actor, method, id, action, input, context); return result(response.body, response.status); }
     if (collection === 'ai' && this.options.ai) return this.options.ai.handle(this, actor, method, id, action, input, context);
     throw new Problem(404, 'API operation not found.');

@@ -38,6 +38,7 @@
     state.media = []; state.domains = []; state.dns = []; state.domainZones = []; state.domainRoutes = []; state.storageKeys = [];
     state.databases = []; state.databaseUsers = []; state.databaseServices = [];
     window.DrevantaServices?.sync(context);
+    window.DrevantaEmail?.sync(context);
     const previous = state.fileManager?.entries || [], directories = previous.filter(entry => entry.path !== fs.ROOT && sourceApp(entry.path));
     state.fileManager = { version: 1, root: fs.ROOT, entries: [{ id: 'workspace-root', kind: 'folder', name: 'projects', path: fs.ROOT, modified: new Date().toISOString() }, ...data.apps.map(app => ({ id: app.id, kind: 'folder', name: app.name, path: app.workspacePath, modified: app.updatedAt })), ...directories.filter(entry => !data.apps.some(app => app.workspacePath === entry.path))] };
     for (const archive of data.archives || []) state.fileManager.entries.push({ id: archive.id, kind: 'archive', name: archive.name, path: fs.ROOT + '/' + archive.id + '.zip', size: archive.bytes, modified: archive.createdAt, archive: { resourceId: archive.id, files: Array(archive.fileCount), projects: archive.projects, projectErrors: archive.projectErrors, stripPrefix: '' } });
@@ -46,6 +47,7 @@
   function text(node, value) { if (node && node.textContent !== value) node.textContent = value; }
   function decorateMain() {
     window.DrevantaServices?.decorate();
+    window.DrevantaEmail?.decorate();
     const server = context.data.overview?.server, telemetry = context.data.overview?.telemetry, backup = context.data.overview?.backup;
     if (route()[0] === 'overview' || !route()[0]) {
       const description = main.querySelector('.banner-description');

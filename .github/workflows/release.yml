@@ -38,6 +38,7 @@ jobs:
           npm run check:platform-ui
           npm run check:login
           npm run check:service-ui
+          npm run check:mail-ui
           npm run check:live-ui
           npm run check:onboarding
           node scripts/generate-installer.mjs
@@ -52,6 +53,11 @@ jobs:
         run: npm run check:deployment-host
       - name: Verify database engines, admin tools and authoritative DNS
         run: npm run check:service-host
+      - name: Verify actual mailbox service and application SMTP binding
+        run: |
+          npm run check:mail-host
+          image=$(docker image inspect ghcr.io/docker-mailserver/docker-mailserver:17.0.0 --format '{{index .RepoDigests 0}}')
+          printf 'DREVANTA_MAIL_IMAGE=%s\n' "$image" >> "$GITHUB_ENV"
       - name: Verify actual SSH login, revocation and forwarding
         run: |
           sudo apt-get update -qq
