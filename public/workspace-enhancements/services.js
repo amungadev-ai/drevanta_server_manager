@@ -48,6 +48,7 @@
       if (node.children.length > 1 && !node.matches('.mini-note')) return;
       const old = node.textContent; let next;
       if (old.includes('Demo credentials are stored')) next = 'Credentials are encrypted on the server. Copy generated passwords before closing.';
+      else if (old.includes('Configure external connections in Remote access.')) next = 'Manage SSH tunnel access in Settings.';
       else if (old.includes('Example credentials.')) next = 'This connection is read from the server. Keep it private.';
       else if (old.includes('SSH host, username and port are illustrative.')) next = 'This forwards the local port to the verified loopback endpoint. Use a registered SSH key.';
       else if (old.includes('Demo network settings only.')) next = 'Private access and SSH tunnels use real server jobs. Direct public access is not enabled.';

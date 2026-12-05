@@ -17,6 +17,8 @@
     <div class="login-appearance" role="group" aria-label="Appearance"><button type="button" id="login-palette" aria-label="Cycle color palette">Original</button><button type="button" id="login-mode" aria-label="Switch to dark mode">Dark</button></div>
   </header>
   <main id="main" class="login-main">
+    <aside class="login-rail" aria-labelledby="login-rail-title"><p class="login-eyebrow">Server control plane</p><h2 id="login-rail-title">Your server.<br>Under your control.</h2><p>Manage applications, databases and deployments on your server.</p></aside>
+    <div class="login-content">
     <section class="login-card" aria-labelledby="login-title">
       <div class="login-heading"><h1 id="login-title">Sign in to Drevanta</h1><p id="login-description">Use your administrator account.</p></div>
       <form id="login-form">
@@ -37,7 +39,7 @@
       <div id="login-preview" class="login-preview" hidden><p>This preview has no server account. Sign in on your installed Drevanta console.</p><a href="/">View the prototype</a></div>
     </section>
     <p class="login-server"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg><span id="login-server">Your private server console</span></p>
+    </div>
   </main>
-  <footer class="login-footer">Drevanta · Self-hosted, simply managed</footer>
 </body>
 </html>
