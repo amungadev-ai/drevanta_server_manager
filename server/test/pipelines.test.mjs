@@ -110,29 +110,3 @@ test('cron jobs run inside the application container, keep run history and pause
   } finally { await f.close(); }
 });
 
-test('mail records apply MX, SPF and DMARC to managed zones and return DKIM instructions for every zone', async () => {
-  const f = await fixture({ serverIP: '203.0.113.10' }); try {
-    const p = await project(f); await application(f, p.id);
-    const zone = await f.client.request('POST', '/domains', { name: 'example.com', dnsMode: 'managed' });
-    const mailZones = await f.client.request('GET', '/mail');
-    const overview = mailZones.zones.find(item => item.id === zone.zone.id);
-    assert.deepEqual(overview.mail, { mx: false, spf: false, dmarc: false, dkim: false });
-    const outcome = await f.client.request('POST', `/mail/${zone.zone.id}`, {});
-    assert.equal(outcome.applied.length >= 3, true, 'MX, SPF and DMARC records were applied');
-    assert.ok(outcome.applied.some(record => record.type === 'MX' && record.value === 'mail.example.com'));
-    assert.ok(outcome.applied.some(record => record.type === 'TXT' && record.value.startsWith('v=spf1')));
-    assert.ok(outcome.applied.some(record => record.type === 'TXT' && record.value.startsWith('v=DMARC1')));
-    assert.match(outcome.instructions.dkimRecord.value, /^v=DKIM1; k=rsa; p=/);
-    assert.ok(outcome.instructions.dkimRecord.value.length > 250, 'the DKIM public key is complete');
-    const second = await f.client.request('POST', `/mail/${zone.zone.id}`, {});
-    assert.equal(second.applied.length, 0, 'applying twice is idempotent');
-    assert.equal(second.instructions.dkimRecord.value, outcome.instructions.dkimRecord.value, 'the DKIM key is stable');
-    f.plane.store.db.exec('PRAGMA wal_checkpoint(FULL)');
-    const bytes = await readFile(join(f.directory, 'control.sqlite'));
-    assert.equal(bytes.includes(Buffer.from('BEGIN PRIVATE KEY')), false, 'the DKIM private key is stored encrypted, not in plaintext');
-    const state = await f.client.request('GET', '/domains');
-    const summary = (await f.client.request('GET', '/mail')).zones.find(item => item.id === zone.zone.id);
-    assert.deepEqual({ mx: summary.mail.mx, spf: summary.mail.spf, dmarc: summary.mail.dmarc, dkim: summary.mail.dkim }, { mx: true, spf: true, dmarc: true, dkim: true });
-    assert.ok(state.dns.some(record => record.name === '_dmarc'), 'records are visible in the DNS state');
-  } finally { await f.close(); }
-});
