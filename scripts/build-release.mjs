@@ -10,7 +10,7 @@ if(process.platform!=='linux'||process.arch!=='x64')throw Error('This release ta
 const output=resolve(option('output')||'var/releases'),runtime=await realpath(option('runtime')||process.execPath),license=option('node-license')||resolve(dirname(runtime),'..','LICENSE'),stage=join(output,'package');
 await mkdir(output,{recursive:true});await rm(stage,{recursive:true,force:true});await mkdir(stage);await cp('out',join(stage,'ui'),{recursive:true});await mkdir(join(stage,'server'));
 for(const name of await readdir('server'))if(name.endsWith('.mjs')||['openapi.json','host-agent.py','console_tls.py','ssh_host.py'].includes(name))await copyFile(join('server',name),join(stage,'server',name));
-await mkdir(join(stage,'deploy'));for(const name of ['install.py','management.py','update.py','fresh.py','release_payload.py'])await copyFile(join('deploy',name),join(stage,'deploy',name));
+await mkdir(join(stage,'deploy'));for(const name of ['install.py','management.py','update.py','fresh.py','release_payload.py','control_backup.py'])await copyFile(join('deploy',name),join(stage,'deploy',name));
 await mkdir(join(stage,'runtime/bin'),{recursive:true});await copyFile(runtime,join(stage,'runtime/bin/node'));await chmod(join(stage,'runtime/bin/node'),0o755);
 await mkdir(join(stage,'licenses'));await copyFile(license,join(stage,'licenses/NODE-LICENSE.txt'));await copyFile('docs/FONT-LICENSES.txt',join(stage,'licenses/FONT-LICENSES.txt'));await copyFile('docs/THIRD-PARTY-LICENSES.txt',join(stage,'licenses/THIRD-PARTY-LICENSES.txt'));await copyFile('VERSION',join(stage,'VERSION'));
 const files={};async function checksum(path){const hash=createHash('sha256');for await(const chunk of createReadStream(path))hash.update(chunk);return hash.digest('hex');}
