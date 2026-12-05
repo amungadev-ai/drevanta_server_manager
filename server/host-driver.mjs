@@ -8,7 +8,7 @@ import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import { databaseOwnerRole } from './databases.mjs';
 import { mailReconcile, mailClient } from './mail-host.mjs';
 import { publishDNS } from './dns-host.mjs';
-import { provisionDatabase, databaseUsers, databaseNetwork, databaseTool } from './database-host.mjs';
+import { provisionDatabase, databaseUsers, databaseNetwork, databaseTool, databaseDelete } from './database-host.mjs';
 import { ensure, Problem, digest, externalHost } from './security.mjs';
 
 export async function execute(command, args, { input, env, signal, timeout = 120000, log = () => {}, stdoutFile } = {}) {
@@ -109,7 +109,45 @@ export class HostDriver {
     if (!previous?.container) return;
     try { await this.docker(['rm', '--force', previous.container], context); } catch { context.log('The new release is active, but the old container needs cleanup.'); }
   }
+  async destroy(context) {
+    this.requireHost(); const { app, log } = context, removed = { containers: [], images: [], route: null };
+    if (app.hostname && this.options.proxySocket) {
+      await this.agent({ action: 'proxy.remove', applicationId: app.id, hostname: app.hostname });
+      removed.route = app.hostname; log('The published HTTPS route was removed from the local proxy agent.');
+    }
+    let ids = [];
+    try { ids = (await this.docker(['ps', '-aq', '--filter', 'label=drevanta.application=' + app.id], { ...context, log: () => {} })).split('\n').filter(Boolean); } catch {}
+    if (ids.length) { await this.docker(['rm', '--force', ...ids], context); removed.containers = ids; }
+    try {
+      const listing = await this.docker(['images', '--format', '{{.Repository}}:{{.Tag}}', `drevanta/app-${app.id.replaceAll('_', '-').toLowerCase()}`], { ...context, log: () => {} });
+      const tags = listing.split('\n').filter(tag => tag && !tag.includes('<none>'));
+      if (tags.length) { await this.docker(['rmi', '--force', ...tags], { ...context, log: () => {} }); removed.images = tags; }
+    } catch (error) { log('The application images could not be reclaimed automatically: ' + error.message); }
+    return removed;
+  }
+  async pruneImages(context, keepTags = []) {
+    this.requireHost(); const { app } = context, keep = new Set(keepTags);
+    const listing = await this.docker(['images', '--format', '{{.Repository}}:{{.Tag}}|{{.ID}}', `drevanta/app-${app.id.replaceAll('_', '-').toLowerCase()}`], { ...context, log: () => {} });
+    const stale = listing.split('\n').filter(Boolean).map(line => line.split('|')).filter(([tag, id]) => tag && id && !tag.includes('<none>') && !keep.has(tag));
+    let removed = 0;
+    for (const [, id] of stale.slice(0, 20)) { try { await this.docker(['rmi', '--force', id], { ...context, log: () => {} }); removed++; } catch { /* In use or already removed; it retries on the next deployment. */ } }
+    return removed;
+  }
   async runtimeLogs(context) { const release = context.store.get('release', context.app.activeReleaseId); ensure(release?.container, 'Deploy the application before reading runtime logs.', 409); const value = await this.docker(['logs', '--timestamps', '--tail', '200', release.container], context, { log: () => {} }); return value.split(/\r?\n/).filter(Boolean).slice(-200).map(line => { const match = /^(\d{4}-\d\d-\d\dT\S+) (.*)$/.exec(line); return { time: match?.[1] || '', message: context.store.redact(match?.[2] || line), level: 'info' }; }); }
+  async health(context) {
+    this.requireHost();
+    return this.agent({ action: 'health' });
+  }
+  async execInContainer(context) {
+    this.requireHost(); const { container, command } = context;
+    try {
+      const output = await this.docker(['exec', container, 'sh', '-c', command], { ...context, log: () => {} });
+      return { exitCode: 0, output: String(output || '') };
+    } catch (error) {
+      if (error.exitCode !== undefined) return { exitCode: error.exitCode, output: String(error.output || '') };
+      throw error;
+    }
+  }
   async lifecycle(context) {
     const release = context.store.get('release', context.app.activeReleaseId); ensure(release?.container, 'This application has no active release.', 409);
     const action = context.job.type === 'application.stop' ? 'stop' : 'restart';
@@ -163,6 +201,7 @@ export class HostDriver {
   async databaseUsers(context) { return databaseUsers.call(this, context); }
   async databaseNetwork(context) { return databaseNetwork.call(this, context); }
   async databaseTool(context) { return databaseTool.call(this, context); }
+  async databaseDelete(context) { return databaseDelete.call(this, context); }
   async backup(context) {
     const db = context.database; ensure(!db.external, 'External backups require the source provider.');
     const directory = join(context.store.directory, 'backups'); await mkdir(directory, { recursive: true, mode: 0o700 });

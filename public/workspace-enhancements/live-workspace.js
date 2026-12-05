@@ -181,16 +181,23 @@
   }
   function sync() {
     const data = context.data, state = native.state, root = data.overview?.workspaceRoot;
+    const addresses = data.domainState?.domains || [];
+    const appAddress = app => addresses.find(item => item.destination?.appId === app.id);
+    const appDomain = app => { const address = appAddress(app); return app.activeRelease?.url?.replace(/^https:\/\//, '') || app.hostname || (address ? address.name + (address.destination?.kind === 'none' ? ' · default address, publish to connect' : '') : 'Address not configured'); };
     if (root && fs.ROOT !== root) { fs.setRoot(root); state.fileManager = fs.createStore(); native.ui.filePath = root; }
     state.github = data.github?.status === 'connected';
-    state.workspace.apiTokens = (data.tokens || []).map(item => ({ ...item, revoked: !!item.revokedAt }));
+    const preferences = data.preferences;
+    if (preferences) { state.preferences = { ...state.preferences, displayName: preferences.general?.displayName || state.preferences.displayName, contactEmail: preferences.general?.contactEmail || '', timezone: preferences.general?.timezone || 'UTC', language: preferences.general?.language || 'en', dateFormat: preferences.general?.dateFormat || 'DD MMM YYYY', notifications: preferences.notifications || state.preferences.notifications, security: preferences.security || state.preferences.security }; state.resourceAlerts = preferences.resourceAlerts || { cpu: 80, memory: 85, disk: 85 }; }
+    state.mfaEnabled = data.mfa?.enabled === true;
     if (data.overview?.administrator) { state.preferences.displayName = data.overview.administrator.username; state.preferences.contactEmail = data.overview.administrator.email || ''; }
     state.serverName = data.overview?.server?.name || context.status?.setup?.serverIP || 'Drevanta server';
-    state.apps = data.apps.map(app => ({ id: app.id, name: app.name, source: app.source.kind, framework: app.detectedFramework || (app.framework === 'static' ? 'Static' : 'Node.js'), repo: app.source.repository || '', branch: app.source.branch || '', domain: app.activeRelease?.url?.replace(/^https:\/\//, '') || app.hostname || 'Address not configured', defaultDomain: app.hostname || '', status: stateLabel(app.observedState), time: age(app.lastDeploymentAt), commit: app.activeRelease ? 'Verified deployment' : 'No deployment yet', env: app.env.map(item => ({ key: item.key, value: '••••••••', protected: true })), nodeVersion: (app.nodeVersion || '24') + '.x', rootFolder: app.rootDirectory || '.', startCommand: app.startCommand, startMethod: 'command', startupFile: '', buildMode: app.buildMode || 'auto', serverPath: app.source.kind === 'folder' ? app.workspacePath + (app.folderPath ? '/' + app.folderPath : '') : '', autoDeploy: !!app.source.autoDeploy, runtimePolicy: { port: app.port, healthPath: app.healthPath || '/', memoryMB: app.memoryMB || 512, restartOnFailure: app.restartOnFailure !== false }, runtimeLogs: [], archive: { fileName: app.latestSource?.filename || app.source.filename || 'Project ZIP' } }));
+    state.apps = data.apps.map(app => ({ id: app.id, name: app.name, source: app.source.kind, framework: app.detectedFramework || (app.framework === 'static' ? 'Static' : 'Node.js'), repo: app.source.repository || '', branch: app.source.branch || '', domain: appDomain(app), defaultDomain: app.hostname || appAddress(app)?.name || '', status: stateLabel(app.observedState), time: age(app.lastDeploymentAt), commit: app.activeRelease ? 'Verified deployment' : 'No deployment yet', env: app.env.map(item => ({ key: item.key, value: '••••••••', protected: true })), nodeVersion: (app.nodeVersion || '24') + '.x', rootFolder: app.rootDirectory || '.', startCommand: app.startCommand, startMethod: 'command', startupFile: '', buildMode: app.buildMode || 'auto', serverPath: app.source.kind === 'folder' ? app.workspacePath + (app.folderPath ? '/' + app.folderPath : '') : '', autoDeploy: !!app.source.autoDeploy, runtimePolicy: { port: app.port, healthPath: app.healthPath || '/', memoryMB: app.memoryMB || 512, restartOnFailure: app.restartOnFailure !== false }, runtimeLogs: [], archive: { fileName: app.latestSource?.filename || app.source.filename || 'Project ZIP' } }));
     const jobs = data.jobs.filter(job => job.type === 'deployment.create');
-    state.deployments = jobs.slice().reverse().map(job => ({ id: job.id, appId: job.resourceId, app: data.apps.find(app => app.id === job.resourceId)?.name || 'Application', branch: data.apps.find(app => app.id === job.resourceId)?.source.branch || '', source: data.apps.find(app => app.id === job.resourceId)?.source.kind || 'zip', hash: job.result?.sourceId?.slice(-7) || job.id.slice(-7), commit: job.error || job.result?.url || job.state.replaceAll('_', ' '), status: stateLabel(job.state), time: age(job.requestedAt), duration: job.finishedAt ? Math.max(0, Math.round((Date.parse(job.finishedAt) - Date.parse(job.requestedAt)) / 1000)) + 's' : '—', logs: (job.logs || []).map(line => line.message) }));
+    state.deployments = jobs.slice().reverse().map(job => ({ id: job.id, appId: job.resourceId, app: data.apps.find(app => app.id === job.resourceId)?.name || 'Application', branch: data.apps.find(app => app.id === job.resourceId)?.source.branch || '', source: data.apps.find(app => app.id === job.resourceId)?.source.kind || 'zip', hash: job.result?.sourceId?.slice(-7) || job.id.slice(-7), commit: job.error || job.result?.url || job.state.replaceAll('_', ' '), status: stateLabel(job.state), time: age(job.requestedAt), duration: job.finishedAt ? Math.max(0, Math.round((Date.parse(job.finishedAt) - Date.parse(job.requestedAt)) / 1000)) + 's' : '—', logs: (job.logs || []).map(line => line.message), sourceId: job.input?.sourceId || job.result?.sourceId || null }));
     state.activity = data.jobs.slice(-15).reverse().map(job => ({ icon: job.type.startsWith('deployment') ? 'rocket' : 'activity', subject: data.apps.find(app => app.id === job.resourceId)?.name || job.type, text: job.state.replaceAll('_', ' '), detail: job.error || job.type, time: age(job.finishedAt || job.requestedAt) }));
-    state.jobs = []; state.media = []; state.domains = []; state.dns = []; state.domainZones = []; state.domainRoutes = []; state.storageKeys = [];
+    const cronResult = value => value === 'succeeded' ? 'Ready' : value === 'failed' ? 'Failed' : ['app_stopped', 'unassigned', 'invalid'].includes(value) ? 'Paused' : 'Pending';
+    state.jobs = (data.cronJobs || []).map(job => ({ id: job.id, applicationId: job.applicationId || null, name: job.name, app: job.app || '', command: job.command, schedule: job.schedule, label: job.label, last: job.lastRunAt ? new Date(job.lastRunAt).toLocaleString() : 'Never', result: job.lastState === 'failed' ? 'Failed' : cronResult(job.lastState), enabled: !!job.enabled, project: job.project }));
+    state.media = []; state.domains = []; state.dns = []; state.domainZones = []; state.domainRoutes = []; state.storageKeys = [];
     state.databases = []; state.databaseUsers = []; state.databaseServices = [];
     window.DrevantaServices?.sync(context);
     window.DrevantaEmail?.sync(context);
@@ -255,11 +262,11 @@
   async function github() {
     const outcome = await context.request('/integrations/github/manifest', 'POST', {}), element = document.createElement('form'), input = document.createElement('input'); element.method = 'POST'; element.action = outcome.action; element.target = '_blank'; input.type = 'hidden'; input.name = 'manifest'; input.value = JSON.stringify(outcome.manifest); element.append(input); document.body.append(element); element.submit(); element.remove();
   }
-  function progress(job, appId) {
+  function progress(job, appId, kind = 'Deployment') {
     clearTimeout(operationTimer);
     const terminal = ['succeeded', 'failed', 'blocked', 'canceled', 'recovery_required'].includes(job.state), success = job.state === 'succeeded';
-    const stages = ['Prepare source', 'Build image', 'Start container', 'Verify publication'];
-    native.setModal(success ? 'Deployment complete' : terminal ? 'Deployment needs attention' : 'Deploying application', success ? 'The server verified this release.' : 'Observed server operation · ' + job.state.replaceAll('_', ' '), `<div class="deploy-stage-list">${stages.map((name, index) => `<div class="deploy-stage ${success ? 'done' : !terminal && index === 0 ? 'running' : ''}">${ic(success ? 'check' : 'clock')}<span>${name}</span></div>`).join('')}</div><div class="progress-track"><span style="width:${success ? 100 : 0}%"></span></div><div class="deploy-current-status" aria-live="polite"><pre class="terminal-content">${e((job.logs || []).map(line => line.message).join('\n') || 'Waiting for the server worker…')}</pre></div>${job.error ? `<p class="field-error" role="alert">${e(job.error)}</p>` : ''}${success ? `<div class="review-box"><div class="detail-row"><span>Application URL</span><strong>${e(job.result?.url || 'Private release · no public hostname')}</strong></div></div>` : ''}`, terminal ? (success && job.result?.url ? `<a class="button" href="${e(job.result.url)}" target="_blank" rel="noopener noreferrer">Open application ${ic('external')}</a>` : '') + actionButton('Manage application', 'manage-app', appId) : actionButton('Close', 'close-operation', '', 'ghost'), true);
+    const stages = kind === 'Deployment' ? ['Prepare source', 'Build image', 'Start container', 'Verify publication'] : ['Assign application', 'Run in container', 'Observe exit code'];
+    native.setModal(success ? kind + ' complete' : terminal ? kind + ' needs attention' : kind + ' in progress', success ? 'The server verified this release.' : 'Observed server operation · ' + job.state.replaceAll('_', ' '), `<div class="deploy-stage-list">${stages.map((name, index) => `<div class="deploy-stage ${success ? 'done' : !terminal && index === 0 ? 'running' : ''}">${ic(success ? 'check' : 'clock')}<span>${name}</span></div>`).join('')}</div><div class="progress-track"><span style="width:${success ? 100 : 0}%"></span></div><div class="deploy-current-status" aria-live="polite"><pre class="terminal-content">${e((job.logs || []).map(line => line.message).join('\n') || 'Waiting for the server worker…')}</pre></div>${job.error ? `<p class="field-error" role="alert">${e(job.error)}</p>` : ''}${success ? `<div class="review-box"><div class="detail-row"><span>Application URL</span><strong>${e(job.result?.url || 'Private release · no public hostname')}</strong></div></div>` : ''}`, terminal ? (success && job.result?.url ? `<a class="button" href="${e(job.result.url)}" target="_blank" rel="noopener noreferrer">Open application ${ic('external')}</a>` : '') + actionButton('Manage application', 'manage-app', appId) : actionButton('Close', 'close-operation', '', 'ghost'), true);
     if (!terminal) operationTimer = setTimeout(async () => { try { const value = await context.request('/operations/' + job.id); if (modal.open) progress(value, appId); if (['succeeded', 'failed', 'blocked', 'canceled', 'recovery_required'].includes(value.state)) await context.refresh(); } catch (error) { report(error); } }, 1000);
   }
   async function deploy(existingId) {
@@ -297,6 +304,24 @@
     native.setModal('Your files are ready', 'Choose the application folder and give it a home.', `<p class="small muted" style="margin-bottom:17px">Your files were extracted on this server.</p>${projects.map(folder => `<div class="fm-ready-project"><div><span class="badge">${ic('check')}Application folder</span><p>${e(folder)}</p></div><div>${actionButton('Copy path', 'copy-path', folder, '')}${actionButton('Create application', 'deploy-folder', folder)}</div></div>`).join('') || '<div class="info-strip neutral">No readable package.json was found. Browse the extracted files before deploying.</div>'}`, actionButton('View folder', 'view-folder', destination, 'ghost'), true);
   }
   async function editFile(path) { const app = sourceApp(path); if (!app) throw Error('Choose a managed project file.'); const response = await context.request(`/applications/${app.id}/files?path=${encodeURIComponent(relative(app, path))}`); native.setModal('Edit ' + fs.name(path), 'Save the source file, then deploy a new snapshot to update the running application.', `<form id="live-project-file" data-path="${e(path)}"><div class="field"><label for="live-file-contents">File contents</label><textarea id="live-file-contents" name="content" rows="18" class="mono" spellcheck="false">${e(response.content)}</textarea></div></form>`, '<button class="button primary" type="submit" form="live-project-file">Save file</button>', true); }
+  async function rollbackConfirm(jobId) {
+    const entry = native.state.deployments.find(item => item.id === jobId);
+    if (!entry?.sourceId) throw Error('This deployment has no source snapshot to roll back to.');
+    const app = await context.request('/applications/' + entry.appId);
+    native.setModal('Roll back to this deployment?', 'A new deployment job rebuilds this exact source. The current release keeps serving until the candidate passes its health check.', `<form id="rollback-form" data-id="${e(entry.id)}"><div class="review-box"><div class="detail-row"><span>Application</span><strong>${e(entry.app)}</strong></div><div class="detail-row"><span>Source snapshot</span><strong class="mono">${e(entry.sourceId)}</strong></div><div class="detail-row"><span>Deployed</span><strong>${e(entry.time)}</strong></div></div><p class="mini-note">Public routes follow the active release automatically after the rollback passes verification.</p></form>`, '<button class="button ghost" type="button" data-action="close-modal">Cancel</button><button class="button primary" type="submit" form="rollback-form">Roll back</button>', true);
+  }
+  async function mfaFlow() {
+    const status = context.data.mfa || { enabled: false };
+    native.setModal(status.enabled ? 'Disable authenticator MFA?' : 'Set up authenticator MFA', status.enabled ? 'Disabling requires your administrator password and a current authenticator or recovery code.' : 'Enter your administrator password to begin authenticator enrollment.', `<form id="mfa-settings-form"><div class="field"><label for="mfa-password">Administrator password</label><input id="mfa-password" name="password" type="password" required autocomplete="current-password"></div>${status.enabled ? '<div class="field"><label for="mfa-code">Authenticator or recovery code</label><input id="mfa-code" name="code" required inputmode="numeric"></div>' : ''}</form>`, '<button class="button ghost" type="button" data-action="close-modal">Cancel</button><button class="button primary" type="submit" form="mfa-settings-form">' + (status.enabled ? 'Disable MFA' : 'Begin enrollment') + '</button>', true);
+  }
+  async function runCron(jobId) {
+    const entry = native.state.jobs.find(item => item.id === jobId); if (!entry) return;
+    const job = await context.request(`/cron-jobs/${jobId}/run`, 'POST', {});
+    await context.refresh(); progress(job, entry.applicationId, 'Cron job');
+  }
+  function restoreSnapshotConfirm(snapshotId) {
+    native.setModal('Restore this snapshot?', 'The application files on the server are replaced with this snapshot. A safety snapshot of the current files is taken first.', `<form id="restore-snapshot-form" data-id="${e(snapshotId)}"><div class="review-box"><div class="detail-row"><span>Snapshot</span><strong class="mono">${e(snapshotId)}</strong></div></div><p class="mini-note">After restoring, redeploy the application to serve the restored files.</p></form>`, '<button class="button ghost" type="button" data-action="close-modal">Cancel</button><button class="button primary" type="submit" form="restore-snapshot-form">Restore snapshot</button>', true);
+  }
   async function click(action, target) {
     const id = target.dataset.id;
     if (action === 'wizard-deploy' || action === 'redeploy') { await deploy(action === 'redeploy' ? id : null); return true; }
@@ -308,15 +333,23 @@
     if (action === 'fm-sample') { managerFile = native.sampleProjectFile(); return false; }
     if (action === 'reveal-env') { native.toast('Values remain protected. Replace a variable to change it.'); return true; }
     if (action === 'remove-env') { let app = await context.request('/applications/' + id); const variable = native.state.apps.find(value => value.id === id)?.env[Number(target.dataset.index)]; if (variable) await context.request(`/applications/${id}/environment`, 'PUT', { expectedRevision: app.configRevision, key: variable.key, remove: true }); await context.refresh(); return true; }
-    if (action === 'logout') { await context.request('/session', 'DELETE'); location.reload(); return true; }
+    if (action === 'logout' || action === 'profile') { await context.request('/session', 'DELETE'); location.reload(); return true; }
+    if (action === 'revoke-session') { await context.request('/sessions/' + id, 'DELETE'); await context.refresh(); decorateMain(); native.toast('Session revoked.'); return true; }
+    if (action === 'save-resource-alerts') { const read = name => Number(document.getElementById(name)?.value); await context.request('/preferences', 'PUT', { resourceAlerts: { cpu: read('alert-cpu'), memory: read('alert-memory'), disk: read('alert-disk') } }); await context.refresh(); native.toast('Alert thresholds saved.'); return true; }
+    if (action === 'mfa-setup') { await mfaFlow(); return true; }
+    if (action === 'new-project') { native.setModal('Create a project', 'Group a full-stack effort — frontend, backend, databases and storage — into one project.', `<form id="new-project-form"><div class="field"><label for="new-project-name">Project name</label><input id="new-project-name" name="name" placeholder="Fullstack store" maxlength="60" required></div></form>`, '<button class="button ghost" type="button" data-action="close-modal">Cancel</button><button class="button primary" type="submit" form="new-project-form">Create project</button>', true); return true; }
     if (action === 'api-token-revoke') { await context.request('/tokens/' + id, 'DELETE'); await context.refresh(); return true; }
-    if (/confirm-|^dns-delete|^cron-toggle|^storage-revoke|^app-delete|^sample-request/.test(action)) { native.toast('This service action has not been connected to the VPS yet.', 'error'); return true; }
+    if (action === 'toggle-cron') { const entry = native.state.jobs.find(item => item.id === id); if (!entry?.app) { native.toast('Assign an application before enabling this job.', 'error'); return true; } await context.request('/cron-jobs/' + id, 'PATCH', { enabled: !entry.enabled }); await context.refresh(); return true; }
+    if (action === 'run-cron') { await runCron(id); return true; }
+    if (action === 'delete-cron') { await context.request('/cron-jobs/' + id, 'DELETE'); await context.refresh(); native.toast('Cron job removed.'); return true; }
+    if (action === 'mail-open') { window.open('/mail', '_blank', 'noopener'); return true; }
+    if (/confirm-|^dns-delete|^storage-revoke|^sample-request/.test(action)) { native.toast('This service action has not been connected to the VPS yet.', 'error'); return true; }
     return false;
   }
-  const handled = new Set(['wizard-deploy', 'redeploy', 'app-start', 'app-stop', 'app-restart', 'wizard-connect', 'github-toggle', 'fm-open', 'fm-new-app', 'select-server-folder', 'select-server-path', 'sample-project', 'fm-sample', 'reveal-env', 'remove-env', 'logout', 'api-token-revoke']);
+  const handled = new Set(['new-app', 'wizard-deploy', 'redeploy', 'app-start', 'app-stop', 'app-restart', 'wizard-connect', 'github-toggle', 'fm-open', 'fm-new-app', 'select-server-folder', 'select-server-path', 'sample-project', 'fm-sample', 'reveal-env', 'remove-env', 'logout', 'api-token-revoke', 'toggle-cron', 'run-cron', 'delete-cron', 'mail-open', 'profile', 'revoke-session', 'save-resource-alerts', 'mfa-setup', 'new-project']);
   document.addEventListener('click', event => {
     if (!context) return; const live = event.target.closest?.('[data-live-action]');
-    if (live) { event.preventDefault(); event.stopImmediatePropagation(); const action = live.dataset.liveAction; (async () => { if (action === 'create-project') createProjectDialog(); else if (action === 'project-new-app') { const project = activeProject(); if (project) startProjectApplication(project); } else if (action === 'edit-file') await editFile(live.dataset.id); else if (action === 'copy-path') await navigator.clipboard.writeText(live.dataset.id); else if (action === 'close-operation') { clearTimeout(operationTimer); native.closeModal(); } else if (action === 'manage-app') { native.closeModal(); location.hash = '#applications/' + live.dataset.id; } else if (action === 'view-folder') { native.closeModal(); native.openManagedFolder(live.dataset.id); } else if (action === 'deploy-folder') { native.closeModal(); await directory(live.dataset.id, false); native.startWizard(); native.wizard().source = 'folder'; native.selectServerFolder(live.dataset.id); } })().catch(report); return; }
+    if (live) { event.preventDefault(); event.stopImmediatePropagation(); const action = live.dataset.liveAction; (async () => { if (action === 'create-project') createProjectDialog(); else if (action === 'project-new-app') { const project = activeProject(); if (project) startProjectApplication(project); } else if (action === 'edit-file') await editFile(live.dataset.id); else if (action === 'copy-path') await navigator.clipboard.writeText(live.dataset.id); else if (action === 'rollback-deploy') await rollbackConfirm(live.dataset.id); else if (action === 'create-snapshot') { await context.request('/snapshots', 'POST', { applicationId: live.dataset.id }); await context.refresh(); decorateMain(); native.toast('Snapshot created.'); } else if (action === 'restore-snapshot') restoreSnapshotConfirm(live.dataset.id); else if (action === 'close-operation') { clearTimeout(operationTimer); native.closeModal(); } else if (action === 'manage-app') { native.closeModal(); location.hash = '#applications/' + live.dataset.id; } else if (action === 'view-folder') { native.closeModal(); native.openManagedFolder(live.dataset.id); } else if (action === 'deploy-folder') { native.closeModal(); await directory(live.dataset.id, false); native.startWizard(); native.wizard().source = 'folder'; native.selectServerFolder(live.dataset.id); } })().catch(report); return; }
     const target = event.target.closest?.('[data-action]'); if (!target) return; const action = target.dataset.action;
     if (['new-app', 'sample-project', 'fm-sample'].includes(action)) { if (action === 'new-app') { event.preventDefault(); event.stopImmediatePropagation(); const project = activeProject(); if (project) startProjectApplication(project); else location.hash = '#projects'; return; } if (action === 'sample-project') zipFile = native.sampleProjectFile(); if (action === 'fm-sample') managerFile = native.sampleProjectFile(); return; }
     if (!handled.has(action) && !/confirm-|^dns-delete|^cron-toggle|^storage-revoke|^app-delete|^sample-request/.test(action)) return;
@@ -326,7 +359,7 @@
   }, true);
   document.addEventListener('submit', event => {
     if (!context) return; const form = event.target; if (form.matches('[data-platform-form]')) return;
-    if (['global-search-form', 'general-preferences-form', 'security-preferences-form'].includes(form.id)) return;
+    if (['global-search-form'].includes(form.id)) return;
     event.preventDefault(); event.stopImmediatePropagation(); if (operating) return; operating = true; const values = Object.fromEntries(new FormData(form));
     (async () => {
       if (form.id === 'live-create-project') {
@@ -354,6 +387,66 @@
       else if (form.id === 'api-token-form') { const outcome = await context.request('/tokens', 'POST', { name: values.name, days: Number(values.days), scopes: new FormData(form).getAll('scopes'), projectIds: [await projectId()] }); native.setModal('API token created', 'Copy this token now. It will not be displayed again.', `<div class="api-token-output" data-ephemeral-token><div class="copy-box"><span>${e(outcome.token)}</span><button class="icon-button" data-action="copy-value" data-value="${e(outcome.token)}" aria-label="Copy API token">${ic('copy')}</button></div><p class="mini-note">${e(outcome.credential.scopes.join(' · '))}</p></div>`, '<button class="button primary" data-action="close-modal">Done</button>'); await context.refresh(); }
       else if (form.id === 'runtime-settings') { const app = await context.request('/applications/' + form.dataset.id); await context.request('/applications/' + app.id, 'PATCH', { expectedRevision: app.configRevision, nodeVersion: (values.nodeVersion || '24.x').split('.')[0], startCommand: values.startMethod === 'file' ? 'node ' + values.startupFile : values.startCommand, ...(app.source.kind === 'folder' ? { folderPath: relative(app, values.rootFolder), rootDirectory: '.' } : { rootDirectory: values.rootFolder }) }); native.closeModal(); await context.refresh(); }
       else if (['app-general-form', 'app-policy-form', 'app-settings'].includes(form.id)) { const app = await context.request('/applications/' + form.dataset.id); await context.request('/applications/' + app.id, 'PATCH', { expectedRevision: app.configRevision, ...(form.id === 'app-general-form' ? { name: values.name } : form.id === 'app-settings' ? { source: { kind: 'github', repository: values.repo, branch: values.branch, autoDeploy: !!values.autoDeploy } } : { port: Number(values.port), healthPath: values.healthPath, memoryMB: Number(values.memoryMB), restartOnFailure: values.restartOnFailure === 'on' }) }); await context.refresh(); native.toast('Application settings saved.'); }
+      else if (form.id === 'app-delete-form') {
+        const confirmation = String(values.confirmation || '').trim();
+        await context.request('/applications/' + form.dataset.id + '?confirm=' + encodeURIComponent(confirmation), 'DELETE');
+        native.closeModal(); await context.refresh(); native.toast('Application deleted. Containers, images, sources and its default address were reclaimed.');
+        location.hash = '#applications';
+      }
+      else if (form.id === 'rollback-form') {
+        const entry = native.state.deployments.find(item => item.id === form.dataset.id);
+        if (!entry?.sourceId) throw Error('This deployment has no source snapshot to roll back to.');
+        const app = await context.request('/applications/' + entry.appId);
+        const job = await context.request(`/applications/${entry.appId}/deployments`, 'POST', { expectedRevision: app.configRevision, sourceId: entry.sourceId }, { key: 'ui-rollback:' + crypto.randomUUID() });
+        native.closeModal(); await context.refresh(); progress(job, entry.appId);
+      }
+      else if (form.id === 'new-cron-form') {
+        const app = native.state.apps.find(item => item.name === values.app); if (!app) throw Error('Create an application before scheduling jobs for it.');
+        const job = await context.request('/cron-jobs', 'POST', { name: values.name, applicationId: app.id, command: values.command, schedule: values.schedule });
+        native.closeModal(); await context.refresh(); native.toast('Scheduled "' + job.name + '" — it runs in the ' + app.name + ' container (UTC).');
+      }
+      else if (form.id === 'cron-assign-form') { await context.request('/cron-jobs/' + form.dataset.id, 'PATCH', { applicationId: values.appId, enabled: true }); native.closeModal(); await context.refresh(); }
+      else if (form.id === 'settings-domain-form') {
+        const domain = String(values.domain || '').trim().replace(/^https?:\/\//, '').replace(/\/$/, '');
+        const zone = await context.request('/domains', 'POST', { name: domain, dnsMode: values.dnsMode || 'managed' });
+        native.toast('Domain added.' + (zone.zone?.dnsMode === 'managed' ? ' Open Domains & DNS to publish its nameservers and records.' : ' Add the A record at your provider, then publish addresses from Domains & DNS.'));
+        await context.refresh();
+      }
+      else if (form.id === 'restore-snapshot-form') {
+        const outcome = await context.request('/snapshots/' + form.dataset.id + '/restore', 'POST', {});
+        native.closeModal(); await context.refresh(); native.toast('Snapshot restored' + (outcome.safetySnapshot ? ' — the previous files were kept as ' + outcome.safetySnapshot.id.slice(0, 22) + '…' : '') + '. Redeploy to serve the restored files.');
+      }
+      else if (form.id === 'workspace-general-form') { const preferences = await context.request('/preferences', 'PUT', { general: { workspaceName: values.name } }); native.state.workspace.name = preferences.general.workspaceName; native.toast('Workspace name saved.'); }
+      else if (form.id === 'general-preferences-form') {
+        const formData = new FormData(form), keys = ['security', 'deployments', 'backups', 'ssl'], notifications = {};
+        for (const key of keys) notifications[key] = formData.getAll('notifications').includes(key);
+        const preferences = await context.request('/preferences', 'PUT', { general: { displayName: values.displayName, contactEmail: values.contactEmail, timezone: values.timezone, language: values.language, dateFormat: values.dateFormat }, notifications });
+        native.state.preferences = { ...native.state.preferences, displayName: preferences.general.displayName, contactEmail: preferences.general.contactEmail || '', timezone: preferences.general.timezone, language: preferences.general.language, dateFormat: preferences.general.dateFormat, notifications: preferences.notifications };
+        native.toast('Profile and notification preferences saved on the server.');
+      }
+      else if (form.id === 'security-preferences-form') {
+        const formData = new FormData(form), keys = ['failedLoginAlerts', 'confirmSensitive', 'sslExpiryAlerts'], security = {};
+        for (const key of keys) security[key] = formData.getAll('security').includes(key);
+        await context.request('/preferences', 'PUT', { security });
+        await context.refresh(); native.toast('Security preferences saved on the server.');
+      }
+      else if (form.id === 'mfa-settings-form') {
+        const outcome = context.data.mfa?.enabled ? await context.request('/mfa/disable', 'POST', { password: values.password, code: values.code }) : await context.request('/mfa/enrollment', 'POST', { password: values.password });
+        if (outcome.uri) {
+          if (!window.qrcode) await new Promise((resolve, reject) => { const script = document.createElement('script'); script.src = '/vendor/qrcode.js'; script.onload = resolve; script.onerror = reject; document.head.append(script); }).catch(() => {});
+          let svg = ''; if (window.qrcode) { const qrCode = window.qrcode(0, 'M'); qrCode.addData(outcome.uri, 'Byte'); qrCode.make(); svg = qrCode.createSvgTag({ cellSize: 3, margin: 4 }); }
+          native.setModal('Scan with your authenticator', 'Add the entry, then confirm the current code to finish enrollment.', `<div class="live-mfa-qr">${svg}</div><p class="mini-note">Or enter this setup key manually.</p><code class="mono">${e(outcome.secret)}</code><form id="mfa-verify-form"><div class="field"><label for="mfa-verify-code">Current 6-digit code</label><input id="mfa-verify-code" name="code" required inputmode="numeric" autocomplete="one-time-code"></div></form>`, '<button class="button ghost" type="button" data-action="close-modal">Cancel</button><button class="button primary" type="submit" form="mfa-verify-form">Verify and enable</button>', true);
+          return;
+        }
+        context.data.mfa = { enabled: false }; native.closeModal(); await context.refresh(); native.toast('Administrator MFA updated.');
+      }
+      else if (form.id === 'mfa-verify-form') {
+        const outcome = await context.request('/mfa/enable', 'POST', { code: values.code });
+        context.data.mfa = { enabled: true, recoveryCodesRemaining: outcome.recoveryCodes.length };
+        native.closeModal(); await context.refresh();
+        native.setModal('Save your recovery codes', 'Each code works once and is shown only here.', `<pre class="mono">${e(outcome.recoveryCodes.join('\n'))}</pre>`, '<button class="button primary" type="button" data-action="close-modal">Done</button>', true);
+      }
+      else if (form.id === 'new-project-form') { const project = await context.request('/projects', 'POST', { name: values.name }); native.closeModal(); await context.refresh(); native.toast('Project "' + project.name + '" created — group applications, databases and storage inside it.'); }
       else throw Error('This service form has not been connected to the VPS yet. Its settings were not changed.');
     })().catch(error => errorIn(form, error)).finally(() => { operating = false; });
   }, true);

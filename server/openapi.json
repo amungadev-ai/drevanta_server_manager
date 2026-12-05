@@ -650,6 +650,40 @@
             }
           }
         }
+      },
+      "delete": {
+        "summary": "Delete an application after typing its name; containers, images, sources and its releases are reclaimed",
+        "operationId": "delete_applications_id",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "409": {
+            "description": "Confirmation mismatch, queued operations or prerequisite missing"
+          },
+          "503": {
+            "description": "Host execution disabled"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
       }
     },
     "/applications/{id}/environment": {
@@ -1363,6 +1397,44 @@
           },
           "409": {
             "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "delete": {
+        "summary": "Delete a database",
+        "description": "Removes an external database record immediately; a managed database is deleted through a queued host operation that revokes privileges, drops the managed user and drops the database. Bound applications must be unlinked first.",
+        "operationId": "delete_databases_id",
+        "responses": {
+          "202": {
+            "description": "The deletion is queued as a host operation"
+          },
+          "200": {
+            "description": "An external database record was removed"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "404": {
+            "description": "Unknown database"
+          },
+          "409": {
+            "description": "Applications are still bound to this database"
           },
           "428": {
             "description": "Idempotency key required"
@@ -6199,6 +6271,419 @@
             }
           }
         }
+      }
+    },
+    "/applications/{id}/releases": {
+      "get": {
+        "summary": "List immutable releases with serving state; redeploy any prior source through deployments for rollback",
+        "operationId": "get_applications_id_releases",
+        "responses": {
+          "200": {
+            "description": "Release list, newest first"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "404": {
+            "description": "Application not found"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/metrics": {
+      "get": {
+        "summary": "Owner-only bounded host and container telemetry (24h retention) with OOM and stop alerts",
+        "operationId": "get_metrics",
+        "responses": {
+          "200": {
+            "description": "Telemetry samples and derived alerts"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Owner sessions only"
+          }
+        },
+        "parameters": [
+          {
+            "name": "hours",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 24
+            }
+          }
+        ]
+      }
+    },
+    "/cron-jobs": {
+      "get": {
+        "summary": "List application cron jobs with schedule, relationship and last run",
+        "operationId": "get_cron_jobs",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "404": {
+            "description": "Resource not found"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        }
+      },
+      "post": {
+        "summary": "Schedule a five-field UTC cron command inside an application container",
+        "operationId": "post_cron_jobs",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "404": {
+            "description": "Resource not found"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        }
+      }
+    },
+    "/cron-jobs/{id}": {
+      "patch": {
+        "summary": "Enable, pause, reassign the application or edit the schedule/command",
+        "operationId": "patch_cron_jobs_id",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "404": {
+            "description": "Resource not found"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "delete": {
+        "summary": "Remove the scheduled job",
+        "operationId": "delete_cron_jobs_id",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "404": {
+            "description": "Resource not found"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/cron-jobs/{id}/run": {
+      "post": {
+        "summary": "Queue one manual run now; the operation logs capture the container output",
+        "operationId": "post_cron_jobs_id_run",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "404": {
+            "description": "Resource not found"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/cron-jobs/{id}/runs": {
+      "get": {
+        "summary": "Recent run history for this scheduled job",
+        "operationId": "get_cron_jobs_id_runs",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "404": {
+            "description": "Resource not found"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/snapshots": {
+      "get": {
+        "summary": "List application snapshots (newest five retained)",
+        "operationId": "get_snapshots",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "404": {
+            "description": "Resource not found"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "name": "applicationId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "summary": "Create a point-in-time snapshot of the application workspace",
+        "operationId": "post_snapshots",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "404": {
+            "description": "Resource not found"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        }
+      }
+    },
+    "/snapshots/{id}/restore": {
+      "post": {
+        "summary": "Restore a snapshot; a safety snapshot of the current files is taken first",
+        "operationId": "post_snapshot_restore",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "404": {
+            "description": "Resource not found"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/snapshots/{id}": {
+      "delete": {
+        "summary": "Delete one snapshot",
+        "operationId": "delete_snapshot",
+        "responses": {
+          "200": {
+            "description": "Observed result or resource metadata"
+          },
+          "400": {
+            "description": "Input rejected"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "404": {
+            "description": "Resource not found"
+          },
+          "409": {
+            "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
       }
     }
   }

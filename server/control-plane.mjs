@@ -10,10 +10,13 @@ import { Bootstrap } from './bootstrap.mjs';
 import { verifyOwnerMfa } from './totp.mjs';
 import { mfaRequest } from './mfa.mjs';
 import { overview } from './overview.mjs';
-import { domainOperations, checkDomain, publishAddress, removeAddress, syncApplicationDomain } from './domains.mjs';
+import { domainOperations, checkDomain, publishAddress, removeAddress, syncApplicationDomain, syncDefaultAddress } from './domains.mjs';
 import { databaseOperations, initialUser, assignInitial, migrateDatabaseUsers, permission } from './databases.mjs';
 import { fileArchives, archiveBytes } from './file-archives.mjs';
+import { Telemetry } from './telemetry.mjs';
+import { CronJobs, runCronJob, parseCron } from './cron.mjs';
 import { mailOperations, mailEnvironment, bindingVariableKeys } from './mail.mjs';
+import { snapshotOperations } from './snapshots.mjs';
 
 const now = () => new Date().toISOString();
 const terminal = new Set(['succeeded', 'failed', 'canceled', 'blocked', 'recovery_required']);
@@ -22,6 +25,8 @@ const result = (body, status = 200) => ({ body, status });
 export class ControlPlane {
   constructor(options) {
     this.options = options; this.store = new Store(options.directory); this.driver = options.driver; this.running = new Map(); migrateDatabaseUsers(this);
+    this.telemetry = new Telemetry(this);
+    this.cron = new CronJobs(this);
     this.github = new GitHubIntegration(this.store, options);
     this.bootstrap = new Bootstrap(this, { ...options, configureConsole: options.configureConsole || (this.driver?.configureConsole ? hostname => this.driver.configureConsole(hostname) : null) });
     if (options.recoverJobs !== false) for (const operation of this.store.list('operation').filter(item => item.state === 'running')) this.store.put('operation', { ...operation, state: 'recovery_required', finishedAt: now(), error: 'The worker restarted during execution. Inspect the observed resources before retrying.' });
@@ -72,7 +77,8 @@ export class ControlPlane {
   }
   safeSource(source) { const { directory, ...safe } = source; return safe; }
   enqueue(actor, type, resource, input, key, permission) {
-    allow(actor, permission, resource.projectId);
+    if (actor.id === 'system') ensure(permission == null, 'System-initiated operations do not carry permissions.');
+    else allow(actor, permission, resource.projectId);
     ensure(key && /^[\w.:/-]{8,160}$/.test(key), 'Provide a unique Idempotency-Key header of 8–160 characters.', 428, 'idempotency_required');
     const fingerprint = digest(JSON.stringify({ type, id: resource.id, input }));
     return this.store.transaction(() => {
@@ -84,15 +90,18 @@ export class ControlPlane {
     });
   }
   log(jobId, message) { const job = this.store.get('operation', jobId); if (job) this.store.put('operation', { ...job, logs: [...job.logs.slice(-399), { at: now(), message: this.store.redact(message) }] }); }
+  telemetryTick() { return this.telemetry.collect(); }
   async runNext() {
     if (this.running.size) return false;
     const job = this.store.list('operation').find(item => item.state === 'queued'); if (!job) return false;
     const controller = new AbortController(); let deploymentSource; this.running.set(job.id, controller);
     this.store.put('operation', { ...job, state: 'running', startedAt: now() });
     try {
-      const actor = this.store.get('credential', job.actorId);
-      ensure(actor && !actor.revokedAt && Date.parse(actor.expiresAt) > Date.now(), 'The credential was revoked or expired before this operation started.', 403);
-      allow(actor, job.permission, job.projectId);
+      const actor = job.actorId === 'system' ? { id: 'system', kind: 'system', scopes: [] } : this.store.get('credential', job.actorId);
+      if (job.actorId !== 'system') {
+        ensure(actor && !actor.revokedAt && Date.parse(actor.expiresAt) > Date.now(), 'The credential was revoked or expired before this operation started.', 403);
+        allow(actor, job.permission, job.projectId);
+      }
       const app = this.store.get('application', job.resourceId), database = this.store.get('database', job.resourceId);
       if (app && job.input.expectedRevision !== undefined) ensure(app.configRevision === job.input.expectedRevision, 'Application configuration changed after this operation was queued. Review and submit again.', 409, 'stale_revision');
       const log = message => this.log(job.id, message), context = { job, app, database, store: this.store, signal: controller.signal, log, options: this.options };
@@ -119,13 +128,17 @@ export class ControlPlane {
         const record = this.store.create('release', { appId: app.id, projectId: app.projectId, sourceId: source.id, configRevision: app.configRevision, configuration: { env: app.env, bindings: app.bindings, port: app.port, startCommand: app.startCommand, rootDirectory: app.rootDirectory }, ...release });
         const current = this.store.get('application', app.id); this.store.put('application', { ...current, activeReleaseId: record.id, observedState: 'running', lastDeploymentAt: now() });
         syncApplicationDomain(this, app, record);
+        if (!this.store.list('domainAddress').some(address => address.destination?.appId === app.id)) syncDefaultAddress(this, this.store.get('application', app.id) || app);
         await this.driver.retirePrevious?.({ ...context, release });
+        await this.pruneDeployments(context, record);
         if (source.kind === 'github') await this.feedback(source, 'success', 'Verified release is serving', log);
         this.finish(job, 'succeeded', { releaseId: record.id, sourceId: source.id, url: release.url });
       } else if (job.type === 'application.restart' || job.type === 'application.stop') {
         ensure(this.driver?.lifecycle, 'The host execution adapter is not enabled.', 503, 'host_not_configured');
         const observed = await this.driver.lifecycle(context);
         this.store.put('application', { ...app, observedState: observed.state }); this.finish(job, 'succeeded', observed);
+      } else if (job.type === 'cron.run') {
+        this.finish(job, 'succeeded', await runCronJob(this, context));
       } else if (job.type === 'dns.publish') { ensure(this.driver?.publishDNS, 'The authoritative DNS adapter is not configured.', 503, 'host_not_configured'); this.finish(job, 'succeeded', await this.driver.publishDNS(context));
       } else if (job.type === 'domain.check') { this.finish(job, 'succeeded', await checkDomain(this, job.input.zoneId));
       } else if (job.type === 'domain.publish') { this.finish(job, 'succeeded', await publishAddress(this, context));
@@ -145,6 +158,16 @@ export class ControlPlane {
       } else if (['database.users', 'database.network', 'database.tool'].includes(job.type)) {
         const action = { 'database.users': 'databaseUsers', 'database.network': 'databaseNetwork', 'database.tool': 'databaseTool' }[job.type]; ensure(this.driver?.[action], 'This database service adapter is not enabled.', 503, 'host_not_configured');
         const observed = await this.driver[action](context); this.finish(job, 'succeeded', observed);
+      } else if (job.type === 'database.delete') {
+        ensure(this.driver?.databaseDelete, 'The database host adapter is not enabled.', 503, 'host_not_configured');
+        ensure(database, 'The database record is already gone.', 404);
+        const observed = await this.driver.databaseDelete(context);
+        this.store.remove('database', database.id); if (database.passwordRef) this.store.forget(database.passwordRef); if (database.caRef) this.store.forget(database.caRef);
+        for (const user of this.store.list('databaseUser')) {
+          if (user.id === database.userId) { this.store.remove('databaseUser', user.id); this.store.forget(user.passwordRef); }
+          else if ((user.grants || []).some(grant => grant.databaseId === database.id)) this.store.put('databaseUser', { ...user, grants: user.grants.filter(grant => grant.databaseId !== database.id) });
+        }
+        this.finish(job, 'succeeded', observed);
       } else if (job.type === 'mail.reconcile') {
         ensure(this.driver?.mailReconcile, 'The mail execution adapter is not enabled.', 503, 'host_not_configured');
         this.finish(job, 'succeeded', await this.driver.mailReconcile(context));
@@ -173,6 +196,18 @@ export class ControlPlane {
   finish(job, state, outcome, error) {
     const latest = this.store.get('operation', job.id); this.store.put('operation', { ...latest, state, ...(outcome ? { result: outcome } : {}), ...(error ? { error } : {}), finishedAt: now() });
     this.store.audit({ id: job.actorId }, job.type, job.resourceId, state);
+  }
+  async pruneDeployments(context, record) {
+    const keep = 10;
+    const releases = this.store.list('release').filter(item => item.appId === context.app.id).sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
+    const keepIds = new Set(releases.slice(-keep).map(item => item.id)); keepIds.add(record.id);
+    const stale = releases.filter(item => !keepIds.has(item.id));
+    if (!stale.length) return;
+    const keepTags = [...new Set(releases.slice(-keep).map(item => item.image).filter(Boolean))];
+    let reclaimed = 0;
+    try { if (this.driver?.pruneImages) reclaimed = await this.driver.pruneImages({ ...context, release: record }, keepTags); } catch { /* Image cleanup is best effort; it retries on the next deployment. */ }
+    for (const item of stale) this.store.put('release', { ...item, state: 'pruned', image: null, container: null });
+    this.log(context.job.id, `Retained the ${Math.min(keep, releases.length)} most recent releases. ${stale.length} older release record${stale.length === 1 ? '' : 's'} and ${reclaimed || 0} unused image${reclaimed === 1 ? '' : 's'} were reclaimed.`);
   }
   async feedback(source, state, description, log) { try { await this.github.status(source.repository, source.commit, state, description, this.options.publicURL ? `${this.options.publicURL}/#deployments` : null); } catch (error) { log('GitHub status delivery failed: ' + error.message); } }
   environment(app) {
@@ -244,6 +279,11 @@ export class ControlPlane {
     const databaseResult = await databaseOperations(this, actor, method, parts, input, context); if (databaseResult) return databaseResult;
     const mailResult = await mailOperations(this, actor, method, parts, input, context); if (mailResult) return mailResult;
     if (collection === 'overview' && method === 'GET') return result(await overview(this, actor));
+    if (collection === 'metrics' && method === 'GET') {
+      owner(actor);
+      const hours = Number(context.query?.get('hours') || 24), samples = this.telemetry.history(hours), recent = this.telemetry.history(24);
+      return result({ retentionHours: 24, sampledAt: samples.at(-1)?.at || null, alerts: this.telemetry.alertsFrom(recent), samples });
+    }
     if (collection === 'file-archives') return fileArchives(this, actor, method, id, input, context);
     if (collection === 'mfa') return mfaRequest(this, actor, method, id, input);
     if (collection === 'session') {
@@ -269,7 +309,7 @@ export class ControlPlane {
         this.resource(actor, 'project', input.projectId, 'apps:write');
         ensure(this.store.list('application').filter(app => app.projectId === input.projectId).length < 50, 'This project has reached its application limit.', 409);
         const app = this.store.create('application', { projectId: input.projectId, name: label(input.name, 63), framework: 'node', rootDirectory: '.', port: 3000, buildCommand: '', startCommand: 'npm start', source: { kind: 'zip' }, env: [], bindings: [], configRevision: 1, observedState: 'draft', activeReleaseId: null });
-        await mkdir(this.workspace(app.id), { recursive: true, mode: 0o700 }); this.store.audit(actor, 'application.create', app.id); return result(this.safeApplication(app), 201);
+        await mkdir(this.workspace(app.id), { recursive: true, mode: 0o700 }); this.store.audit(actor, 'application.create', app.id); syncDefaultAddress(this, app); return result(this.safeApplication(app), 201);
       }
       const readScope = ['sources', 'files', 'logs'].includes(action) ? action === 'files' ? 'files:read' : action === 'logs' ? 'logs:read' : 'apps:read' : 'apps:read';
       const app = this.resource(actor, 'application', id, method === 'GET' ? readScope : action === 'sources' ? 'sources:write' : action === 'files' ? 'files:write' : action === 'deployments' || ['restart', 'stop'].includes(action) ? 'deployments:write' : 'apps:write');
@@ -298,6 +338,25 @@ export class ControlPlane {
         for (const field of ['buildCommand', 'startCommand']) if (input[field] !== undefined) { ensure(typeof input[field] === 'string' && input[field].length <= 500 && !input[field].includes('\0'), 'Invalid application command.'); fields[field] = input[field]; }
         if (input.source) { ensure(['github', 'zip', 'folder'].includes(input.source.kind), 'Choose GitHub, ZIP or File Manager.'); fields.source = input.source.kind === 'github' ? { kind: 'github', repository: githubRepository(input.source.repository), branch: label(input.source.branch || 'main', 200), autoDeploy: input.source.autoDeploy === true } : { kind: input.source.kind }; }
         const updated = this.store.put('application', { ...app, ...fields, configRevision: app.configRevision + 1 }); this.store.audit(actor, 'application.configure', id); return result(this.safeApplication(updated));
+      }
+      if (!action && method === 'DELETE') {
+        ensure(context.query?.get('confirm') === app.name, 'Type the exact application name to confirm deletion. Nothing was removed.', 409, 'confirm_required');
+        ensure(!this.store.list('operation').some(item => item.resourceId === id && !terminal.has(item.state)), 'Wait for queued or running operations to finish before deleting this application.', 409);
+        ensure(this.driver?.destroy, 'The VPS execution adapter is not enabled. The application was not removed.', 503, 'host_not_configured');
+        const observed = await this.driver.destroy({ app, store: this.store, log: () => {} });
+        for (const address of this.store.list('domainAddress').filter(item => item.destination?.appId === id || item.routeId === id)) {
+          const current = this.store.get('domainAddress', address.id); if (!current) continue;
+          this.store.put('domainAddress', { ...current, destination: { kind: 'none' }, routeId: current.routeId === id ? null : current.routeId, ssl: false, certificate: { state: 'pending' }, liveStatus: { label: 'Choose destination', tone: 'gray', dnsReady: false, hint: 'The application was deleted. Assign a new destination, then publish.' } });
+        }
+        for (const credential of this.store.list('mediaCredential').filter(item => item.appId === id)) this.store.put('mediaCredential', { ...credential, revokedAt: now() });
+        const githubCredential = this.store.get('credential', 'github_' + id); if (githubCredential) this.store.put('credential', { ...githubCredential, revokedAt: now() });
+        for (const source of this.store.list('source').filter(item => item.appId === id)) { await rm(source.directory, { recursive: true, force: true }); this.store.remove('source', source.id); }
+        for (const release of this.store.list('release').filter(item => item.appId === id)) this.store.remove('release', release.id);
+        await rm(this.workspace(id), { recursive: true, force: true });
+        for (const scheduled of this.store.list('cronJob').filter(item => item.applicationId === id)) this.store.put('cronJob', { ...scheduled, applicationId: null, enabled: false, nextRunAt: null, lastState: 'unassigned' });
+        this.store.remove('application', id);
+        this.store.audit(actor, 'application.delete', id, 'succeeded');
+        return result({ deleted: true, ...observed });
       }
       if (action === 'environment' && method === 'PUT') {
         ensure(input.expectedRevision === app.configRevision, 'Refresh the application before changing its environment.', 409);
@@ -349,6 +408,7 @@ export class ControlPlane {
         if (method === 'DELETE') { ensure(path !== this.workspace(id), 'The application workspace itself cannot be removed.'); const trash = join(this.store.directory, 'trash', randomUUID()); await mkdir(resolve(trash, '..'), { recursive: true, mode: 0o700 }); await rename(path, trash); this.store.audit(actor, 'project.file.trash', id); return result({ removed: true, retainedInTrash: true, deployRequired: true }); }
       }
       if (action === 'deployments' && method === 'GET') return result(this.store.list('operation').filter(item => item.resourceId === id && item.type === 'deployment.create'));
+      if (action === 'releases' && method === 'GET') return result(this.store.list('release').filter(item => item.appId === id).map(item => ({ ...item, state: item.id === app.activeReleaseId ? 'active' : item.state || 'retired' })).reverse());
       if (action === 'runtime-logs' && method === 'GET') { allow(actor, 'logs:read', app.projectId); ensure(this.driver?.runtimeLogs, 'Runtime log inspection is not enabled.', 503, 'host_not_configured'); return result(await this.driver.runtimeLogs({ app, store: this.store, signal: AbortSignal.timeout(15000), log() {} })); }
       if (action === 'logs' && method === 'GET') return result(this.store.list('operation').filter(item => item.resourceId === id).flatMap(item => item.logs.map(line => ({ operationId: item.id, ...line }))).slice(-400));
       if (action === 'deployments' && method === 'POST') {
@@ -373,6 +433,13 @@ export class ControlPlane {
       }
       const database = this.resource(actor, 'database', id, method === 'GET' ? 'databases:read' : 'databases:write');
       if (!action && method === 'GET') return result(this.safeDatabase(database));
+      if (!action && method === 'DELETE') {
+        const bound = this.store.list('application').filter(app => (app.bindings || []).some(binding => binding.kind === 'database' && binding.resourceId === id));
+        ensure(!bound.length, 'Unlink the bound applications first: ' + bound.map(app => app.name).join(', ') + '.', 409);
+        this.store.audit(actor, 'database.delete', id);
+        if (database.external) { this.store.remove('database', id); this.store.forget(database.passwordRef); if (database.caRef) this.store.forget(database.caRef); return result({ removed: true }); }
+        return result(this.enqueue(actor, 'database.delete', database, {}, key, 'databases:write'), 202);
+      }
       if (action === 'test' && method === 'POST') return result(this.enqueue(actor, 'database.test', database, {}, key, 'databases:write'), 202);
       if (action === 'backups' && detail && method === 'GET') { const backup = this.store.get('operation', detail); ensure(backup?.resourceId === id && backup.type === 'database.backup' && backup.state === 'succeeded' && backup.result?.sha256, 'A completed backup for this database is required.', 404); return { status: 200, file: join(this.store.directory, 'backups', detail + '.sql'), type: 'application/sql', filename: database.database + '.sql' }; }
       if (action === 'backups' && method === 'POST') { ensure(!database.external, 'Back up an external database using its hosting provider first.'); return result(this.enqueue(actor, 'database.backup', database, {}, key, 'databases:write'), 202); }
@@ -414,6 +481,97 @@ export class ControlPlane {
       if (method === 'POST') { const parsed = sshPublicKey(input.publicKey); const activeKeys = this.store.list('sshKey').filter(record => !record.revokedAt); ensure(activeKeys.length < 25 && Buffer.byteLength(JSON.stringify([...activeKeys.map(record => record.key), parsed.key])) < 30000, 'This managed SSH account supports up to 25 keys and 30 KiB of public-key data.'); ensure(!this.store.list('sshKey').some(record => record.fingerprint === parsed.fingerprint && !record.revokedAt), 'This key is already registered.', 409); const record = this.store.create('sshKey', { name: label(input.name), ...parsed, revokedAt: null }); const job = this.enqueue(actor, 'ssh.reconcile', { id: 'ssh', projectId: null }, {}, key, 'apps:write'); this.store.audit(actor, 'ssh.key.add', record.id); return result({ key: { id: record.id, name: record.name, fingerprint: record.fingerprint }, operation: job }, 202); }
       if (method === 'DELETE') { const record = this.store.get('sshKey', id); ensure(record, 'SSH key not found.', 404); this.store.put('sshKey', { ...record, revokedAt: now() }); this.store.audit(actor, 'ssh.key.revoke', id); return result(this.enqueue(actor, 'ssh.reconcile', { id: 'ssh', projectId: null }, {}, key, 'apps:write'), 202); }
     }
+    if (collection === 'cron-jobs') {
+      if (method === 'GET' && !id) {
+        if (!actor.owner) { ensure(actor.scopes.includes('jobs:read'), 'Permission required: jobs:read.', 403, 'permission_denied'); return result(this.store.list('cronJob').filter(item => actor.projectIds.includes(item.projectId)).map(job => this.cron.safe(job))); }
+        return result(this.store.list('cronJob').map(job => this.cron.safe(job)));
+      }
+      owner(actor);
+      if (method === 'POST' && !id) {
+        const schedule = String(input.schedule || '').trim(); ensure(parseCron(schedule), 'Enter a valid five-part cron expression, such as 0 2 * * *.', 400, 'invalid_schedule');
+        const command = String(input.command || '').trim(); ensure(command && command.length <= 2000, 'Enter the command to run (up to 2000 characters).', 400);
+        const app = this.store.get('application', input.applicationId); ensure(app, 'Choose the application this job runs in.', 400);
+        const job = this.store.create('cronJob', { projectId: app.projectId, applicationId: app.id, name: label(input.name, 70), command, schedule, enabled: input.enabled === true, createdAt: now(), nextRunAt: null, lastRunAt: null, lastState: null, lastDurationMs: null, lastExitCode: null });
+        this.store.audit(actor, 'cron.create', job.id);
+        return result(this.cron.safe(job), 201);
+      }
+      const cronJob = this.store.get('cronJob', id); ensure(cronJob, 'Cron job not found.', 404);
+      if (method === 'PATCH') {
+        const fields = {};
+        if (input.schedule !== undefined) { ensure(parseCron(input.schedule), 'Enter a valid five-part cron expression, such as 0 2 * * *.', 400, 'invalid_schedule'); fields.schedule = String(input.schedule).trim(); fields.nextRunAt = null; }
+        if (input.command !== undefined) { const command = String(input.command).trim(); ensure(command && command.length <= 2000, 'Enter the command to run.', 400); fields.command = command; }
+        if (input.name !== undefined) fields.name = label(input.name, 70);
+        if (input.enabled !== undefined) { fields.enabled = input.enabled === true; fields.nextRunAt = null; }
+        if (input.applicationId !== undefined) { const app = this.store.get('application', input.applicationId); ensure(app, 'Choose an existing application.', 400); fields.applicationId = app.id; fields.projectId = app.projectId; fields.nextRunAt = null; }
+        this.store.put('cronJob', { ...cronJob, ...fields });
+        this.store.audit(actor, 'cron.configure', cronJob.id);
+        return result(this.cron.safe(this.store.get('cronJob', id)));
+      }
+      if (method === 'DELETE') { this.store.remove('cronJob', id); this.store.audit(actor, 'cron.delete', id); return result({ deleted: true }); }
+      if (action === 'runs' && method === 'GET') return result(this.store.list('operation').filter(item => item.type === 'cron.run' && item.input?.cronJobId === id).slice(-15).map(({ input, ...safe }) => safe));
+      if (action === 'run' && method === 'POST') {
+        const app = this.store.get('application', cronJob.applicationId); ensure(app, 'Assign an application before running this job.', 409);
+        ensure(app.observedState === 'running', 'The application is not running. Start it, then run the job.', 409);
+        return result(this.enqueue(actor, 'cron.run', app, { cronJobId: cronJob.id, source: 'manual' }, context.idempotencyKey, null), 202);
+      }
+    }
+    if (collection === 'infrastructure') {
+      owner(actor);
+      if (method !== 'GET') throw new Problem(405, 'Read-only infrastructure status.');
+      const summary = { hostExecutionEnabled: this.driver?.enabled === true, scannerConfigured: this.options.scanner === 'clamdscan', sshConfigured: !!this.store.get('setting', 'ssh') || !!this.options.sshHome, health: null };
+      if (this.driver?.health) { try { summary.health = await this.driver.health({ store: this.store, log: () => {} }); } catch (error) { summary.healthError = error.message; } }
+      const backups = this.store.list('operation').filter(item => item.type === 'database.backup' && item.state === 'succeeded').map(item => item.finishedAt || item.startedAt).sort();
+      summary.lastBackupAt = backups.at(-1) || null; summary.backupCount = backups.length;
+      this.store.audit(actor, 'infrastructure.view', 'infrastructure');
+      return result(summary);
+    }
+    if (collection === 'account' && id === 'password' && method === 'POST') {
+      owner(actor);
+      const account = this.store.get('owner', 'owner'); ensure(account, 'Complete initial setup first.', 409);
+      ensure(await passwordMatches(input.currentPassword, account.passwordHash), 'The current password is incorrect.', 401, 'authentication_required');
+      const password = String(input.newPassword || ''); ensure(password.length >= 12 && password.length <= 200, 'Use a password of at least 12 characters.', 400);
+      ensure(password !== input.currentPassword, 'Choose a password you have not used on this account before.', 400);
+      const next = this.store.get('owner', 'owner'); ensure(next.passwordHash === account.passwordHash && next.mfaSecretRef === account.mfaSecretRef, 'The account changed. Try again.', 409);
+      this.store.put('owner', { ...next, passwordHash: await passwordHash(password) });
+      let revoked = 0;
+      for (const credential of this.store.list('credential').filter(item => item.kind === 'session' && !item.revokedAt && item.id !== actor.id)) { this.store.put('credential', { ...credential, revokedAt: now() }); revoked++; }
+      this.store.audit(actor, 'account.password', 'owner');
+      return result({ changed: true, otherSessionsRevoked: revoked });
+    }
+    if (collection === 'sessions') {
+      owner(actor);
+      if (method === 'GET') return result(this.store.list('credential').filter(item => item.kind === 'session' && !item.revokedAt && Date.parse(item.expiresAt) > Date.now()).map(({ hash, ...safe }) => ({ ...safe, current: safe.id === actor.id })).sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')));
+      if (method === 'DELETE') {
+        const credential = this.store.get('credential', id);
+        ensure(credential?.kind === 'session' && !credential.revokedAt, 'That session no longer exists.', 404);
+        ensure(credential.id !== actor.id, 'Use sign out to end this session.', 409);
+        this.store.put('credential', { ...credential, revokedAt: now() });
+        this.store.audit(actor, 'session.revoke', id);
+        return result({ revoked: id });
+      }
+    }
+    if (collection === 'preferences') {
+      owner(actor);
+      const stored = this.store.get('setting', 'preferences');
+      const defaults = { id: 'preferences', notifications: { security: true, deployments: true, backups: true, ssl: true }, security: { failedLoginAlerts: true, confirmSensitive: true, sslExpiryAlerts: true }, general: { workspaceName: 'My workspace', displayName: 'Server admin', contactEmail: null, timezone: 'UTC', language: 'en', dateFormat: 'DD MMM YYYY' }, resourceAlerts: { cpu: 80, memory: 85, disk: 85 } };
+      if (method === 'GET' && !id) return result(stored ? { ...defaults, ...stored } : defaults);
+      if (method === 'PUT' && !id) {
+        const flags = (base, values, keys) => { const out = { ...(base || {}) }; for (const key of keys) if (values?.[key] !== undefined) out[key] = values[key] === true; return out; };
+        const general = { ...(defaults.general), ...(stored?.general || {}), ...(input.general || {}) };
+        general.workspaceName = label(general.workspaceName || 'My workspace', 60);
+        general.displayName = label(general.displayName || 'Server admin', 60);
+        general.contactEmail = general.contactEmail ? String(general.contactEmail).trim() : null;
+        general.timezone = /^[/\w+-]{2,40}$/.test(general.timezone || 'UTC') ? general.timezone : 'UTC';
+        general.language = ['en', 'sw'].includes(general.language) ? general.language : 'en';
+        general.dateFormat = ['DD MMM YYYY', 'YYYY-MM-DD', 'MM/DD/YYYY'].includes(general.dateFormat) ? general.dateFormat : 'DD MMM YYYY';
+        const alerts = { ...(defaults.resourceAlerts), ...(stored?.resourceAlerts || {}) };
+        for (const key of ['cpu', 'memory', 'disk']) if (input.resourceAlerts?.[key] !== undefined) { const value = Number(input.resourceAlerts[key]); ensure(Number.isInteger(value) && value >= 50 && value <= 99, 'Set alert thresholds between 50 and 99 percent.', 400); alerts[key] = value; }
+        const preferences = { id: 'preferences', notifications: flags(stored?.notifications ?? defaults.notifications, input.notifications, ['security', 'deployments', 'backups', 'ssl']), security: flags(stored?.security ?? defaults.security, input.security, ['failedLoginAlerts', 'confirmSensitive', 'sslExpiryAlerts']), general, resourceAlerts: alerts };
+        this.store.put('setting', preferences); this.store.audit(actor, 'preferences.update', 'preferences');
+        return result(preferences);
+      }
+    }
+    if (collection === 'snapshots') { const response = await snapshotOperations(this, actor, method, id, action, input, context); return result(response.body, response.status); }
     if (collection === 'ai' && this.options.ai) return this.options.ai.handle(this, actor, method, id, action, input, context);
     throw new Problem(404, 'API operation not found.');
   }

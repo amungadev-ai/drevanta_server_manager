@@ -56,6 +56,25 @@
 .dv-unified[data-auth-state=checking] .unified-host{visibility:hidden}
 .dv-unified[data-auth-state=checking] body:after{content:"Opening Drevanta…";position:fixed;inset:0;display:grid;place-items:center;background:var(--bg,var(--paper));color:var(--muted);font:400 14px/1.5 var(--font-ui);z-index:2147483000}
 
+/* Live alert strip: wrapped, breakable, actionable — long container ids must never overflow. */
+.dv-unified .live-alert-strip{display:grid;gap:10px;background:#fdf1f0;border:1px solid #eccfcc;border-radius:12px;padding:14px;margin:0 0 18px}
+.dv-unified .live-alert-head{display:flex;gap:8px;align-items:center;color:#8f2f2f;font-size:13px}
+.dv-unified .live-alert-head svg{flex-shrink:0}
+.dv-unified .live-alert-card{display:flex;gap:14px;align-items:center;justify-content:space-between;background:#fff;border:1px solid #eccfcc;border-radius:10px;padding:12px 14px;flex-wrap:wrap}
+.dv-unified .live-alert-copy{min-width:0;flex:1 1 260px}
+.dv-unified .live-alert-copy strong{color:#263d32;font-size:14px}
+.dv-unified .live-alert-copy p{margin:3px 0 0;color:#52675a;font-size:13px;overflow-wrap:anywhere}
+.dv-unified .live-alert-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.dv-unified .live-alert-actions .button.small{padding:6px 12px;font-size:12px}
+/* Settings layout balance: columns align to the top, long values wrap, nothing overflows. */
+.dv-unified .workspace-settings-grid{align-items:start}
+.dv-unified .workspace-settings-grid>.panel,.dv-unified .workspace-settings-grid>div{min-width:0}
+.dv-unified .workspace-settings-grid .setting-readonly-row span,.dv-unified .workspace-settings-grid .setting-readonly-row strong{overflow-wrap:anywhere}
+.dv-unified .live-infra-rows{display:grid;gap:2px;margin-top:14px}
+.dv-unified .live-sessions{display:grid;gap:2px;margin:10px 0 4px}
+.dv-unified .live-projects-panel{margin-bottom:18px}
+.dv-unified .live-mfa-qr{display:flex;justify-content:center;padding:8px}
+.dv-unified .live-mfa-qr svg{max-width:200px;height:auto}
 /* Project and infrastructure views in the connected console. */
 .dv-unified main.live-refined .page-header h1{font-size:2.25rem;line-height:2.5rem;font-weight:700;letter-spacing:-.05em;margin-block:0 8px;overflow-wrap:anywhere}
 .dv-unified main.live-refined .section-title{display:flex;align-items:center;gap:8px}

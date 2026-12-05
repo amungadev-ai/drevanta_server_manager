@@ -30,5 +30,9 @@ const server = createControlServer(plane, { ...options, log: value => console.er
 const port = Number(process.env.PORT || 8787), host = process.env.HOST || '127.0.0.1';
 server.listen(port, host, () => console.log(`Drevanta control plane listening on ${host}:${server.address().port}. Host execution ${options.enabled ? 'enabled' : 'disabled'}.`));
 const worker = setInterval(() => { plane.runNext().catch(error => console.error(plane.store.redact(error.message))); plane.bootstrap.runNext().catch(error => console.error(plane.store.redact(error.message))); }, 500);
-async function stop() { clearInterval(worker); server.close(); for (const controller of plane.running.values()) controller.abort(); while (plane.running.size || plane.bootstrap.running) await new Promise(resolvePromise => setTimeout(resolvePromise, 100)); plane.close(); process.exit(0); }
+plane.telemetryTick().catch(() => {});
+plane.cron.tick();
+const sampler = setInterval(() => { plane.telemetryTick().catch(() => {});
+plane.cron.tick(); }, 60000);
+async function stop() { clearInterval(worker); clearInterval(sampler); clearInterval(scheduler); server.close(); for (const controller of plane.running.values()) controller.abort(); while (plane.running.size || plane.bootstrap.running) await new Promise(resolvePromise => setTimeout(resolvePromise, 100)); plane.close(); process.exit(0); }
 process.once('SIGTERM', stop); process.once('SIGINT', stop);

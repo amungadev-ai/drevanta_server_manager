@@ -7,14 +7,18 @@ import { ensure, owner, Problem } from './security.mjs';
 let source;
 try { source = await readFile(new URL('../public/unified-v1.7/domain-model.js', import.meta.url), 'utf8'); }
 catch { source = await readFile(new URL('../ui/unified-v1.7/domain-model.js', import.meta.url), 'utf8'); }
-function model(plane) {
+export function model(plane) {
   if (!plane.domainModel) { const sandbox = { window: {}, URL, TextEncoder, structuredClone, crypto: globalThis.crypto }; runInNewContext(source, sandbox, { timeout: 1000 }); plane.domainModel = sandbox.window.DrevantaDomains; }
   plane.domainModel.platform.ipv4 = plane.options.serverIP || ''; plane.domainModel.platform.ipv6 = plane.options.serverIPv6 || ''; return plane.domainModel;
 }
+/* The built-in IP address zone gives every application a real, resolvable
+ * hostname (subdomain of sslip.io pointing at the VPS IP) so public HTTPS
+ * works before the operator owns a domain. A real domain always takes over. */
+export function builtinZoneName(serverIP) { return String(serverIP || '').trim().replaceAll('.', '-') + '.sslip.io'; }
 export function domainState(plane) {
   return { apps: plane.store.list('application'), domainZones: plane.store.list('domainZone'), domains: plane.store.list('domainAddress'), dns: plane.store.list('dnsRecord'), dnsInfrastructure: plane.store.get('setting', 'dns') || { nameservers: [], ipv4: plane.options.serverIP || '', ipv6: '' } };
 }
-function save(plane, state) {
+export function save(plane, state) {
   plane.store.transaction(() => { for (const [kind, values] of [['domainZone', state.domainZones], ['domainAddress', state.domains], ['dnsRecord', state.dns]]) { const present = new Set(values.map(item => item.id)); for (const item of plane.store.list(kind)) if (!present.has(item.id)) plane.store.remove(kind, item.id); for (const item of values) plane.store.put(kind, item); } });
 }
 function destination(plane, value) {
@@ -48,11 +52,14 @@ async function domainOperationsInternal(plane, actor, method, parts, input, cont
   if (collection === 'domains') {
     if (!id && method === 'GET') {
       for (const app of state.apps.filter(app => app.hostname).sort((a, b) => Number(!!plane.store.get('release', b.activeReleaseId)?.url) - Number(!!plane.store.get('release', a.activeReleaseId)?.url))) if (!plane.store.list('domainAddress').some(address => address.name === app.hostname)) syncApplicationDomain(plane, app, plane.store.get('release', app.activeReleaseId));
+      for (const app of state.apps.filter(app => !state.domains.some(address => address.destination?.appId === app.id))) syncDefaultAddress(plane, app);
       return result(domainState(plane));
     }
     if (!id && method === 'POST') {
       const zone = kernel.addZone(state, { name: input.name, dnsMode: input.dnsMode || 'managed', destination: destination(plane, input.destination), www: input.www === true }); save(plane, state); plane.store.audit(actor, 'domain.create', zone.id);
-      return result({ zone, ...(zone.dnsMode === 'managed' && state.dnsInfrastructure.nameservers.length >= 2 ? { operation: enqueue('dns.publish', zone) } : {}) }, 201);
+      const attached = [];
+      for (const app of plane.store.list('application').filter(item => !state.domains.some(address => address.destination?.appId === item.id))) { const address = syncDefaultAddress(plane, app); if (address) attached.push(address.name); }
+      return result({ zone, ...(attached.length ? { defaultAddresses: attached } : {}), ...(zone.dnsMode === 'managed' && state.dnsInfrastructure.nameservers.length >= 2 ? { operation: enqueue('dns.publish', zone) } : {}) }, 201);
     }
     const zone = state.domainZones.find(zone => zone.id === id); ensure(zone, 'Domain not found.', 404);
     if (!action && method === 'PUT') { kernel.setDnsMode(state, id, input.dnsMode); save(plane, state); return result(enqueue('dns.publish', zone), 202); }
@@ -77,6 +84,10 @@ async function domainOperationsInternal(plane, actor, method, parts, input, cont
     }
     const address = state.domains.find(address => address.id === id); ensure(address, 'Domain address not found.', 404);
     if (method === 'PUT') {
+      // Adopting a reserved default address: automatic drafts stay unassigned
+      // until the owner assigns them, then they behave like ordinary addresses.
+      const reserved = state.domains.find(address => address.id === id);
+      if (reserved?.automatic && reserved.destination?.kind === 'none') reserved.automatic = false;
       const next = destination(plane, input.destination); kernel.assign(state, id, next); primaryAddress(address); address.liveStatus = { label: 'Pending', tone: 'amber', dnsReady: false, hint: 'Waiting for the server to verify this destination.' }; address.certificate = { state: 'pending' }; save(plane, state);
       return result(enqueue('domain.publish', address, { addressId: id, primary: input.primary === true }), 202);
     }
@@ -132,4 +143,44 @@ function detachPrimary(plane, address) {
  const app = plane.store.get('application', address.routeId || address.destination?.appId); if (!app || app.hostname !== address.name) return;
  const alternate = plane.store.list('domainAddress').find(item => item.id !== address.id && item.destination?.appId === app.id && item.liveStatus?.label === 'Connected');
  plane.store.put('application', { ...app, hostname: alternate?.name || null, configRevision: app.configRevision + 1 }); const release = plane.store.get('release', app.activeReleaseId); if (release) plane.store.put('release', { ...release, url: alternate ? 'https://' + alternate.name : null, serving: alternate ? 'https_proxy' : 'private_only' });
+}
+
+/* Every application receives a reserved default address under the first known
+ * zone. The draft stays unassigned until the owner publishes it, so a missing
+ * DNS record can never break a deployment. */
+export function syncDefaultAddress(plane, app) {
+  try {
+    const state = domainState(plane), kernel = model(plane);
+    if (!app || state.domainZones.length === 0 && !plane.options.serverIP) return null;
+    let zone = state.domainZones.filter(item => item.name).sort((a, b) => a.name.length - b.name.length)[0];
+    let builtin = false;
+    if (!zone && plane.options.serverIP) {
+      const name = builtinZoneName(plane.options.serverIP);
+      try { zone = kernel.addZone(state, { name, dnsMode: 'external', destination: { kind: 'none' } }); } catch { zone = state.domainZones.find(item => item.name === name); }
+      if (zone) { zone.builtin = true; builtin = true; }
+    }
+    if (!zone) return null;
+    const base = String(app.name || 'application').toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'app';
+    let hostname;
+    try { hostname = kernel.hostname(`${base}.${zone.name}`); } catch { return null; }
+    if (state.domains.some(address => address.destination?.appId === app.id || (address.automatic && address.name === hostname))) return null;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const label = attempt ? `${base}-${attempt + 1}` : base;
+      try { hostname = kernel.hostname(`${label}.${zone.name}`); } catch { return null; }
+      if (state.domains.some(address => address.name === hostname && !(address.automatic && address.destination?.kind === 'none'))) continue;
+      const existing = state.domains.find(address => address.name === hostname);
+      if (existing) return existing;
+      const address = kernel.attachHostname(state, hostname, { kind: 'none' }, { automatic: true });
+      address.zoneId = zone.id;
+      address.liveStatus = { label: 'Needs setup', tone: 'amber', dnsReady: false, hint: builtin ? 'The built-in IP address zone resolves automatically. Assign the application as its destination, then publish to verify HTTPS.' : zone.dnsMode === 'managed' ? 'The default address was reserved with a DNS record. Assign the application as its destination, then publish to verify HTTPS.' : 'Point this hostname at the VPS at your DNS provider, assign the application as its destination, then publish to verify HTTPS.' };
+      address.certificate = { state: 'pending' };
+      if (zone.dnsMode === 'managed' && !builtin && plane.options.serverIP) {
+        try { kernel.saveRecord(state, { zoneId: zone.id, type: 'A', name: kernel.relative(zone, hostname), value: plane.options.serverIP, ttl: 3600, origin: 'application' }); } catch { /* The record may already exist; the reserved address draft remains. */ }
+      }
+      save(plane, state);
+      plane.store.audit({ id: 'system' }, 'domain.default.attach', app.id);
+      return address;
+    }
+    return null;
+  } catch { return null; }
 }

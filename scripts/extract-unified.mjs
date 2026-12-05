@@ -7,7 +7,7 @@ import { JSDOM } from 'jsdom';
 const sourcePath = 'public/reference/prototype-v1.7.html';
 const source = readFileSync(sourcePath, 'utf8');
 const sha = text => createHash('sha256').update(text).digest('hex');
-const expectedHash = '350302ff3eb03823b3c09742790fa9589a1a2dbaa51eac59c2780f537a221e35';
+const expectedHash = 'e3571d2a838ae1420e3a46bb2a121ee5d4f48f6cef229e55f5deca7ad979b833';
 if (sha(source) !== expectedHash) throw Error('The authoritative v1.7 source changed. Review that change explicitly before extracting it.');
 const document = parse(source, { sourceCodeLocationInfo: true });
 const assetDirectory = 'public/unified-v1.7';

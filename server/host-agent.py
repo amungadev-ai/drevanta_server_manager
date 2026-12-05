@@ -9,6 +9,7 @@ import re
 import socket
 import socketserver
 import struct
+import time
 import hashlib
 import datetime
 import urllib.parse
@@ -159,10 +160,20 @@ def publish(data, config):
         run(['/usr/bin/openssl', 'x509', '-in', str(certificate), '-noout', '-checkend', '3600'], 20)
         atomic(path, configuration(data, tls=True))
         reload_nginx()
-        try:
-            response = urllib.request.build_opener(NoRedirect).open('https://' + data['hostname'] + data['healthPath'], timeout=15)
-        except urllib.error.HTTPError as error:
-            response = error
+        # systemctl reload is asynchronous: the first worker generation can still
+        # serve the previous certificate for a moment. Verify with short retries
+        # instead of racing the reload and rolling back a correct route.
+        response = None
+        for attempt in range(10):
+            try:
+                response = urllib.request.build_opener(NoRedirect).open('https://' + data['hostname'] + data['healthPath'], timeout=15)
+            except urllib.error.HTTPError as error:
+                response = error
+                break
+            except Exception as verify_error:
+                if attempt == 9:
+                    raise
+                time.sleep(0.3)
         with response:
             if not 200 <= response.status < 400 or response.headers.get('X-Drevanta-Application') != data['applicationId']:
                 raise RuntimeError('The public HTTPS serving path did not verify this application. Check DNS and the health path.')
@@ -249,6 +260,40 @@ def reassign_route(data, config):
             raise RecoveryRequired('Domain reassignment needs recovery: ' + str(recovery)) from error
         raise
 
+
+def health():
+    import shutil
+    result = {}
+    nginx = subprocess.run(['/usr/sbin/nginx', '-t'], capture_output=True, text=True, timeout=20)
+    result['nginx'] = 'ok' if nginx.returncode == 0 else ('error: ' + nginx.stderr.strip()[-200:])
+    docker = subprocess.run(['/usr/bin/docker', 'version', '--format', '{{.Server.Version}}'], capture_output=True, text=True, timeout=20)
+    result['docker'] = docker.stdout.strip() or 'unavailable'
+    usage = shutil.disk_usage('/')
+    result['disk'] = {'totalBytes': usage.total, 'availableBytes': usage.free}
+    meminfo = {}
+    for line in pathlib.Path('/proc/meminfo').read_text().splitlines():
+        key, value = line.split(':', 1)
+        if key in ('MemTotal', 'MemAvailable'):
+            meminfo[key] = int(value.strip().split()[0]) * 1024
+    result['memory'] = {'totalBytes': meminfo.get('MemTotal'), 'availableBytes': meminfo.get('MemAvailable')}
+    result['uptimeSeconds'] = int(float(pathlib.Path('/proc/uptime').read_text().split()[0]))
+    ufw = pathlib.Path('/usr/sbin/ufw')
+    if ufw.exists():
+        status = subprocess.run(['/usr/sbin/ufw', 'status'], capture_output=True, text=True, timeout=20)
+        lines = status.stdout.strip().splitlines()
+        result['firewall'] = {'present': True, 'state': 'active' if 'Status: active' in status.stdout else 'inactive', 'rules': max(0, len(lines) - 4)}
+    else:
+        result['firewall'] = {'present': False, 'state': 'not installed'}
+    parsed = {}
+    for unit in ('drevanta-backup.timer', 'drevanta-renew.timer'):
+        show = subprocess.run(['/bin/systemctl', 'show', unit, '-p', 'LastTriggerUSec', '-p', 'NextElapseUSec', '-p', 'ActiveState', '--no-pager'], capture_output=True, text=True, timeout=20)
+        parsed[unit] = {}
+        for line in show.stdout.splitlines():
+            field, _, value = line.partition('=')
+            parsed[unit][field.replace('USec', '')] = value.strip()
+    result['timers'] = parsed
+    return result
+
 class Handler(socketserver.StreamRequestHandler):
     def handle(self):
         try:
@@ -275,6 +320,9 @@ class Handler(socketserver.StreamRequestHandler):
                 result = remove_route(data, config)
             elif isinstance(data, dict) and data.get('action') == 'proxy.reassign':
                 result = reassign_route(data, config)
+            elif isinstance(data, dict) and data.get('action') == 'health':
+                if set(data) != {'action'}: raise ValueError('Unsupported health operation.')
+                result = {'ok': True, **health()}
             else: result = publish(data, config)
         except Exception as error:
             result = {'ok': False, 'error': str(error)[:2400], 'recoveryRequired': isinstance(error, RecoveryRequired) or getattr(error, 'recovery_required', False)}

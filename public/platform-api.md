@@ -41,6 +41,15 @@ Send `Authorization: Bearer TOKEN`. JSON requests use `Content-Type: application
 
 A deployment's successful result has a release ID and optional URL. A null URL means private-only operation. A source upload is not a deployment. A successful database backup has a checksum and `restoreVerified: false`; a separately tested restore is still needed. Jobs are processed serially on this lightweight first-VPS worker.
 
+
+## Release history, rollback and deletion
+
+`GET /applications/APPLICATION_ID/releases` lists immutable releases, newest first, each with its serving state, source snapshot, container/image references and `active`/`retained`/`pruned` marking. Rollback is a redeployment of an older release's source snapshot through the normal `POST /applications/APPLICATION_ID/deployments` with `sourceId`; the worker rebuilds, health-checks and promotes it with the same gates as any deployment, so rollback never bypasses verification. The ten newest release images are retained; older image tags are reclaimed automatically after a successful deployment and their records stay in the history.
+
+`DELETE /applications/APPLICATION_ID?confirm=APPLICATION_NAME` removes an application after the owner or an authorized agent types its exact name. It refuses while operations are queued or running, removes the published HTTPS route through the host agent, force-removes the application's containers, reclaims its tagged images, deletes source snapshots, project files and release records, and detaches reserved domain addresses. Operation history stays in the audit trail. Host execution must be enabled; the static hosted console cannot delete server resources.
+
+`GET /metrics?hours=24` is owner-only and returns the bounded telemetry history: one sample per minute retained for 24 hours with measured CPU, memory, disk and managed-container state. Derived alerts flag containers killed by their memory limit (OOM) and unexpected stops. The same summary and container alert list are embedded in the owner-only `GET /overview` payload.
+
 ## Direct deployment without GitHub
 
 The connected console uses the original v1.7 wizard and File Manager controls for these same requests. `GET /overview` provides owner-only measured server facts and the actual workspace root; unavailable values are null and no historical graph is fabricated. Saved project ZIPs use `POST /file-archives?projectId=PROJECT_ID` with raw ZIP bytes and `X-File-Name`. `GET /file-archives` returns compact metadata. Extract a saved ZIP with `POST /applications/APPLICATION_ID/files/archive?path=NEW_FOLDER&artifact=ARCHIVE_ID` and an empty JSON object. The archive and application must belong to the same authorized project; checksums are verified and extraction does not overwrite an existing folder.
