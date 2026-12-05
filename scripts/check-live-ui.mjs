@@ -52,6 +52,9 @@ try {
   assert.equal(d.querySelectorAll('.live-metrics .panel').length, 3);
   assert.equal(d.querySelector('.monitoring-charts'), null);
   assert.equal(d.querySelector('.section-title .count-badge').textContent, '0');
+  const monitoringHead = d.querySelector('.data-table thead').textContent;
+  for (const column of ['Container', 'Type', 'CPU', 'Memory', 'Status']) assert.ok(monitoringHead.includes(column), 'monitoring table shows the ' + column + ' column');
+  assert.equal(d.querySelector('.data-table tbody').textContent.trim(), 'No managed containers yet.');
 
   await route('projects');
   async function createProject(name) {

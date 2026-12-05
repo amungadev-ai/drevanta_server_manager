@@ -4,6 +4,9 @@ import { readFile, statfs } from 'node:fs/promises';
 /* Bounded host + container telemetry for one VPS. One sample per minute,
  * retained for 24 hours, with out-of-memory and unexpected-stop detection. */
 const SAMPLE_MS = 60_000, RETENTION_SAMPLES = 1440;
+const STAT_UNITS = { B: 1, KiB: 1024, MiB: 1024 ** 2, GiB: 1024 ** 3, TiB: 1024 ** 4 };
+const statCpu = text => { const match = /([\d.]+)\s*%/.exec(text || ''); return match ? Math.round(Number(match[1]) * 10) / 10 : null; };
+const statBytes = text => { const match = /([\d.]+)\s*(B|KiB|MiB|GiB|TiB)\b/.exec(text || ''); return match ? Math.round(Number(match[1]) * STAT_UNITS[match[2]]) : null; };
 const readAvailable = async () => {
   try { const memory = await readFile('/proc/meminfo', 'utf8'), match = /^MemAvailable:\s+(\d+)\s+kB/m.exec(memory); if (match) return Number(match[1]) * 1024; } catch {}
   return null;
@@ -16,11 +19,21 @@ export class Telemetry {
     try { ids = (await this.plane.driver.docker(['ps', '-aq', '--filter', 'label=drevanta.managed=true'], context, { log: () => {} })).split('\n').filter(Boolean); } catch { return []; }
     if (!ids.length) return [];
     let rows = '';
-    try { rows = await this.plane.driver.docker(['inspect', ...ids, '--format', '{{.Name}}|{{index .Config.Labels "drevanta.application"}}|{{.State.OOMKilled}}|{{.State.Running}}|{{.State.ExitCode}}|{{.RestartCount}}'], context, { log: () => {} }); } catch { return []; }
-    return rows.split('\n').filter(Boolean).map(line => {
-      const [name, appId, oom, running, exitCode, restartCount] = line.split('|');
-      return { name: (name || '').replace(/^\//, ''), appId: appId || null, oomKilled: oom === 'true', running: running === 'true', exitCode: Number(exitCode) || 0, restartCount: Number(restartCount) || 0 };
+    try { rows = await this.plane.driver.docker(['inspect', ...ids, '--format', '{{.Name}}|{{index .Config.Labels "drevanta.application"}}|{{index .Config.Labels "drevanta.database"}}|{{.State.OOMKilled}}|{{.State.Running}}|{{.State.ExitCode}}|{{.RestartCount}}'], context, { log: () => {} }); } catch { return []; }
+    const parsed = rows.split('\n').filter(Boolean).map(line => {
+      const [name, appId, database, oom, running, exitCode, restartCount] = line.split('|');
+      return { name: (name || '').replace(/^\//, ''), appId: appId || null, database: database || null, oomKilled: oom === 'true', running: running === 'true', exitCode: Number(exitCode) || 0, restartCount: Number(restartCount) || 0, cpuPercent: null, memoryBytes: null };
     });
+    /* Real per-container resource usage, sampled from one bounded docker stats call.
+     * When the runtime cannot report stats the fields stay null and the console shows em dashes. */
+    if (parsed.length && typeof this.plane.driver.docker === 'function') {
+      try {
+        const stats = await this.plane.driver.docker(['stats', '--no-stream', '--format', '{{.Name}}|{{.CPUPerc}}|{{.MemUsage}}', ...parsed.map(item => item.name)], context, { log: () => {} });
+        const table = new Map(stats.split('\n').filter(Boolean).map(line => { const [name, cpu, memory] = line.split('|'); return [(name || '').replace(/^\//, ''), [statCpu(cpu), statBytes(memory)]]; }));
+        for (const item of parsed) { const [cpu, memory] = table.get(item.name) || []; if (cpu != null) item.cpuPercent = cpu; if (memory != null) item.memoryBytes = memory; }
+      } catch { /* Stats are best effort; the next sample retries. */ }
+    }
+    return parsed;
   }
   alertsFrom(samples) {
     /* Alerts reflect the latest sample only and are reconciled against live

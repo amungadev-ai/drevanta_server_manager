@@ -10,6 +10,7 @@
   const stateLabel = value => ({ draft: 'Pending', queued: 'Pending', running: 'Running', stopped: 'Stopped', succeeded: 'Ready', failed: 'Failed', blocked: 'Failed', canceled: 'Stopped', recovery_required: 'Failed' }[value] || 'Pending');
   const age = value => value ? new Date(value).toLocaleString() : 'Never';
   const gib = value => value == null ? '—' : (value / 1073741824).toFixed(1);
+  const bytes = value => value == null ? '—' : value >= 1073741824 ? (value / 1073741824).toFixed(1) + ' GiB' : Math.max(1, Math.round(value / 1048576)) + ' MiB';
   const actionButton = (text, action, id = '', tone = 'primary') => `<button class="button ${tone}" data-live-action="${action}" data-id="${e(id)}">${['create-project', 'project-new-app'].includes(action) ? ic('plus') : ''}${e(text)}</button>`;
   const report = error => { if (context && document?.body) native.toast(error.message || String(error), 'error'); };
   function errorIn(element, error) { let node = element?.querySelector('.field-error'); if (!node && element) { node = document.createElement('p'); node.className = 'field-error'; node.setAttribute('role', 'alert'); element.prepend(node); } if (node) node.textContent = error.message || String(error); else report(error); }
@@ -78,14 +79,16 @@
       ['Memory', gib(server.memory.usedBytes) + ' GiB', gib(server.memory.totalBytes) + ' GiB total'],
       ['Storage', server.disk ? gib(server.disk.usedBytes) + ' GiB' : '—', server.disk ? gib(server.disk.totalBytes) + ' GiB total' : 'Measurement unavailable']
     ] : [];
+    const sampled = context.data.overview?.telemetry?.containers || [];
+    const usage = match => { const container = sampled.find(match); return [container?.cpuPercent == null ? '—' : container.cpuPercent.toFixed(1) + '%', bytes(container?.memoryBytes)]; };
     const workloads = [
-      ...context.data.apps.filter(app => app.activeRelease || ['running', 'stopped'].includes(app.observedState)).map(app => [app.name, 'Application', app.observedState]),
-      ...(context.data.dbServices || []).filter(service => service.state !== 'not_installed').map(service => [service.engine === 'mysql' ? 'MySQL' : 'PostgreSQL', 'Database service', service.state])
+      ...context.data.apps.filter(app => app.activeRelease || ['running', 'stopped'].includes(app.observedState)).map(app => { const [cpu, memory] = usage(item => item.appId === app.id); return [app.name, 'Application', app.observedState, cpu, memory]; }),
+      ...(context.data.dbServices || []).filter(service => service.state !== 'not_installed').map(service => { const [cpu, memory] = usage(item => item.database === service.engine); return [service.engine === 'mysql' ? 'MySQL' : 'PostgreSQL', 'Database service', service.state, cpu, memory]; })
     ];
     return native.head('Monitoring', 'Current resource usage on your server.')
       + (metrics.length ? `<div class="metrics-grid live-metrics">${metrics.map(([label, value, detail]) => `<section class="panel pad"><h2>${label}</h2><p class="live-metric-value">${value}</p><p class="muted">${detail}</p></section>`).join('')}</div>` : '<p class="info-strip neutral">Server measurements are unavailable.</p>')
       + native.sectionTitle('Containers', workloads.length)
-      + `<section class="panel"><div class="table-wrap"><table class="data-table"><thead><tr><th scope="col">Container</th><th scope="col">Type</th><th scope="col">Status</th></tr></thead><tbody>${workloads.map(([name, type, health]) => `<tr><th scope="row">${e(name)}</th><td>${type}</td><td><span class="badge ${['ready', 'running'].includes(health) ? 'green' : 'gray'}">${e(health ? health.replaceAll('_', ' ') : 'Unknown')}</span></td></tr>`).join('') || '<tr><td colspan="3">No managed containers yet.</td></tr>'}</tbody></table></div></section>`;
+      + `<section class="panel"><div class="table-wrap"><table class="data-table"><thead><tr><th scope="col">Container</th><th scope="col">Type</th><th scope="col">CPU</th><th scope="col">Memory</th><th scope="col">Status</th></tr></thead><tbody>${workloads.map(([name, type, health, cpu, memory]) => `<tr><th scope="row">${e(name)}</th><td>${type}</td><td>${cpu}</td><td>${memory}</td><td><span class="badge ${['ready', 'running'].includes(health) ? 'green' : 'gray'}">${e(health ? health.replaceAll('_', ' ') : 'Unknown')}</span></td></tr>`).join('') || '<tr><td colspan="5">No managed containers yet.</td></tr>'}</tbody></table></div></section>`;
   }
   function renderInfrastructure(page, id) {
     if (!page || page === 'overview') {
@@ -215,7 +218,121 @@
     main.querySelectorAll('.fm-entry').forEach(row => { const entry = native.state.fileManager.entries.find(item => item.name.toLowerCase() === row.dataset.fileName && fs.parent(item.path) === native.ui.filePath); const label = row.querySelector('.cell-title strong'); if (entry?.kind === 'file' && label && label.dataset.liveFile !== '1') { label.dataset.liveFile = '1'; label.tabIndex = 0; label.setAttribute('role', 'button'); label.dataset.liveAction = 'edit-file'; label.dataset.id = entry.path; } });
     main.querySelectorAll('[data-action="reveal-env"]').forEach(button => { button.title = 'Stored values stay protected. Replace a value to change it.'; });
     const note = main.querySelector('.application-log-page .log-view-note'); if (note) text(note, native.ui.logSource === 'deployment' ? 'Observed build and deployment output from the server.' : 'Runtime log streaming will be connected separately. Deployment logs show actual operation output.');
-    main.querySelectorAll('.detail-stat').forEach(stat => { if (/CPU|Memory/.test(stat.querySelector('span')?.textContent || '')) text(stat.querySelector('strong'), '—'); });
+    const measured = route()[0] === 'applications' && route()[1] ? (context.data.overview?.telemetry?.containers || []).find(item => item.appId === route()[1]) : null;
+    main.querySelectorAll('.detail-stat').forEach(stat => { const label = stat.querySelector('span')?.textContent || ''; if (!/CPU|Memory/.test(label)) return; const strong = stat.querySelector('strong'); if (/CPU/.test(label) && measured?.cpuPercent != null) text(strong, measured.cpuPercent.toFixed(1) + '%'); else if (/Memory/.test(label) && measured?.memoryBytes != null) text(strong, bytes(measured.memoryBytes)); else text(strong, '—'); });
+    if (route()[0] === 'overview' || !route()[0]) {
+      const alerts = context.data.overview?.telemetry?.alerts || [];
+      let strip = main.querySelector('.live-alert-strip');
+      if (alerts.length) {
+        if (!strip) { strip = document.createElement('div'); strip.className = 'live-alert-strip'; strip.setAttribute('role', 'alert'); strip.setAttribute('aria-live', 'assertive'); const anchor = main.querySelector('.live-server-status'); if (anchor?.parentElement) anchor.parentElement.insertBefore(strip, anchor); else main.prepend(strip); }
+        const key = alerts.map(alert => alert.container + ':' + alert.at + ':' + alert.detail).join('|');
+        if (strip.dataset.liveAlerts !== key) {
+          strip.dataset.liveAlerts = key;
+          strip.innerHTML = '<div class="live-alert-head">' + ic('alert-circle') + '<strong>' + e(alerts.length === 1 ? '1 container needs attention' : alerts.length + ' containers need attention') + '</strong></div>' + alerts.map(alert => { const app = context.data.apps?.find(item => item.id === alert.appId); const suffix = String(alert.container || '').split('-').at(-1); return '<div class="live-alert-card"><div class="live-alert-copy"><strong>' + e(app ? app.name : 'A container') + ' stopped unexpectedly</strong><p>' + e(alert.detail) + (suffix ? ' Container <span class="mono">…' + e(suffix) + '</span>.' : '') + '</p></div>' + (app ? '<div class="live-alert-actions"><a class="button ghost small" href="#applications/' + e(app.id) + '/logs">Open logs</a><button class="button small" data-live-action="app-restart" data-id="' + e(app.id) + '">Restart</button></div>' : '<p class="mini-note">Run drevanta doctor on the server for the full check list.</p>') + '</div>'; }).join('');
+        }
+      } else if (strip) strip.remove();
+    }
+    if (route()[0] === 'applications' && route()[2] === 'settings') {
+      const appId = route()[1], danger = main.querySelector('.app-danger-panel');
+      if (danger && !main.querySelector('.live-snapshot-panel')) {
+        const panel = document.createElement('section');
+        panel.className = 'panel live-snapshot-panel';
+        panel.innerHTML = '<div class="settings-section"><div class="section-heading"><div><h3>Snapshots</h3><p>Point-in-time copies of this application on the server. Restore after a bad change; the newest five are kept.</p></div><span class="badge" data-snapshot-count>—</span></div><div class="live-snapshot-rows"><p class="mini-note">Loading snapshots…</p></div><button class="button primary" data-live-action="create-snapshot" data-id="' + e(appId) + '">Create snapshot</button></div>';
+        danger.parentElement.insertBefore(panel, danger);
+        context.request('/snapshots?applicationId=' + encodeURIComponent(appId)).then(({ snapshots }) => {
+          const rows = panel.querySelector('.live-snapshot-rows'), count = panel.querySelector('[data-snapshot-count]');
+          if (count) text(count, snapshots.length + ' kept');
+          if (!snapshots.length) rows.innerHTML = '<p class="mini-note">No snapshots yet. Create one before large file changes.</p>';
+          else rows.innerHTML = snapshots.map(snapshot => '<div class="setting-readonly-row"><span>' + e(new Date(snapshot.createdAt).toLocaleString()) + '<small>' + e(Math.max(1, Math.round(snapshot.bytes / 1024)) + ' KiB') + ' · revision ' + e(snapshot.configRevision) + '</small></span><button class="text-button" data-live-action="restore-snapshot" data-id="' + e(snapshot.id) + '">Restore</button></div>').join('');
+        }).catch(error => { const rows = panel.querySelector('.live-snapshot-rows'); if (rows) rows.innerHTML = '<p class="mini-note">' + e(error.message) + '</p>'; });
+      }
+    }
+    if (route().join('/') === 'settings/general') {
+      const grid = main.querySelector('.workspace-settings-grid');
+      if (grid && !main.querySelector('.live-domain-panel')) {
+        const panel = document.createElement('section');
+        panel.className = 'panel live-domain-panel';
+        panel.innerHTML = '<div class="settings-section"><div class="section-heading"><div><h3>Custom domains</h3><p>Point a domain at this VPS, then let applications ride on it. Without a domain, applications use the built-in IP address zone automatically.</p></div><span class="badge">' + e((context.data.domainState?.domainZones || []).length) + ' connected</span></div><form id="settings-domain-form"><div class="field"><label for="settings-domain-name">Domain name</label><input id="settings-domain-name" name="domain" placeholder="example.com" required spellcheck="false"></div><div class="field"><label for="settings-domain-mode">DNS hosting</label><select id="settings-domain-mode" name="dnsMode"><option value="managed">Move DNS hosting to this server (managed)</option><option value="external">Keep my DNS provider (external)</option></select></div><button class="button primary" type="submit">Add domain</button></form><div class="live-domain-list"></div></div>';
+        grid.prepend(panel);
+      }
+      const list = main.querySelector('.live-domain-list');
+      if (list) {
+        const zones = context.data.domainState?.domainZones || [];
+        const value = zones.map(zone => zone.name + (zone.builtin ? '~ip' : '')).join('|');
+        if (list.dataset.zones !== value) {
+          list.dataset.zones = value;
+          list.innerHTML = zones.map(zone => '<div class="setting-readonly-row"><span>' + e(zone.name) + (zone.builtin ? ' <span class="badge">built-in IP zone</span>' : '') + '</span><strong>' + e(zone.liveStatus?.label || 'Needs setup') + '</strong></div>').join('') || '<p class="mini-note">No domains yet. Applications receive an address under the built-in IP zone automatically, and can be published with HTTPS without owning a domain.</p>';
+        }
+      }
+    }
+    if (route().join('/') === 'settings/account') {
+      const target = [...main.querySelectorAll('.settings-section')].find(node => node.querySelector('h3')?.textContent === 'Active sessions');
+      if (target && !target.querySelector('.live-sessions')) {
+        const sessions = context.data.sessions || [];
+        const list = document.createElement('div');
+        list.className = 'live-sessions';
+        list.innerHTML = sessions.map(session => '<div class="setting-readonly-row"><span>Session …' + e(session.suffix || '') + (session.current ? ' <span class="badge">this browser</span>' : '') + '<small>Started ' + e(new Date(session.createdAt).toLocaleString()) + '</small></span>' + (session.current ? '<strong>Active</strong>' : '<button class="text-button" data-live-action="revoke-session" data-id="' + e(session.id) + '">Revoke</button>') + '</div>').join('') || '<p class="mini-note">No active sessions found.</p>';
+        target.querySelector('p')?.after(list);
+        for (const row of [...target.querySelectorAll('.setting-readonly-row')]) if (row.textContent.includes('Current session · Demo')) row.remove();
+      }
+      const passwordNote = [...main.querySelectorAll('.mini-note')].find(node => node.textContent.includes('no password is transmitted'));
+      if (passwordNote) passwordNote.textContent = 'Changing the password revokes every other signed-in browser and agent session on the server.';
+      const passwordCopy = [...main.querySelectorAll('.settings-section p')].find(node => node.textContent.includes('Authentication is not connected in this prototype'));
+      if (passwordCopy) passwordCopy.textContent = 'Update the password used to sign in to this console. The change applies on the server immediately.';
+    }
+    if (route().join('/') === 'settings/security') {
+      const mfaEnabled = context.data.mfa?.enabled === true;
+      for (const row of main.querySelectorAll('.setting-readonly-row')) {
+        const label = row.querySelector('span')?.textContent || '';
+        if (label.startsWith('Authenticator app')) text(row.querySelector('strong'), mfaEnabled ? 'Enabled' : 'Not set up');
+        if (label.startsWith('Recovery codes')) text(row.querySelector('strong'), mfaEnabled ? (context.data.mfa?.recoveryCodesRemaining ?? 0) + ' remaining' : 'Not configured');
+      }
+      const optional = [...main.querySelectorAll('.badge')].find(node => node.textContent === 'Optional');
+      if (optional && mfaEnabled) text(optional, 'Enabled');
+      const note = [...main.querySelectorAll('.mini-note')].find(node => node.textContent.includes('No real enrollment occurs'));
+      if (note) note.textContent = 'Enrollment uses the server-side TOTP store with real QR setup; recovery codes are shown once when MFA is enabled.';
+    }
+    if (route().join('/') === 'settings/infrastructure') {
+      const infrastructure = context.data.infrastructure, health = infrastructure?.health, server = context.data.overview?.server, telemetry = context.data.overview?.telemetry, backup = context.data.overview?.backup;
+      const percent = (available, total) => total ? Math.round(100 * (total - available) / total) + '% used' : 'Unavailable';
+      const healthPanel = [...main.querySelectorAll('.panel')].find(node => node.querySelector('h3')?.textContent === 'System health checks');
+      if (healthPanel && health && !healthPanel.dataset.liveHealth) {
+        healthPanel.dataset.liveHealth = '1';
+        const badge = healthPanel.querySelector('.badge'); if (badge) text(badge, 'Live');
+        const rows = healthPanel.querySelectorAll('.setting-readonly-row');
+        const values = [health.nginx === 'ok' ? 'Healthy' : String(health.nginx), health.docker && health.docker !== 'unavailable' ? 'Running · ' + health.docker : 'Unavailable', 'Measured by Docker', health.disk ? percent(health.disk.availableBytes, health.disk.totalBytes) : 'Unavailable', infrastructure.sshConfigured ? 'Configured' : 'Not configured', infrastructure.scannerConfigured ? 'Configured' : 'Not configured'];
+        rows.forEach((row, index) => text(row.querySelector('strong'), values[index] ?? '—'));
+        const timers = health.timers || {}, backupTimer = timers['drevanta-backup.timer'] || {}, renewTimer = timers['drevanta-renew.timer'] || {};
+        const list = document.createElement('div'); list.className = 'live-infra-rows';
+        list.innerHTML = [['Memory', health.memory ? percent(health.memory.availableBytes, health.memory.totalBytes) : 'Unavailable'], ['Server uptime', health.uptimeSeconds ? Math.round(health.uptimeSeconds / 3600) + ' h' : '—'], ['Firewall (ufw)', health.firewall ? health.firewall.state + (health.firewall.rules ? ' · ' + health.firewall.rules + ' rules' : '') : 'Not installed'], ['Database backups', infrastructure.lastBackupAt ? 'Last ' + e(new Date(infrastructure.lastBackupAt).toLocaleString()) + ' · ' + infrastructure.backupCount + ' completed' : 'None recorded yet'], ['Backup schedule', backupTimer.ActiveState ? e(backupTimer.LastTrigger) + ' · next ' + e(backupTimer.NextElapse) : 'Timer states unavailable'], ['TLS renewal', renewTimer.ActiveState ? e(renewTimer.LastTrigger) + ' · next ' + e(renewTimer.NextElapse) : 'Timer states unavailable']].map(([label, value]) => '<div class="setting-readonly-row"><span>' + label + '</span><strong>' + value + '</strong></div>').join('');
+        healthPanel.querySelector('.settings-section')?.append(list);
+      }
+      const resourcePanel = [...main.querySelectorAll('.panel')].find(node => node.querySelector('h3')?.textContent === 'Resource target');
+      if (resourcePanel && health?.disk && !resourcePanel.dataset.liveTarget) {
+        resourcePanel.dataset.liveTarget = '1';
+        const values = { 'Memory': health.memory ? gib(health.memory.availableBytes) + ' GiB free of ' + gib(health.memory.totalBytes) : 'Unavailable', 'Storage': gib(health.disk.availableBytes) + ' GB free of ' + gib(health.disk.totalBytes), 'Deployment engine': health.docker && health.docker !== 'unavailable' ? 'Docker ' + health.docker : 'Docker' };
+        for (const row of resourcePanel.querySelectorAll('.setting-readonly-row')) { const label = row.querySelector('span')?.textContent; if (values[label] !== undefined) text(row.querySelector('strong'), values[label]); }
+        const note = resourcePanel.querySelector('.mini-note'); if (note) note.textContent = 'Memory and storage are measured live by the host agent; CPU count and the provider label come from the server plan.';
+      }
+      const rows = main.querySelectorAll('.setting-readonly-row');
+      rows.forEach(row => {
+        const label = row.querySelector('span')?.textContent || '', value = row.querySelector('strong');
+        if (!value) return;
+        if (label === 'Docker engine' && telemetry) text(value, telemetry.containers.length ? telemetry.containers.filter(item => item.running).length + ' of ' + telemetry.containers.length + ' managed containers running' : 'No managed containers yet');
+        else if (label === 'Disk space' && server?.disk) text(value, Math.round(100 * server.disk.usedBytes / server.disk.totalBytes) + '% used, ' + gib(server.disk.availableBytes) + ' GB available');
+        else if (/Nginx|MySQL|DNS resolution/.test(label) && !value.dataset.liveChecked) { text(value, 'Not monitored on this host yet'); value.dataset.liveChecked = '1'; }
+      });
+      const note = main.querySelector('.workspace-settings-grid .mini-note'); if (note && /sample data/.test(note.textContent)) text(note, 'Docker and disk are measured live by the console. Run drevanta doctor over SSH for the full check list.');
+      const backupPanel = [...main.querySelectorAll('section.panel, .panel')].find(panel => /Backup restore verification/.test(panel.querySelector('h3')?.textContent || ''));
+      if (backupPanel) {
+        const badge = backupPanel.querySelector('.badge'); if (badge) text(badge, backup?.state === 'succeeded' ? 'Scheduled daily' : 'Daily timer installed');
+        const state = backupPanel.querySelector('.setting-readonly-row strong');
+        if (state) text(state, backup?.at ? (backup.state === 'succeeded' ? 'Last backup ' + new Date(backup.at).toLocaleString() + (backup.target ? ' · mirrored off-VPS' : ' · local retention only') : 'Needs attention: ' + (backup.error || backup.state)) : 'The daily timer will create the first backup');
+        const backupNote = backupPanel.querySelector('.mini-note'); if (backupNote && /isolated target/.test(backupNote.textContent)) text(backupNote, 'Backups run daily on the server and retain 14 archives. Set DREVANTA_BACKUP_TARGET in server.env to mirror them off-VPS, and test restores in isolation.');
+      }
+      const healthButton = [...healthPanel?.querySelectorAll('button') || []].find(node => node.textContent.includes('Run health checks'));
+      if (healthButton && !healthButton.dataset.liveBound) { healthButton.dataset.liveBound = '1'; healthButton.addEventListener('click', () => { delete healthPanel.dataset.liveHealth; decorateMain(); }); }
+    }
     if (route().join('/') === 'settings/api') { main.querySelectorAll('.info-strip,.mini-note').forEach(node => { if (/demo tokens|design previews|Demo only/.test(node.textContent)) text(node, 'Tokens authenticate the scoped API and can be revoked here. Store them in your agent’s protected environment.'); }); }
     main.querySelectorAll('.terminal-bar span').forEach(node => { if (node.textContent.includes('simulated')) text(node, node.textContent.replace(' · simulated', '')); });
   }
