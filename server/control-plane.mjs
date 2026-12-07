@@ -241,6 +241,7 @@ export class ControlPlane {
         ensure(this.driver?.ssh, 'The managed SSH account is not configured on this host.', 503, 'host_not_configured');
         const observed = await this.driver.ssh(context); this.finish(job, 'succeeded', observed);
       } else if (job.type.startsWith('website.')) {
+        ensure(this.options.websites === true, 'Website hosting is disabled on this server. Set DREVANTA_WEBSITES=1 to enable it.', 503, 'websites_disabled');
         this.finish(job, 'succeeded', await runWebsiteOperation(this, context));
       } else if (job.type.startsWith('service.')) {
         this.finish(job, 'succeeded', await runServiceOperation(this, context));
@@ -340,6 +341,7 @@ export class ControlPlane {
     const domainResult = await domainOperations(this, actor, method, parts, input, context); if (domainResult) return domainResult;
     const databaseResult = await databaseOperations(this, actor, method, parts, input, context); if (databaseResult) return databaseResult;
     const mailResult = await mailOperations(this, actor, method, parts, input, context); if (mailResult) return mailResult;
+    if (parts[0] === 'websites') ensure(this.options.websites === true, 'Website hosting is disabled on this server. Set DREVANTA_WEBSITES=1 to enable it.', 503, 'websites_disabled');
     const websiteResult = await websiteOperations(this, actor, method, parts, input, context); if (websiteResult) return websiteResult;
     const serviceResult = await serviceOperations(this, actor, method, parts, input, context); if (serviceResult) return serviceResult;
     if (collection === 'overview' && method === 'GET') return result(await overview(this, actor));

@@ -7,10 +7,10 @@ import { ensure, owner, Problem } from './security.mjs';
 
 const HOSTNAME = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
-export const CATALOG = [
-  { id: 'redis', label: 'Redis', icon: 'database', description: 'Cache, sessions and queues for your applications on the private network.', image: 'redis:7-alpine', port: 6379, dataPath: '/data', memory: '256m', probe: { kind: 'exec' }, secret: true, connection: 'redis://drevanta-redis:6379 — use the managed password (AUTH) from your application.' },
+export /* The catalogue is intentionally minimal: every entry is an always-on container
+ * on a single VPS. Services are added back per request of the owner. */
+const CATALOG = [
   { id: 'n8n', label: 'n8n', icon: 'webhook', description: 'Workflow automation with a visual editor, webhooks and 400+ integrations.', image: 'docker.n8n.io/n8nio/n8n:1', port: 5678, dataPath: '/home/node/.n8n', memory: '512m', probe: { kind: 'http', path: '/healthz' }, encryptionKey: true, connection: 'Web UI on its published port; webhooks use the attached hostname.' },
-  { id: 'uptime-kuma', label: 'Uptime Kuma', icon: 'activity', description: 'Self-hosted status page and uptime monitors for your sites and services.', image: 'louislam/uptime-kuma:1', port: 3001, dataPath: '/app/data', memory: '384m', probe: { kind: 'http', path: '/' }, connection: 'Web UI on its published port; create the admin user on first open.' },
 ];
 
 export function catalogEntry(id) { return CATALOG.find(item => item.id === id) || null; }

@@ -20,6 +20,7 @@ const options = {
   appMemory: process.env.DREVANTA_APP_MEMORY || '512m', appCPUs: Number(process.env.DREVANTA_APP_CPUS || 1),
   mysqlImage: process.env.DREVANTA_MYSQL_IMAGE || 'mysql:8.4', postgresImage: process.env.DREVANTA_POSTGRES_IMAGE || 'postgres:17-alpine'
 };
+options.websites = process.env.DREVANTA_WEBSITES === '1';
 const driver = new HostDriver(options), plane = new ControlPlane({ ...options, driver, ai: new AIProviders() });
 try { if (process.env.DREVANTA_OWNER_PASSWORD) await plane.initialize(process.env.DREVANTA_OWNER_USERNAME || 'admin', process.env.DREVANTA_OWNER_PASSWORD); }
 catch (error) { console.error(error.message); plane.close(); process.exit(1); }

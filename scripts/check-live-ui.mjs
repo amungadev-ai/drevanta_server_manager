@@ -10,7 +10,7 @@ import { createZip, inspectZip } from '../server/archive.mjs';
 
 await mkdir('var/tests', { recursive: true });
 const directory = await mkdtemp('var/tests/live-ui-'), deployments = [], errors = [];
-const plane = new ControlPlane({ directory, driver: { enabled: true,
+const plane = new ControlPlane({ directory, websites: true, driver: { enabled: true,
   async deploy(context) { const pkg = JSON.parse(await readFile(join(context.root, 'package.json'), 'utf8')); assert.ok(pkg.name); deployments.push({ kind: context.source.kind, root: context.root, name: context.app.name }); return { container: 'test-container', image: 'test-image', url: context.app.hostname ? 'https://' + context.app.hostname : null, serving: context.app.hostname ? 'https_proxy' : 'private_only', publicationCommitted: !!context.app.hostname, healthVerifiedAt: new Date().toISOString() }; },
   async websitePrepare() { return { prepared: true }; },
   async websiteProvision(context) { return { container: context.website.type === 'static' ? null : 'drevanta-web-' + context.website.name, phpPort: context.website.type === 'static' ? null : 45001 }; },
@@ -115,8 +115,8 @@ try {
   await settle(() => plane.store.list('website').length === 1, 'website operation queued'); await plane.runNext(); await w.DrevantaConnectedPlatform.refresh();
   await settle(() => d.querySelector('main').textContent.includes('live-site') && d.querySelector('main').textContent.includes('Ready'), 'website listed after provisioning');
   await route('websites/' + plane.store.list('website')[0].id); await settle(() => d.querySelector('main').textContent.includes('Danger zone'), 'website detail page');
-  await route('services'); await settle(() => d.querySelector('main').textContent.includes('Install Redis') && !d.querySelector('main').textContent.includes('MinIO'), 'services catalogue is real');
-  click('main [data-live-action="service-install"][data-id="redis"]'); await settle(() => plane.store.list('service').length === 1, 'service install queued'); await plane.runNext(); await w.DrevantaConnectedPlatform.refresh();
-  await settle(() => d.querySelector('main').textContent.includes('Running · drevanta-redis'), 'service card shows running state');
+  await route('services'); await settle(() => d.querySelector('main').textContent.includes('Install n8n') && !d.querySelector('main').textContent.includes('MinIO'), 'services catalogue is real');
+  click('main [data-live-action="service-install"][data-id="n8n"]'); await settle(() => plane.store.list('service').length === 1, 'service install queued'); await plane.runNext(); await w.DrevantaConnectedPlatform.refresh();
+  await settle(() => d.querySelector('main').textContent.includes('Running · drevanta-n8n'), 'service card shows running state');
   assert.deepEqual(errors, []); process.stdout.write('Passed original connected UI: compact overview, measured monitoring, project-scoped application wizard, ZIP/folder/GitHub API jobs, protected environment, server File Manager extraction and file editing. Host execution uses a test adapter here.\n');
 } finally { w.dispatchEvent(new w.Event('pagehide')); dom.window.close(); await new Promise(resolve => server.close(resolve)); plane.close(); await rm(directory, { recursive: true, force: true }); }

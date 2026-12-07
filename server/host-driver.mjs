@@ -172,7 +172,7 @@ export class HostDriver {
     if (!exists) {
       const image = context.databaseImage || (engine === 'mysql' ? this.options.mysqlImage || 'mysql:8.4' : this.options.postgresImage || 'postgres:17-alpine');
       const environment = engine === 'mysql' ? ['--env', 'MYSQL_ROOT_PASSWORD_FILE=/run/drevanta/root-password'] : ['--env', 'POSTGRES_PASSWORD_FILE=/run/drevanta/root-password'];
-      await this.docker(['run', '--detach', '--name', name, '--label', `drevanta.database=${engine}`, '--network', 'drevanta-private', ...(saved?.remote?.mode === 'ssh' ? ['--publish', '127.0.0.1::' + (engine === 'mysql' ? 3306 : 5432)] : []), '--restart', 'unless-stopped', '--mount', `type=bind,src=${secretDirectory},dst=/run/drevanta,readonly`, '--mount', `type=volume,src=${volume},dst=${engine === 'mysql' ? '/var/lib/mysql' : '/var/lib/postgresql/data'}`, ...environment, image], context, { timeout: 5 * 60_000 });
+      await this.docker(['run', '--detach', '--name', name, '--label', `drevanta.database=${engine}`, '--network', 'drevanta-private', ...(saved?.remote?.mode === 'ssh' ? ['--publish', '127.0.0.1::' + (engine === 'mysql' ? 3306 : 5432)] : []), '--restart', 'unless-stopped', '--mount', `type=bind,src=${secretDirectory},dst=/run/drevanta,readonly`, '--mount', `type=volume,src=${volume},dst=${engine === 'mysql' ? '/var/lib/mysql' : '/var/lib/postgresql/data'}`, ...environment, image, ...(engine === 'mysql' ? ['--performance-schema=OFF', '--mysqlx=OFF'] : [])], context, { timeout: 5 * 60_000 });
     } else await this.docker(['start', name], context, { log: () => {} });
     context.store.put('engine', { ...saved, id: engine, passwordRef: rootRef, container: name });
     let ready = false;

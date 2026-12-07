@@ -290,6 +290,10 @@ ${site.type !== 'static' ? `<div class="panel pad"><div class="section-heading">
   function decorateMain() {
     window.DrevantaServices?.decorate();
     window.DrevantaEmail?.decorate();
+    const sitesDisabled = context.status && context.status.websitesEnabled === false;
+    const siteNav = document.querySelector('[data-page="websites"]');
+    if (siteNav) siteNav.hidden = !!sitesDisabled;
+    if (sitesDisabled && route()[0] === 'websites') { main.innerHTML = '<div class="page-header"><div><h1>Websites</h1><p>Website hosting is disabled on this server. Applications, databases, automation and file management remain fully available.</p></div></div>'; return; }
     const caption = main.querySelector('.fm-tree-caption'); if (caption?.firstChild?.nodeType === 3) caption.firstChild.nodeValue = 'Server workspace';
     text(main.querySelector('.fm-bottom-bar span:last-child'), 'Files are stored in this server workspace.');
     main.querySelectorAll('.fm-entry').forEach(row => { const entry = native.state.fileManager.entries.find(item => item.name.toLowerCase() === row.dataset.fileName && fs.parent(item.path) === native.ui.filePath); const label = row.querySelector('.cell-title strong'); if (entry?.kind === 'file' && label && label.dataset.liveFile !== '1') { label.dataset.liveFile = '1'; label.tabIndex = 0; label.setAttribute('role', 'button'); label.dataset.liveAction = 'edit-file'; label.dataset.id = entry.path; } });

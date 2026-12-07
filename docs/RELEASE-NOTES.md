@@ -1,3 +1,11 @@
+# Drevanta 0.8.4 — lean idle footprint and a focused service catalogue
+
+The control plane now idles at roughly a quarter of its previous memory use. Two changes drive it: the updater and the release tooling clean their staging artefacts out of `/tmp` (a tmpfs — deleted release packages were silently pinning more than a gigabyte of RAM), and phpMyAdmin/pgAdmin admin-tool containers are created on demand and removed when unused instead of idling beside the database engine. MySQL engine containers start with `performance_schema=OFF` and the X-plugin disabled, trimming the engine's resident set without affecting the information-schema measurements the console reports.
+
+The one-click service catalogue now ships n8n only; Redis and Uptime Kuma entries were removed at the owner's request (no instances were installed, so no data or runtime is affected). The Websites module (nginx + PHP-FPM static sites and WordPress installs) is disabled by default and can be enabled with `DREVANTA_WEBSITES=1` in the server environment — the console hides the section and the API answers clearly while it is off. Existing installations keep their data; the websites feature itself is unchanged when enabled.
+
+Verified with the full suite: control-plane tests including the websites and services suites, differential parity, live connected-UI, platform, domains, console, onboarding, token, service and login checkers, Python host-agent suites and typecheck.
+
 # Drevanta 0.8.3 — file-manager workspace truth, custom certificates and demo-surface removal
 
 Deploys now sync the built source tree into the application workspace, so the File manager shows the files a running application was built from, snapshots capture real content, and restore/rollback operate on meaningful data. ZIP and GitHub deployments mirror their source into `projects/<application>` at deploy time (folder deployments already live in the workspace and are left untouched); an automatic startup backfill fills empty workspaces for applications deployed by older releases. The staging-versus-runtime distinction stays documented in the File manager: containers still run from their image, and edits under the workspace feed the Existing-server-folder deployment path.

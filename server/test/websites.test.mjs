@@ -20,7 +20,7 @@ async function fixture() {
     async database(context) { return { host: 'drevanta-mysql', port: 3306 }; },
     async admin() { return '1'; },
   };
-  const plane = new ControlPlane({ directory, publicURL: 'https://panel.example.com', serverIP: '95.211.164.33', driver });
+  const plane = new ControlPlane({ directory, publicURL: 'https://panel.example.com', serverIP: '95.211.164.33', driver, websites: true });
   await plane.initialize('owner', 'Website-fixture-password-123');
   const { token } = await plane.login('owner', 'Website-fixture-password-123'), actor = authenticate(plane.store, token);
   let serial = 0;

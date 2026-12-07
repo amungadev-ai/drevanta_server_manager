@@ -26,10 +26,10 @@ async function fixture() {
   return { plane, actor, request, driverCalls, runAll, async close() { plane.close(); await rm(directory, { recursive: true, force: true }); } };
 }
 
-test('the catalogue offers n8n, Redis and Uptime Kuma and never duplicates databases or storage', async () => {
+test('the catalogue offers n8n only and never duplicates databases or storage', async () => {
   const f = await fixture(); try {
     const listing = await f.request('GET', '/services');
-    assert.deepEqual(listing.catalog.map(entry => entry.id), ['redis', 'n8n', 'uptime-kuma']);
+    assert.deepEqual(listing.catalog.map(entry => entry.id), ['n8n']);
     assert.equal(JSON.stringify(listing).match(/mysql|postgres|phpmyadmin|pgadmin|minio/gi), null);
     assert.equal(listing.installed.length, 0);
     for (const entry of listing.catalog) assert.equal(JSON.stringify(entry).includes(entry.image === undefined ? 'x' : 'image'), false, 'image paths stay on the host');
@@ -38,16 +38,16 @@ test('the catalogue offers n8n, Redis and Uptime Kuma and never duplicates datab
 
 test('services install once, report credentials, stop/start, publish a hostname and uninstall', async () => {
   const f = await fixture(); try {
-    const outcome = await f.request('POST', '/services/redis');
+    const outcome = await f.request('POST', '/services/n8n');
     assert.equal(outcome.operation.type, 'service.install');
     assert.equal(JSON.stringify(outcome).includes('credentialRef'), false);
-    await assert.rejects(f.request('POST', '/services/redis'), /already installed/);
+    await assert.rejects(f.request('POST', '/services/n8n'), /already installed/);
     await assert.rejects(f.request('POST', '/services/not-a-service'), /catalogue/);
     await f.runAll();
     let service = (await f.request('GET', '/services')).installed[0];
-    assert.equal(service.state, 'ready'); assert.equal(service.container, 'drevanta-redis'); assert.equal(service.port, 45002); assert.equal(service.hasCredential, true);
+    assert.equal(service.state, 'ready'); assert.equal(service.container, 'drevanta-n8n'); assert.equal(service.port, 45002); assert.equal(service.hasCredential, true);
     const credential = await f.request('POST', `/services/${service.id}/credentials`);
-    assert.ok(credential.credential.length >= 20); assert.ok(credential.connection.includes('drevanta-redis'));
+    assert.ok(credential.credential.length >= 20); assert.ok(credential.connection.includes('Web UI on its published port'));
     await f.request('POST', `/services/${service.id}/stop`);
     await f.runAll();
     assert.equal((await f.request('GET', '/services')).installed[0].state, 'stopped');
@@ -66,10 +66,10 @@ test('services install once, report credentials, stop/start, publish a hostname 
     assert.equal(service.hostname, null); assert.equal(service.url, null);
     assert.ok(f.driverCalls.some(([kind]) => kind === 'unpublish'));
     await assert.rejects(f.request('DELETE', '/services/' + service.id), /confirm/);
-    await f.request('DELETE', '/services/' + service.id, {}, { query: new URLSearchParams({ confirm: 'Redis' }) });
+    await f.request('DELETE', '/services/' + service.id, {}, { query: new URLSearchParams({ confirm: 'n8n' }) });
     await f.runAll();
     assert.equal((await f.request('GET', '/services')).installed.length, 0);
-    assert.ok(f.driverCalls.some(([kind, value]) => kind === 'uninstall' && value === 'redis'));
+    assert.ok(f.driverCalls.some(([kind, value]) => kind === 'uninstall' && value === 'n8n'));
   } finally { await f.close(); }
 });
 
