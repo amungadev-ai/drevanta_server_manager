@@ -55,7 +55,7 @@
   async function load() {
     if (!authenticated()) return;
     session = await request('/session');
-    const collections = [['projects', '/projects'], ['apps', '/applications'], ['databases', '/databases'], ['buckets', '/storage'], ['jobs', '/operations'], ['archives', '/file-archives'], ['dbUsers', '/database-users']];
+    const collections = [['projects', '/projects'], ['apps', '/applications'], ['databases', '/databases'], ['buckets', '/storage'], ['jobs', '/operations'], ['archives', '/file-archives'], ['dbUsers', '/database-users'], ['websites', '/websites'], ['services', '/services']];
     const results = await Promise.allSettled(collections.map(([, path]) => request(path)));
     results.forEach((outcome, index) => { data[collections[index][0]] = outcome.status === 'fulfilled' ? outcome.value : []; });
     if (selectedProject && !data.projects.some(project => project.id === selectedProject)) selectedProject = '';

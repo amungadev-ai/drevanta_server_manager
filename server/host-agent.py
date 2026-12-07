@@ -28,8 +28,8 @@ CERTIFICATES = pathlib.Path('/etc/letsencrypt/live')
 def validate_request(data, config):
     if not isinstance(data, dict) or set(data) not in [{'action', 'applicationId', 'hostname', 'port', 'healthPath'}, {'action', 'applicationId', 'hostname', 'port', 'healthPath', 'redirect'}] or data['action'] != 'proxy.publish':
         raise ValueError('Unsupported host operation.')
-    if not re.fullmatch(r'application_[a-f0-9-]{36}', data['applicationId']):
-        raise ValueError('Invalid application ID.')
+    if not re.fullmatch(r'(?:application|service)_[a-f0-9-]{36}', data['applicationId']):
+        raise ValueError('Invalid managed resource ID.')
     hostname = data['hostname']
     if not isinstance(hostname, str) or len(hostname) > 253 or not re.fullmatch(r'(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}', hostname):
         raise ValueError('Invalid hostname.')
@@ -122,7 +122,7 @@ def publish(data, config):
     metadata.mkdir(mode=0o700, exist_ok=True)
     for record in metadata.glob('*.json'):
         other = json.loads(record.read_text())
-        if other['hostname'] == data['hostname'] and other['applicationId'] != data['applicationId']:
+        if other['hostname'] == data['hostname'] and (other.get('applicationId') or other.get('websiteId')) != data['applicationId']:
             raise ValueError('This hostname is already assigned to another managed application.')
     suffix = hashlib.sha256(data['hostname'].encode()).hexdigest()[:16]
     base = NGINX / ('drevanta-' + data['applicationId'] + '.conf')
@@ -261,6 +261,201 @@ def reassign_route(data, config):
         raise
 
 
+WEBSITE_KINDS = ['php', 'static']
+
+def validate_website(data, config):
+    if not isinstance(data, dict) or set(data) not in [{'action', 'websiteId', 'hostname', 'kind', 'phpPort', 'root'}, {'action', 'websiteId', 'hostname', 'kind', 'root'}] or data['action'] != 'website.publish':
+        raise ValueError('Unsupported website operation.')
+    if not re.fullmatch(r'website_[a-f0-9-]{36}', data['websiteId']):
+        raise ValueError('Invalid website ID.')
+    hostname = data['hostname']
+    if not isinstance(hostname, str) or len(hostname) > 253 or not re.fullmatch(r'(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}', hostname):
+        raise ValueError('Invalid hostname.')
+    if hostname in config.get('reservedHostnames', []):
+        raise ValueError('This hostname is reserved for the control plane.')
+    if data['kind'] not in WEBSITE_KINDS:
+        raise ValueError('Unsupported website kind.')
+    if data['kind'] == 'php' and (type(data.get('phpPort')) is not int or not 1024 <= data['phpPort'] <= 65535):
+        raise ValueError('Invalid PHP loopback port.')
+    if not isinstance(data['root'], str) or '..' in data['root'] or not re.fullmatch(r'/var/lib/drevanta/(?:control-plane/)?websites/[a-z0-9][a-z0-9-]{0,39}(?:/[a-z0-9][a-z0-9_.-]{0,63})?', data['root']):
+        raise ValueError('Invalid website document root.')
+    return data
+
+def website_configuration(data, tls=False):
+    hostname, challenge = data['hostname'], f'location ^~ /.well-known/acme-challenge/ {{ root {ACME}; }}'
+    if not tls:
+        return f'# Drevanta managed website challenge\nserver {{ listen 80; server_name {hostname}; {challenge} location / {{ return 503; }} }}\n'
+    certificate = CERTIFICATES / hostname
+    shared = f'''    root {data['root']};
+    index {'index.php index.html' if data['kind'] == 'php' else 'index.html index.htm'};
+    add_header X-Drevanta-Website {data['websiteId']} always;
+    access_log /var/log/nginx/drevanta-web-{data['websiteId']}.access.log;
+    error_log /var/log/nginx/drevanta-web-{data['websiteId']}.error.log warn;'''
+    if data['kind'] == 'static':
+        location = '''    gzip on;
+    gzip_types text/css application/javascript application/json image/svg+xml;
+    location ~* \\.(?:js|css|png|jpg|jpeg|gif|svg|ico|woff2?)$ { expires 30d; add_header Cache-Control "public"; }
+    location / { try_files $uri $uri/ =404; }'''
+    else:
+        location = f'''    client_max_body_size 64m;
+    location / {{ try_files $uri $uri/ /index.php?$query_string; }}
+    location ~ \\.php$ {{
+        fastcgi_pass 127.0.0.1:{data['phpPort']};
+        fastcgi_index index.php;
+        include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+        fastcgi_read_timeout 120s;
+    }}
+    location ~ /\\.ht {{ deny all; }}'''
+    return f'''# Drevanta managed website {data['websiteId']}
+server {{
+    listen 80;
+    server_name {hostname};
+    {challenge}
+    location / {{ return 308 https://$host$request_uri; }}
+}}
+server {{
+    listen 443 ssl;
+    server_name {hostname};
+    ssl_certificate {certificate}/fullchain.pem;
+    ssl_certificate_key {certificate}/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+{shared}
+{location}
+}}
+'''
+
+def website_publish(data, config):
+    validate_website(data, config)
+    # nginx workers traverse the site path on the host; keep every parent
+    # traversable without ever making file contents world-readable beyond 0644.
+    try:
+        os.chmod('/var/lib/drevanta', 0o755)
+        os.chmod(str(pathlib.Path(data['root']).parent), 0o755)
+        os.chmod(data['root'], 0o755)
+    except OSError:
+        pass
+    metadata = ROOT / 'routes'
+    metadata.mkdir(mode=0o700, exist_ok=True)
+    for record in metadata.glob('*.json'):
+        other = json.loads(record.read_text())
+        if other.get('hostname') == data['hostname'] and (other.get('applicationId') or other.get('websiteId')) != data['websiteId']:
+            raise ValueError('This hostname is already assigned to another managed website or application.')
+    suffix = hashlib.sha256(data['hostname'].encode()).hexdigest()[:16]
+    base = NGINX / ('drevanta-website-' + data['websiteId'] + '.conf')
+    path = base
+    if base.exists() and not re.search(r'\bserver_name\s+' + re.escape(data['hostname']) + r'[;\s]', base.read_text()):
+        path = NGINX / ('drevanta-website-' + data['websiteId'] + '-' + suffix + '.conf')
+    if path.is_symlink():
+        raise ValueError('The managed website configuration cannot be a symbolic link.')
+    previous = path.read_text() if path.exists() else None
+    if previous is not None and not previous.startswith('# Drevanta managed'):
+        raise ValueError('Existing unmanaged website configuration was left unchanged.')
+    inventory = run(['/usr/sbin/nginx', '-T'], 20)
+    current_file = None
+    for line in inventory.splitlines():
+        if line.startswith('# configuration file '):
+            current_file = line[len('# configuration file '):].rstrip(':')
+        if current_file != str(path) and re.search(r'\bserver_name\b', line):
+            values = line.split('server_name', 1)[1].split(';', 1)[0].split()
+            if data['hostname'] in values:
+                raise ValueError('This hostname belongs to an existing Nginx site. Review its configuration before connecting it.')
+    certificate = CERTIFICATES / data['hostname'] / 'fullchain.pem'
+    try:
+        if not certificate.exists():
+            challenge = path.with_name(path.stem + '-challenge.conf')
+            if previous and re.search(r'\bserver_name\s+' + re.escape(data['hostname']) + r'[;\s]', previous):
+                raise ValueError('The previous website route has no usable certificate. Repair it before publishing a replacement.')
+            atomic(challenge, website_configuration(data))
+            try:
+                reload_nginx()
+                from console_tls import certbot
+                certbot(['certonly', '--webroot', '--webroot-path', str(ACME), '--non-interactive', '--agree-tos', '--register-unsafely-without-email', '--no-directory-hooks', '--domain', data['hostname']])
+            finally:
+                challenge.unlink(missing_ok=True)
+                reload_nginx()
+        run(['/usr/bin/openssl', 'x509', '-in', str(certificate), '-noout', '-checkend', '3600'], 20)
+        atomic(path, website_configuration(data, tls=True))
+        reload_nginx()
+        response = None
+        for attempt in range(10):
+            try:
+                response = urllib.request.build_opener(NoRedirect).open('https://' + data['hostname'] + '/', timeout=15)
+            except urllib.error.HTTPError as error:
+                response = error
+                break
+            except Exception as verify_error:
+                if attempt == 9:
+                    raise
+                time.sleep(0.3)
+        with response:
+            if not 200 <= response.status < 500 or response.headers.get('X-Drevanta-Website') != data['websiteId']:
+                raise RuntimeError('The public HTTPS serving path did not verify this website. Check DNS and the document root.')
+        atomic(metadata / (data['websiteId'] + '-' + suffix + '.json'), json.dumps({**data, 'managed': 'website'}))
+        expiry = run(['/usr/bin/openssl', 'x509', '-in', str(certificate), '-noout', '-enddate'], 20).strip()
+        expires = None
+        if expiry.startswith('notAfter='):
+            expires = datetime.datetime.strptime(expiry[9:], '%b %d %H:%M:%S %Y %Z').replace(tzinfo=datetime.timezone.utc).isoformat()
+        return {'ok': True, 'url': 'https://' + data['hostname'], 'tls': True, 'certificateExpiresAt': expires}
+    except Exception as original:
+        try:
+            if previous is None:
+                path.unlink(missing_ok=True)
+            else:
+                atomic(path, previous)
+            reload_nginx()
+        except Exception as recovery:
+            raise RecoveryRequired('Website recovery needs administrator attention: ' + str(recovery)) from original
+        raise original
+
+def website_remove(data, config):
+    if not isinstance(data, dict) or set(data) != {'action', 'websiteId', 'hostname'} or data['action'] != 'website.remove':
+        raise ValueError('Unsupported website removal.')
+    if not re.fullmatch(r'website_[a-f0-9-]{36}', data['websiteId']):
+        raise ValueError('Invalid website ID.')
+    if not isinstance(data['hostname'], str) or not data['hostname'] or len(data['hostname']) > 253:
+        raise ValueError('Invalid hostname.')
+    suffix = hashlib.sha256(data['hostname'].encode()).hexdigest()[:16]
+    paths = [NGINX / ('drevanta-website-' + data['websiteId'] + ending + '.conf') for ending in ['', '-' + suffix]]
+    saved = {}
+    for path in paths:
+        if path.is_symlink():
+            raise ValueError('A website configuration cannot be a symbolic link.')
+        if path.exists() and re.search(r'\bserver_name\s+' + re.escape(data['hostname']) + r'[;\s]', path.read_text()):
+            content = path.read_text()
+            if not content.startswith('# Drevanta managed website ' + data['websiteId']):
+                raise ValueError('An unmanaged website route was preserved.')
+            saved[path] = content
+    try:
+        for path in saved:
+            path.unlink()
+        reload_nginx()
+    except Exception:
+        for path, content in saved.items():
+            atomic(path, content)
+        reload_nginx()
+        raise
+    for path in (ROOT / 'routes').glob('*.json'):
+        record = json.loads(path.read_text())
+        if record.get('websiteId') == data['websiteId'] and record.get('hostname') == data['hostname']:
+            path.unlink()
+    return {'ok': True, 'removed': True, 'hostname': data['hostname']}
+
+def website_logs(data, config):
+    if not isinstance(data, dict) or set(data) != {'action', 'websiteId', 'lines'} or data['action'] != 'website.logs':
+        raise ValueError('Unsupported website log operation.')
+    if not re.fullmatch(r'website_[a-f0-9-]{36}', data['websiteId']):
+        raise ValueError('Invalid website ID.')
+    limit = data['lines'] if type(data['lines']) is int and 1 <= data['lines'] <= 400 else 200
+    def tail(name):
+        try:
+            content = (pathlib.Path('/var/log/nginx') / ('drevanta-web-' + data['websiteId'] + '.' + name + '.log')).read_text(errors='replace')[-400000:]
+            return content.splitlines()[-limit:]
+        except OSError:
+            return []
+    return {'ok': True, 'access': tail('access'), 'error': tail('error')}
+
+
 def health():
     import shutil
     result = {}
@@ -320,6 +515,12 @@ class Handler(socketserver.StreamRequestHandler):
                 result = remove_route(data, config)
             elif isinstance(data, dict) and data.get('action') == 'proxy.reassign':
                 result = reassign_route(data, config)
+            elif isinstance(data, dict) and data.get('action') == 'website.publish':
+                result = website_publish(data, config)
+            elif isinstance(data, dict) and data.get('action') == 'website.remove':
+                result = website_remove(data, config)
+            elif isinstance(data, dict) and data.get('action') == 'website.logs':
+                result = website_logs(data, config)
             elif isinstance(data, dict) and data.get('action') == 'health':
                 if set(data) != {'action'}: raise ValueError('Unsupported health operation.')
                 result = {'ok': True, **health()}

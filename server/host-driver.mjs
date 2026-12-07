@@ -287,4 +287,114 @@ export class HostDriver {
     context.log('Updated Drevanta’s key block while preserving unmanaged authorized keys. Existing shell sessions are not terminated.');
     return { account: this.options.sshAccount, activeKeys: keys.length };
   }
+  /* Traditional websites: nginx serves static roots directly; PHP sites run a
+   * per-site php-fpm container bound to the same host path. WordPress support
+   * uses the official wordpress:cli image against the managed MySQL engine. */
+  async websiteRoot(site, context) { return join(context.store.directory, 'websites', site.name) + (site.documentRoot && site.documentRoot !== '.' ? '/' + site.documentRoot : ''); }
+  async websitePrepare(context) {
+    this.requireHost(); await this.network(context);
+    const root = await this.websiteRoot(context.website, context);
+    await this.docker(['run', '--rm', '--network', 'drevanta-private', '--mount', `type=bind,src=${root},dst=/var/www/html`, 'wordpress:cli', 'core', 'download', '--allow-root'], context, { timeout: 10 * 60_000 });
+    return { prepared: true };
+  }
+  async websiteProvision(context) {
+    this.requireHost(); await this.network(context);
+    const site = context.website;
+    if (site.type === 'static') return { container: null, phpPort: null };
+    const name = 'drevanta-web-' + site.name, root = await this.websiteRoot(site, context);
+    let found = false;
+    try { const labelValue = await this.docker(['inspect', '--format', '{{index .Config.Labels "drevanta.website"}}', name], context, { log: () => {} }); ensure(labelValue === site.id, 'A website container with this name exists outside Drevanta.'); found = true; } catch (error) { if (error.code !== 'host_operation_failed') throw error; }
+    if (found && site.phpVersion !== String(await this.docker(['inspect', '--format', '{{index .Config.Labels "drevanta.php"}}', name], context, { log: () => {} })).trim()) { await this.docker(['rm', '--force', name], context); found = false; }
+    if (!found) await this.docker(['run', '--detach', '--name', name, '--label', 'drevanta.website=' + site.id, '--label', 'drevanta.php=' + site.phpVersion, '--label', 'drevanta.managed=true', '--network', 'drevanta-private', '--add-host', 'host.docker.internal:host-gateway', '--publish', '127.0.0.1::9000', '--restart', 'unless-stopped', '--pids-limit', '256', '--memory', '256m', '--cpus', '1', '--mount', `type=bind,src=${root},dst=/var/www/html`, `php:${site.phpVersion}-fpm-bookworm`], context, { timeout: 10 * 60_000 });
+    else await this.docker(['start', name], context, { log: () => {} });
+    const mapping = await this.docker(['port', name, '9000/tcp'], context, { log: () => {} });
+    const match = /^127\.0\.0\.1:(\d+)$/m.exec(mapping); ensure(match, 'The PHP service did not bind to loopback.');
+    return { container: name, phpPort: Number(match[1]) };
+  }
+  async websitePublish(context) {
+    const site = context.website;
+    ensure(site.hostname, 'The website has no hostname to publish.', 409);
+    return this.agent({ action: 'website.publish', websiteId: site.id, hostname: site.hostname, kind: site.type === 'static' ? 'static' : 'php', phpPort: context.phpPort || null, root: await this.websiteRoot(site, context) }, 'https://' + site.hostname);
+  }
+  async websiteRemove(context) {
+    this.requireHost(); const site = context.website;
+    if (site.hostname) { try { await this.agent({ action: 'website.remove', websiteId: site.id, hostname: site.hostname }); } catch (error) { context.log('The website route removal reported: ' + error.message); } }
+    try { await this.docker(['rm', '--force', 'drevanta-web-' + site.name], { ...context, log: () => {} }); } catch { /* The PHP container was already absent. */ }
+    return { removed: true };
+  }
+  async websiteLifecycle(context) {
+    this.requireHost(); const site = context.website;
+    if (site.type === 'static') return { state: 'ready' };
+    const name = 'drevanta-web-' + site.name;
+    await this.docker(['restart', name], context);
+    const actual = await this.docker(['inspect', '--format', '{{.State.Running}}', name], context, { log: () => {} });
+    ensure(actual === 'true', 'The PHP container did not come back up.', 502);
+    return { state: 'running' };
+  }
+  async websiteCommand(context) {
+    this.requireHost(); await this.network(context);
+    const root = await this.websiteRoot(context.website, context);
+    ensure(Array.isArray(context.args) && context.args.length <= 40 && context.args.every(value => typeof value === 'string' && value.length <= 300 && !/[\r\n\0]/.test(value)), 'Invalid wp-cli arguments.');
+    return this.docker(['run', '--rm', '--network', 'drevanta-private', '--mount', `type=bind,src=${root},dst=/var/www/html`, 'wordpress:cli', ...context.args], context, { timeout: 5 * 60_000 });
+  }
+  async websiteLogs(context) {
+    this.requireHost();
+    const result = await this.agent({ action: 'website.logs', websiteId: context.website.id, lines: 200 });
+    return { access: result.access || [], error: result.error || [] };
+  }
+  /* One-click services: catalogued containers with persistent volumes, a
+   * loopback port and optional published HTTPS hostnames. */
+  async installService(context) {
+    this.requireHost(); ensure(!this.options.volumeNamespace || /^[a-f0-9]{16}$/.test(this.options.volumeNamespace), 'Invalid volume namespace.');
+    const { service, entry } = context, namespace = this.options.volumeNamespace ? this.options.volumeNamespace + '-' : '';
+    const name = 'drevanta-' + entry.id, volume = `drevanta-${namespace}${entry.id}-data`;
+    await this.network(context);
+    let found = false;
+    try { const labelValue = await this.docker(['inspect', '--format', '{{index .Config.Labels "drevanta.service"}}', name], context, { log: () => {} }); ensure(labelValue === entry.id, 'A container named ' + name + ' exists outside Drevanta.'); found = true; } catch (error) { if (error.code !== 'host_operation_failed') throw error; }
+    if (!found) {
+      const run = ['run', '--detach', '--name', name, '--label', 'drevanta.service=' + entry.id, '--label', 'drevanta.managed=true', '--network', 'drevanta-private', '--add-host', 'host.docker.internal:host-gateway', '--publish', '127.0.0.1::' + entry.port, '--restart', 'unless-stopped', '--memory', entry.memory, '--mount', `type=volume,src=${volume},dst=${entry.dataPath}`];
+      if (entry.id === 'redis') {
+        const directory = join(context.store.directory, 'service-secrets', entry.id); await mkdir(directory, { recursive: true, mode: 0o700 });
+        await writeFile(join(directory, 'password'), context.store.reveal(service.credentialRef), { mode: 0o600 });
+        run.push('--env', 'REDIS_PASSWORD_FILE=/run/drevanta/password', '--mount', `type=bind,src=${directory},dst=/run/drevanta,readonly`, '--entrypoint', 'sh', entry.image, '-c', 'exec redis-server --appendonly yes --requirepass "$(cat /run/drevanta/password)"');
+      } else if (entry.id === 'n8n') {
+        run.push('--env', 'N8N_ENCRYPTION_KEY=' + context.store.reveal(service.credentialRef), ...(this.options.publicURL ? ['--env', 'WEBHOOK_URL=' + this.options.publicURL + '/'] : []), '--env', 'GENERIC_TIMEZONE=UTC', entry.image);
+      } else run.push(entry.image);
+      await this.docker(run, context, { timeout: 10 * 60_000 });
+    } else await this.docker(['start', name], context, { log: () => {} });
+    const mapping = await this.docker(['port', name, entry.port + '/tcp'], context, { log: () => {} });
+    const match = /^127\.0\.0\.1:(\d+)$/m.exec(mapping); ensure(match, 'The service did not bind to loopback.');
+    const port = Number(match[1]);
+    let ready = false;
+    for (let attempt = 0; attempt < 60; attempt++) {
+      try {
+        if (entry.probe.kind === 'exec') { const out = await this.docker(['exec', name, 'sh', '-c', 'redis-cli --no-auth-warning -a "$(cat /run/drevanta/password)" ping'], context, { log: () => {} }); if (String(out).includes('PONG')) { ready = true; break; } }
+        else { await this.run('curl', ['-sf', '--max-time', '5', 'http://127.0.0.1:' + port + entry.probe.path], { signal: context.signal, log: () => {}, timeout: 10000 }); ready = true; break; }
+      } catch { await wait(context.signal); }
+    }
+    ensure(ready, entry.label + ' did not become ready on its published loopback port.', 502);
+    return { container: name, port };
+  }
+  async serviceLifecycle(context) {
+    this.requireHost(); const { service, entry } = context, name = 'drevanta-' + entry.id;
+    const action = context.job.type === 'service.stop' ? 'stop' : 'start';
+    await this.docker([action, name], context);
+    const actual = await this.docker(['inspect', '--format', '{{.State.Running}}', name], context, { log: () => {} });
+    ensure((actual === 'true') === (action === 'start'), 'The observed service state did not match the operation.', 502);
+    return { state: actual === 'true' ? 'running' : 'stopped' };
+  }
+  async serviceUninstall(context) {
+    this.requireHost(); const { service, entry } = context;
+    if (service.hostname && this.options.proxySocket) { try { await this.agent({ action: 'proxy.remove', applicationId: service.id, hostname: service.hostname }); } catch (error) { context.log('The published service route removal reported: ' + error.message); } }
+    try { await this.docker(['rm', '--force', 'drevanta-' + entry.id], { ...context, log: () => {} }); } catch { /* The container was already absent. */ }
+    return { removed: true };
+  }
+  async servicePublish(context) {
+    const { service } = context, hostname = context.hostname || service.hostname;
+    return this.agent({ action: 'proxy.publish', applicationId: service.id, hostname, port: service.port, healthPath: '/' }, 'https://' + hostname);
+  }
+  async serviceUnpublish(context) {
+    const { service } = context;
+    return this.agent({ action: 'proxy.remove', applicationId: service.id, hostname: service.hostname });
+  }
 }
