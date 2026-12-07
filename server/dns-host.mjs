@@ -81,6 +81,7 @@ export async function publishDNS(context) {
       // user's files must be group/world readable inside this directory; the
       // parent control-plane directory (0700) is what actually gates access.
       const zoneKeys = join(keysDirectory, zone.id); await mkdir(zoneKeys, { recursive: true, mode: 0o755 });
+      await chmod(keysDirectory, 0o755).catch(() => {});
       await chmod(zoneKeys, 0o755).catch(() => {});
       let key;
       try { const existing = await readFile(join(zoneKeys, 'key.txt'), 'utf8'); const parsed = JSON.parse(existing); ensure(parsed.keyLine && parsed.keyFile && parsed.identifier, 'The stored DNSSEC key is incomplete.'); key = parsed; }

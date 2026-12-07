@@ -1,3 +1,9 @@
+# Drevanta 0.8.8 — every DNS directory level readable for the signed listener
+
+The intermediate `keys/` directory itself stayed at 0700 from installations created by older releases (the per-zone leaf was fixed in 0.8.6/0.8.7, but the parent between `/zones` and the key files still denied the uid-65532 CoreDNS traversal). Publishing now chmods the whole chain: the DNS directory, the `keys/` directory, the per-zone directory and every file.
+
+Verified with a live end-to-end publish: SOA, DNSSEC RRSIG/DNSKEY, AXFR from a permitted address and external reachability.
+
 # Drevanta 0.8.7 — DNS zone files survive the service umask
 
 The service umask (0077) silently turned every explicit 0644 write in the DNS publishing directory into 0600, and the coredns/coredns image runs as uid 65532 — so the listener still could not read its own Corefile after the 0.8.6 directory fix. Every published zone file, Corefile and DNSSEC key now gets an explicit chmod after writing (chmod is not umask-filtered). Directory modes were already correct.
