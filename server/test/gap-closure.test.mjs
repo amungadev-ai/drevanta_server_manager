@@ -149,9 +149,142 @@ test('MySQL point-in-time recovery restores the last full backup and replays bin
     assert.equal(restored.state, 'ready');
     const grants = f.plane.store.get('databaseUser', user.id).grants;
     assert.ok(grants.some(grant => grant.databaseId === restored.id), 'the original user can inspect the copy');
-    await assert.rejects(pitrRestore.call(host, { database: { ...dbRecord, engine: 'postgres' }, store: f.plane.store, job: { input: { targetTime: target } }, log: () => {}, signal: undefined }), error => error.status === 409);
+    await assert.rejects(pitrRestore.call(host, { database: { ...dbRecord, engine: 'postgres' }, store: f.plane.store, job: { input: { targetTime: target } }, log: () => {}, signal: undefined }), error => error.status === 409 && /base data/.test(error.message), 'PostgreSQL without base-backup data is refused');
     await assert.rejects(pitrRestore.call(host, { database: dbRecord, store: f.plane.store, job: { input: { targetTime: new Date(Date.now() + 3600_000).toISOString() } }, log: () => {}, signal: undefined }), error => error.status === 400);
     await assert.rejects(pitrRestore.call({ service: async () => 'drevanta-mysql' }, { database: { ...dbRecord, id: 'database_other', database: 'other' }, store: f.plane.store, job: { input: { targetTime: target } }, log: () => {}, signal: undefined }), error => error.status === 409);
+  } finally { await f.close(); }
+});
+
+test('PostgreSQL point-in-time recovery boots a recovery cluster from the base backup and replays archived WAL', async () => {
+  const f = await fixture(); try {
+    const p = await request(f.plane, f.actor, 'POST', '/projects', { name: 'School' });
+    const dbRecord = f.plane.store.create('database', { projectId: p.id, engine: 'postgres', database: 'school', username: 'u_school', passwordRef: f.plane.store.secret('pitr-password-1234567890'), userId: null, state: 'ready', host: 'drevanta-postgres', port: 5432 });
+    const user = f.plane.store.create('databaseUser', { projectId: p.id, engine: 'postgres', username: 'u_school', passwordRef: dbRecord.passwordRef, state: 'ready', grants: [{ databaseId: dbRecord.id, role: 'manager', privileges: Object.keys({ select: 1 }) }], appliedGrants: [] });
+    f.plane.store.put('database', { ...dbRecord, userId: user.id });
+    const finishedAt = new Date(Date.now() - 3 * 3600_000).toISOString();
+    const backupId = 'operation_backuppg00';
+    const dump = 'CREATE TABLE t (id INT);';
+    await mkdir(join(f.directory, 'backups'), { recursive: true });
+    await writeFile(join(f.directory, 'backups', backupId + '.sql'), dump);
+    const baseBytes = Buffer.from('PG_BASE_BACKUP_TAR'.repeat(40));
+    await writeFile(join(f.directory, 'backups', backupId + '.base.tar.gz'), baseBytes);
+    const { createHash } = await import('node:crypto');
+    f.plane.store.db.prepare('INSERT INTO idempotency(actor,key,digest,operation_id) VALUES(?,?,?,?)').run('seed', 'k2', 'd2', backupId);
+    f.plane.store.create('operation', { id: backupId, type: 'database.backup', resourceId: dbRecord.id, projectId: p.id, actorId: 'system', input: {}, state: 'succeeded', logs: [], requestedAt: finishedAt, startedAt: finishedAt, finishedAt: new Date(Date.parse(finishedAt) + 60_000).toISOString(), result: { sha256: createHash('sha256').update(dump).digest('hex'), bytes: dump.length, baseBackup: backupId + '.base.tar.gz', baseSha256: createHash('sha256').update(baseBytes).digest('hex'), baseBytes: baseBytes.length } });
+    const commands = [];
+    const host = {
+      options: { volumeNamespace: '' },
+      service: async () => 'drevanta-postgres',
+      admin: async (engine, sql) => { commands.push('admin:' + sql); return ''; },
+      docker: async args => { commands.push('docker:' + args.join(' ')); return 'postgres:17-alpine\n'; },
+    };
+    const target = new Date(Date.now() - 60 * 60_000).toISOString();
+    const result = await pitrRestore.call(host, { database: f.plane.store.get('database', dbRecord.id), store: f.plane.store, job: { id: 'operation_pitrpg00001', input: { targetTime: target } }, log: () => {}, signal: undefined });
+    assert.equal(result.walReplayed, true);
+    assert.ok(result.database.startsWith('school_pitr'), 'the copy carries a pitr name: ' + result.database);
+    assert.equal(result.host, 'drevanta-postgres-pitr');
+    assert.equal(result.port, 5432);
+    assert.ok(commands.some(value => value.includes('pg_switch_wal')), 'the current WAL segment is archived before recovery');
+    const script = await readFile(join(f.directory, 'backups', 'operation_pitrpg00001-recovery.sh'), 'utf8');
+    assert.ok(script.includes("restore_command = 'cp /drevanta-wal/%f %p'"), 'the recovery script restores WAL from the archive');
+    assert.ok(script.includes(`recovery_target_time = '${target}'`), 'the script targets the requested moment');
+    assert.ok(script.includes("recovery_target_action = 'promote'"), 'the copy promotes after reaching the target');
+    assert.ok(script.includes('chown -R 70:70 /target'), 'the data directory is handed to the postgres user');
+    const run = commands.find(value => value.includes('run --detach --name drevanta-postgres-pitr'));
+    assert.ok(run, 'a detached recovery container starts');
+    assert.ok(run.includes('type=volume,src=drevanta-postgres-pitr,dst=/var/lib/postgresql/data'), 'the recovered data volume is mounted');
+    assert.ok(run.includes('type=volume,src=drevanta-postgres-wal,dst=/drevanta-wal,readonly'), 'the WAL archive is mounted read-only');
+    assert.ok(run.includes('--network drevanta-private'), 'the copy stays on the private network');
+    assert.ok(run.includes('--restart no'), 'the copy does not restart with the host');
+    const seed = commands.find(value => value.includes('run --rm --entrypoint sh'));
+    assert.ok(seed && seed.includes('type=volume,src=drevanta-postgres-pitr,dst=/target'), 'the base backup is unpacked into a fresh volume');
+    assert.ok(commands.some(value => value.includes('exec --user postgres drevanta-postgres-pitr pg_isready')), 'readiness is probed on the copy');
+    const rename = commands.find(value => value.includes('ALTER DATABASE "school" RENAME TO'));
+    assert.ok(rename && rename.includes(result.database), 'the recovered database is renamed to the pitr name');
+    const restored = f.plane.store.list('database').find(item => item.database === result.database);
+    assert.equal(restored.pitrOf, dbRecord.id);
+    assert.equal(restored.state, 'ready');
+    const account = f.plane.store.get('databaseUser', user.id);
+    assert.ok(account.grants.some(grant => grant.databaseId === restored.id), 'the user record can inspect the copy');
+    assert.ok(account.appliedGrants.some(grant => grant.databaseId === restored.id), 'privileges already exist inside the recovered cluster');
+    assert.ok(!commands.some(value => value.startsWith('docker:rm --force drevanta-postgres-pitr')), 'a successful recovery leaves its container running');
+  } finally { await f.close(); }
+});
+
+test('a failed PostgreSQL recovery cleans up its container and volume', async () => {
+  const f = await fixture(); try {
+    const p = await request(f.plane, f.actor, 'POST', '/projects', { name: 'School' });
+    const dbRecord = f.plane.store.create('database', { projectId: p.id, engine: 'postgres', database: 'school', username: 'u_school', passwordRef: f.plane.store.secret('pitr-password-1234567890'), userId: null, state: 'ready', host: 'drevanta-postgres', port: 5432 });
+    const finishedAt = new Date(Date.now() - 3 * 3600_000).toISOString();
+    const backupId = 'operation_backuppg01';
+    await mkdir(join(f.directory, 'backups'), { recursive: true });
+    const baseBytes = Buffer.from('PG_BASE_BACKUP_TAR');
+    await writeFile(join(f.directory, 'backups', backupId + '.base.tar.gz'), baseBytes);
+    const { createHash } = await import('node:crypto');
+    f.plane.store.db.prepare('INSERT INTO idempotency(actor,key,digest,operation_id) VALUES(?,?,?,?)').run('seed', 'k3', 'd3', backupId);
+    f.plane.store.create('operation', { id: backupId, type: 'database.backup', resourceId: dbRecord.id, projectId: p.id, actorId: 'system', input: {}, state: 'succeeded', logs: [], requestedAt: finishedAt, startedAt: finishedAt, finishedAt: new Date(Date.parse(finishedAt) + 60_000).toISOString(), result: { sha256: 'x'.repeat(64), bytes: 1, baseBackup: backupId + '.base.tar.gz', baseSha256: createHash('sha256').update(baseBytes).digest('hex'), baseBytes: baseBytes.length } });
+    const commands = [];
+    const host = {
+      options: { volumeNamespace: '' },
+      service: async () => 'drevanta-postgres',
+      admin: async () => '',
+      docker: async args => { commands.push('docker:' + args.join(' ')); if (args[0] === 'run' && args.includes('--detach')) throw Error('the recovery cluster never became consistent'); return 'postgres:17-alpine'; },
+    };
+    const target = new Date(Date.now() - 60 * 60_000).toISOString();
+    await assert.rejects(pitrRestore.call(host, { database: dbRecord, store: f.plane.store, job: { id: 'operation_pitrpg00002', input: { targetTime: target } }, log: () => {}, signal: undefined }), /never became consistent/);
+    assert.ok(commands.some(value => value.includes('rm --force drevanta-postgres-pitr')), 'the recovery container is removed after a failure');
+    assert.ok(commands.some(value => value.includes('volume rm --force drevanta-postgres-pitr')), 'the recovery volume is removed after a failure');
+  } finally { await f.close(); }
+});
+
+test('PostgreSQL backups capture a checksummed physical base backup for point-in-time recovery', async () => {
+  const f = await fixture(); try {
+    const p = await request(f.plane, f.actor, 'POST', '/projects', { name: 'School' });
+    const dbRecord = f.plane.store.create('database', { projectId: p.id, engine: 'postgres', database: 'school', username: 'u_school', passwordRef: f.plane.store.secret('pitr-password-1234567890'), userId: null, state: 'ready', host: 'drevanta-postgres', port: 5432 });
+    const dump = 'CREATE TABLE t (id INT);';
+    const { createHash } = await import('node:crypto');
+    const commands = [];
+    const host = {
+      admin: async (engine, sql) => { commands.push('admin:' + sql); return ''; },
+      docker: async (args, context, options) => {
+        commands.push('docker:' + args.join(' '));
+        if (args.includes('pg_dump') && options?.stdoutFile) await writeFile(options.stdoutFile, dump);
+        if (args[0] === 'cp') await writeFile(args[2], Buffer.from('PGTAR'.repeat(100)));
+        return '';
+      },
+    };
+    const jobId = 'operation_backuppg02';
+    const result = await HostDriver.prototype.backup.call(host, { database: dbRecord, store: f.plane.store, job: { id: jobId }, log: () => {}, signal: undefined });
+    assert.ok(result.sha256, 'the SQL dump is checksummed');
+    assert.equal(result.baseBackup, jobId + '.base.tar.gz', 'a base backup artifact is recorded');
+    const gz = await readFile(join(f.directory, 'backups', jobId + '.base.tar.gz'));
+    assert.equal(gz.length, result.baseBytes);
+    assert.equal(result.baseSha256, createHash('sha256').update(gz).digest('hex'), 'the checksum covers the stored artifact');
+    assert.ok(commands.some(value => value.includes('pg_basebackup --username=postgres --format=tar --wal-method=none')), 'pg_basebackup runs with WAL pulled from the archive');
+    assert.ok(commands.some(value => value.includes('CHECKPOINT')), 'a checkpoint precedes the base backup');
+    assert.ok(commands.some(value => value.includes('pg_switch_wal')), 'WAL is switched so the backup segment is archived');
+    await assert.rejects(readFile(join(f.directory, 'backups', jobId + '.base.tar')), /ENOENT/, 'the plain tar never stays on disk');
+  } finally { await f.close(); }
+});
+
+test('the managed PostgreSQL engine archives WAL from creation', async () => {
+  const f = await fixture(); try {
+    const created = [];
+    const host = {
+      options: { volumeNamespace: 'abc123def4567890' },
+      requireHost: () => {},
+      network: async () => {},
+      admin: async () => '',
+      docker: async args => { created.push(args); if (args[0] === 'inspect') { const error = new Error('No such container'); error.code = 'host_operation_failed'; throw error; } return ''; },
+    };
+    await HostDriver.prototype.service.call(host, 'postgres', { store: f.plane.store, signal: undefined, log: () => {} });
+    const runArgs = created.find(args => args[0] === 'run');
+    assert.ok(runArgs, 'the engine container is created');
+    assert.ok(runArgs.some(arg => String(arg).includes('postgres-wal')), 'a dedicated WAL archive volume is mounted');
+    assert.ok(runArgs.includes('archive_mode=on'), 'WAL archiving is enabled from creation');
+    assert.ok(runArgs.includes('wal_level=replica'), 'the WAL level keeps recovery information');
+    assert.ok(runArgs.includes('archive_command=test ! -f /drevanta-wal/%f && cp %p /drevanta-wal/%f'), 'archived segments are kept once');
+    assert.ok(runArgs.includes('archive_timeout=60s'), 'low-traffic engines still archive every minute');
   } finally { await f.close(); }
 });
 

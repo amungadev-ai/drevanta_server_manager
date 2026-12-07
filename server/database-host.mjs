@@ -154,6 +154,16 @@ export async function databaseTool(context) {
 export async function databaseDelete(context) {
   const db = context.database; ensure(db && !db.external, 'Only managed databases are removed on the host.', 409);
   const { store } = context, engine = db.engine;
+  if (engine === 'postgres' && db.pitrOf && db.host === 'drevanta-postgres-pitr') {
+    // A recovered PostgreSQL copy lives in its own container and volume, not in the shared engine.
+    const prefix = this.options?.volumeNamespace ? this.options.volumeNamespace + '-' : '', pitrVolume = `drevanta-${prefix}postgres-pitr`;
+    const remaining = store.list('database').filter(item => item.id !== db.id && item.pitrOf && item.host === 'drevanta-postgres-pitr');
+    if (!remaining.length) {
+      try { await this.docker(['rm', '--force', 'drevanta-postgres-pitr'], context, { log: () => {} }); } catch (error) { context.log?.(`The recovery container could not be removed: ${error.message}`); }
+      try { await this.docker(['volume', 'rm', '--force', pitrVolume], context, { log: () => {} }); } catch (error) { context.log?.(`The recovery volume could not be removed: ${error.message}`); }
+    }
+    return { removed: db.database, engine };
+  }
   await this.service(engine, context);
   const users = store.list('databaseUser').filter(user => user.engine === engine && (user.grants || []).some(grant => grant.databaseId === db.id));
   if (engine === 'mysql') {
@@ -172,14 +182,79 @@ export async function databaseDelete(context) {
   }
   return { removed: db.database, engine };
 }
-/* Point-in-time recovery for managed MySQL: restore the latest full backup
- * taken at or before the target time, then replay binary log events (rewritten
- * onto the recovered copy) up to the target. The original database is never
- * touched. PostgreSQL needs WAL archiving, which the managed engine does not
- * enable, so PITR is refused there with a clear message. */
+/* Point-in-time recovery for managed databases: restore the latest full backup
+ * taken at or before the target time, then replay the write-ahead log up to the
+ * target into an untouched copy. MySQL replays binary logs inside the engine;
+ * PostgreSQL boots a temporary recovery cluster from a physical base backup and
+ * lets the engine apply its archived WAL to the recovery target. The original
+ * database is never touched. */
 export async function pitrRestore(context) {
+  const db = context.database;
+  ensure(db && !db.external && (db.engine === 'mysql' || db.engine === 'postgres'), 'Point-in-time recovery restores managed MySQL or PostgreSQL databases.', 409);
+  return db.engine === 'mysql' ? mysqlPitr.call(this, context) : postgresPitr.call(this, context);
+}
+
+/* PostgreSQL point-in-time recovery: a fresh volume is seeded from the latest
+ * checksummed base backup, a recovery.signal plus restore_command replays the
+ * archived WAL up to the target, and the cluster is promoted into its own
+ * short-lived container on the private network for comparison. */
+async function postgresPitr(context) {
   const db = context.database, { store, job, log } = context;
-  ensure(db && !db.external && db.engine === 'mysql', 'Point-in-time recovery restores managed MySQL databases. PostgreSQL needs WAL archiving, which is not enabled on this server.', 409);
+  await this.service('postgres', context);
+  const target = Date.parse(job.input.targetTime);
+  ensure(Number.isFinite(target) && target > 0 && target < Date.now(), 'Choose a UTC timestamp in the past.', 400);
+  const backups = store.list('operation').filter(item => item.type === 'database.backup' && item.resourceId === db.id && item.state === 'succeeded' && item.result?.baseSha256 && Date.parse(item.finishedAt || item.startedAt) <= target).sort((a, b) => (a.finishedAt || '').localeCompare(b.finishedAt || ''));
+  ensure(backups.length, 'No completed backup with point-in-time base data exists at or before the target time. Create a backup, then restore to a point after it.', 409);
+  const base = backups.at(-1), baseFile = join(store.directory, 'backups', base.result.baseBackup);
+  const hash = createHash('sha256'); for await (const chunk of createReadStream(baseFile)) hash.update(chunk);
+  ensure(hash.digest('hex') === base.result.baseSha256, 'The recovery base backup is unavailable or changed.', 409);
+  const stamp = new Date(target).toISOString().replace(/[-:T]/g, '').slice(0, 12), targetName = name(db.database.slice(0, 40) + '_pitr' + stamp);
+  ensure(!store.list('database').some(item => !item.external && item.engine === 'postgres' && item.database === targetName), 'A recovered copy with this name already exists. Remove it, then retry.', 409);
+  const prefix = this.options?.volumeNamespace ? this.options.volumeNamespace + '-' : '';
+  const walVolume = `drevanta-${prefix}postgres-wal`, pitrVolume = `drevanta-${prefix}postgres-pitr`, container = 'drevanta-postgres-pitr', backupsDirectory = join(store.directory, 'backups');
+  let image = 'postgres:17-alpine';
+  try { image = (await this.docker(['inspect', '--format', '{{.Config.Image}}', 'drevanta-postgres'], context, { log: () => {} })).trim() || image; } catch { /* The default image still matches a fresh engine. */ }
+  try { await this.admin('postgres', 'SELECT pg_switch_wal();', context, false); } catch { /* The archive already holds every completed segment. */ }
+  const scriptPath = join(backupsDirectory, job.id + '-recovery.sh');
+  await writeFile(scriptPath, [
+    '#!/bin/sh',
+    'gunzip -c /src/' + base.result.baseBackup + ' | tar -xf - -C /target',
+    'chmod 700 /target',
+    'touch /target/recovery.signal',
+    `printf "\\nrestore_command = 'cp /drevanta-wal/%f %p'\\nrecovery_target_time = '${new Date(target).toISOString()}'\\nrecovery_target_action = 'promote'\\nrecovery_target_timeline = 'latest'\\n" >> /target/postgresql.auto.conf`,
+    'chown -R 70:70 /target',
+    '',
+  ].join('\n'), { mode: 0o644 });
+  try {
+    await this.docker(['volume', 'rm', '--force', pitrVolume], context, { log: () => {} });
+    await this.docker(['run', '--rm', '--entrypoint', 'sh', '--mount', `type=bind,src=${backupsDirectory},dst=/src,readonly`, '--mount', `type=volume,src=${pitrVolume},dst=/target`, image, '/src/' + job.id + '-recovery.sh'], context, { timeout: 15 * 60_000 });
+    log('The base backup was restored into a fresh recovery cluster.');
+    await this.docker(['run', '--detach', '--name', container, '--label', 'drevanta.database=pitr', '--label', 'drevanta.managed=true', '--network', 'drevanta-private', '--mount', `type=volume,src=${pitrVolume},dst=/var/lib/postgresql/data`, '--mount', `type=volume,src=${walVolume},dst=/drevanta-wal,readonly`, '--restart', 'no', image], context, {});
+    let ready = false;
+    for (let attempt = 0; attempt < 120; attempt++) {
+      try {
+        await this.docker(['exec', '--user', 'postgres', container, 'pg_isready', '--host=127.0.0.1', '--username=postgres', '--dbname=postgres'], context, { log: () => {} });
+        await this.docker(['exec', '-i', '--user', 'postgres', container, 'psql', '--no-psqlrc', '--username=postgres', '--dbname=postgres', '--tuples-only', '--no-align', '--set=ON_ERROR_STOP=1', '--command', 'SELECT 1;'], context, { log: () => {} });
+        ready = true; break;
+      } catch { await sleep(); }
+    }
+    ensure(ready, 'The recovered PostgreSQL copy did not finish replaying to the target time in time.', 502);
+    log('Archived WAL was replayed up to the target time and the copy was promoted.');
+    await this.docker(['exec', '-i', '--user', 'postgres', container, 'psql', '--no-psqlrc', '--username=postgres', '--dbname=postgres', '--set=ON_ERROR_STOP=1', '--command', `ALTER DATABASE "${name(db.database)}" RENAME TO "${targetName}"`], context, { log: () => {} });
+    const restored = store.create('database', { projectId: db.projectId, engine: 'postgres', database: targetName, username: db.username, passwordRef: db.passwordRef, userId: db.userId, state: 'ready', host: container, port: 5432, pitrOf: db.id, pitrTargetAt: new Date(target).toISOString(), restoredFromBackupId: base.id });
+    const user = store.get('databaseUser', db.userId);
+    if (user) { const grant = { databaseId: restored.id, ...permission('postgres', 'manager') }; store.put('databaseUser', { ...user, grants: [...user.grants, grant], appliedGrants: [...(user.appliedGrants || []), grant] }); }
+    log('The recovered copy runs as its own container. Compare its data with pgAdmin or a connection string, then keep or discard it.');
+    return { databaseId: restored.id, database: targetName, backupId: base.id, walReplayed: true, targetTime: new Date(target).toISOString(), host: container, port: 5432 };
+  } catch (error) {
+    try { await this.docker(['rm', '--force', container], { ...context, signal: undefined }, { log: () => {} }); } catch { /* Cleanup is best effort. */ }
+    try { await this.docker(['volume', 'rm', '--force', pitrVolume], { ...context, signal: undefined }, { log: () => {} }); } catch { /* Cleanup is best effort. */ }
+    throw error;
+  } finally { await chmod(scriptPath, 0o600).catch(() => {}); }
+}
+
+async function mysqlPitr(context) {
+  const db = context.database, { store, job, log } = context;
   await this.service('mysql', context);
   const target = Date.parse(job.input.targetTime);
   ensure(Number.isFinite(target) && target > 0 && target < Date.now(), 'Choose a UTC timestamp in the past.', 400);

@@ -1,8 +1,9 @@
 import { spawn } from 'node:child_process';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { finished } from 'node:stream/promises';
+import { finished, pipeline } from 'node:stream/promises';
+import { createGzip } from 'node:zlib';
 import { createConnection } from 'node:net';
-import { mkdir, writeFile, readFile, lstat, rename, chmod, realpath, unlink } from 'node:fs/promises';
+import { mkdir, writeFile, readFile, lstat, rename, chmod, realpath, unlink, stat, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import { databaseOwnerRole } from './databases.mjs';
@@ -221,7 +222,9 @@ export class HostDriver {
     if (!exists) {
       const image = context.databaseImage || (engine === 'mysql' ? this.options.mysqlImage || 'mysql:8.4' : this.options.postgresImage || 'postgres:17-alpine');
       const environment = engine === 'mysql' ? ['--env', 'MYSQL_ROOT_PASSWORD_FILE=/run/drevanta/root-password'] : ['--env', 'POSTGRES_PASSWORD_FILE=/run/drevanta/root-password'];
-      const runArgs = ['run', '--detach', '--name', name, '--label', `drevanta.database=${engine}`, '--network', 'drevanta-private', ...(saved?.remote?.mode === 'ssh' ? ['--publish', '127.0.0.1::' + (engine === 'mysql' ? 3306 : 5432)] : []), '--restart', 'unless-stopped', '--mount', `type=bind,src=${secretDirectory},dst=/run/drevanta,readonly`, '--mount', `type=volume,src=${volume},dst=${engine === 'mysql' ? '/var/lib/mysql' : '/var/lib/postgresql/data'}`, ...environment, image, ...(engine === 'mysql' ? ['--performance-schema=OFF', '--mysqlx=OFF'] : [])];
+      // PostgreSQL keeps continuous WAL archiving in a dedicated volume so point-in-time recovery can replay up to any recent moment.
+      const walVolume = `drevanta-${this.options.volumeNamespace ? this.options.volumeNamespace + '-' : ''}postgres-wal`;
+      const runArgs = ['run', '--detach', '--name', name, '--label', `drevanta.database=${engine}`, '--network', 'drevanta-private', ...(saved?.remote?.mode === 'ssh' ? ['--publish', '127.0.0.1::' + (engine === 'mysql' ? 3306 : 5432)] : []), '--restart', 'unless-stopped', '--mount', `type=bind,src=${secretDirectory},dst=/run/drevanta,readonly`, '--mount', `type=volume,src=${volume},dst=${engine === 'mysql' ? '/var/lib/mysql' : '/var/lib/postgresql/data'}`, ...(engine === 'postgres' ? ['--mount', `type=volume,src=${walVolume},dst=/drevanta-wal`] : []), ...environment, image, ...(engine === 'mysql' ? ['--performance-schema=OFF', '--mysqlx=OFF'] : engine === 'postgres' ? ['-c', 'wal_level=replica', '-c', 'archive_mode=on', '-c', 'archive_command=test ! -f /drevanta-wal/%f && cp %p /drevanta-wal/%f', '-c', 'archive_timeout=60s'] : [])];
       try { await this.docker(runArgs, context, { timeout: 5 * 60_000 }); }
       catch (error) {
         // A transient docker failure may leave the container created but stopped, or absent: reconcile once instead of surfacing a half-state.
@@ -281,7 +284,22 @@ export class HostDriver {
     let bytes = 0; const hash = createHash('sha256');
     for await (const chunk of createReadStream(path)) { bytes += chunk.length; hash.update(chunk); }
     ensure(bytes > 0, 'The database tool returned an empty backup.', 502);
-    context.log('A private SQL backup was written and checksummed. A restore test is still required.'); return { backupId: id, sha256: hash.digest('hex'), bytes, restoreVerified: false };
+    const result = { backupId: id, sha256: hash.digest('hex'), bytes, restoreVerified: false };
+    if (db.engine === 'postgres') {
+      // A physical base backup plus the archived WAL is what makes point-in-time recovery possible.
+      await this.admin('postgres', 'CHECKPOINT;', context, false);
+      await this.docker(['exec', 'drevanta-postgres', 'sh', '-c', 'rm -rf /tmp/drevanta-base && pg_basebackup --username=postgres --format=tar --wal-method=none --checkpoint=fast --label=drevanta -D /tmp/drevanta-base'], context, { log: () => {}, timeout: 15 * 60_000 });
+      const plainPath = join(directory, id + '.base.tar'), gzPath = join(directory, id + '.base.tar.gz');
+      try {
+        await this.docker(['cp', 'drevanta-postgres:/tmp/drevanta-base/base.tar', plainPath], context, { log: () => {} });
+        await pipeline(createReadStream(plainPath), createGzip(), createWriteStream(gzPath));
+        const baseHash = createHash('sha256'); for await (const chunk of createReadStream(gzPath)) baseHash.update(chunk);
+        result.baseBackup = id + '.base.tar.gz'; result.baseSha256 = baseHash.digest('hex'); result.baseBytes = (await stat(gzPath)).size;
+        context.log('A physical base backup for point-in-time recovery was checksummed alongside the SQL dump.');
+      } finally { await rm(plainPath, { force: true }); await this.docker(['exec', 'drevanta-postgres', 'sh', '-c', 'rm -rf /tmp/drevanta-base'], context, { log: () => {} }); }
+      await this.admin('postgres', 'SELECT pg_switch_wal();', context, false);
+    }
+    context.log('A private SQL backup was written and checksummed. A restore test is still required.'); return result;
   }
   async import(context) {
     const { database: db, store, job, log } = context, sql = await readFile(join(store.directory, 'imports', job.input.artifactId + '.sql'));
