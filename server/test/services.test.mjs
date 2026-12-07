@@ -149,13 +149,14 @@ test('phpMyAdmin mounts the hide-system-schemas config; existing containers conv
     assert.match(config, /hide_db.*information_schema.*performance_schema.*mysql.*sys/);
     assert.equal((await stat(join(f.plane.store.directory, 'tool-secrets', 'mysql', 'config.user.inc.php'))).mode & 0o777, 0o644, 'the mounted config stays readable for the container');
     assert.equal(f.plane.store.get('databaseTool', 'mysql').port, port);
-    // Stale container without the mount is removed and recreated.
-    const stale = toolDriver(answer({ label: 'mysql', env: '["PMA_USER=root","PMA_PASSWORD=x"]', mounts: '[]' }));
+    assert.ok(!run.join(' ').includes('PMA_USER='), 'phpMyAdmin uses cookie auth, never ambient root credentials');
+    // Stale container carrying legacy root credentials is removed and recreated even with the mount.
+    const stale = toolDriver(answer({ label: 'mysql', env: '["PMA_USER=root","PMA_PASSWORD=x"]', mounts: '[{"Destination":"/etc/phpmyadmin/config.user.inc.php"}]' }));
     await databaseTool.call(stale, context);
     assert.ok(stale.calls.some(argv => argv[0] === 'rm' && argv[1] === '--force'), 'the stale container is removed');
     assert.ok(stale.calls.some(argv => argv[0] === 'run' && argv.join(' ').includes('config.user.inc.php')), 'it is recreated with the config mount');
     // A compliant container is only started, never recreated.
-    const current = toolDriver(answer({ label: 'mysql', env: '["PMA_USER=root"]', mounts: '[{"Destination":"/etc/phpmyadmin/config.user.inc.php"}]' }));
+    const current = toolDriver(answer({ label: 'mysql', env: '["PMA_HOST=drevanta-mysql","PMA_ARBITRARY=0"]', mounts: '[{"Destination":"/etc/phpmyadmin/config.user.inc.php"}]' }));
     await databaseTool.call(current, context);
     assert.ok(!current.calls.some(argv => argv[0] === 'rm'), 'a compliant container is kept');
     assert.ok(current.calls.some(argv => argv[0] === 'start'), 'it is started');

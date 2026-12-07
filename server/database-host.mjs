@@ -121,13 +121,15 @@ export async function databaseTool(context) {
   if (found && engine === 'mysql') {
     const environment = await this.docker(['inspect', '--format', '{{json .Config.Env}}', container], context, { log: () => {} }).catch(() => '[]');
     const mounts = await this.docker(['inspect', '--format', '{{json .Mounts}}', container], context, { log: () => {} }).catch(() => '[]');
-    if (!environment.includes('PMA_USER=') || !mounts.includes('config.user.inc.php')) { await this.docker(['rm', '--force', container], context); found = false; }
+    if (environment.includes('PMA_USER=') || !mounts.includes('config.user.inc.php')) { await this.docker(['rm', '--force', container], context); found = false; }
   }
   if (found && engine === 'mysql') await writePhpMyAdminConfig(store); // the existing container bind-mounts this file, so content and permission fixes apply live
   if (!found) {
-    const rootPassword = store.reveal(store.get('engine', engine)?.passwordRef);
+    // Cookie auth only: phpMyAdmin must always show its own login form. Ambient
+    // root credentials (PMA_USER/PMA_PASSWORD) switch the image to config auth,
+    // auto-login as root and defeat the per-session tool login.
     const environment = engine === 'mysql'
-      ? ['--env', 'PMA_HOST=drevanta-mysql', '--env', 'PMA_ARBITRARY=0', '--env', 'PMA_ABSOLUTE_URI=' + rootURL + '/tools/mysql/', '--env', 'PMA_USER=root', '--env', 'PMA_PASSWORD=' + rootPassword]
+      ? ['--env', 'PMA_HOST=drevanta-mysql', '--env', 'PMA_ARBITRARY=0', '--env', 'PMA_ABSOLUTE_URI=' + rootURL + '/tools/mysql/']
       : [];
     const mounts = [];
     if (engine === 'mysql') {
