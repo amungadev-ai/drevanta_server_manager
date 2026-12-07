@@ -65,7 +65,7 @@ export class HostDriver {
       dockerfile = join(directory, 'Dockerfile'); await writeFile(dockerfile, content, { mode: 0o600 });
     }
     log('Building the source snapshot. Existing application traffic remains on the prior release.');
-    await this.docker(['build', '--build-arg', 'BUILDKIT_INLINE_CACHE=1', '--label', `drevanta.application=${app.id}`, '--label', `drevanta.source=${source.sha256}`, ...Object.entries(app.buildEnvironment || {}).flatMap(([key, value]) => ['--build-arg', `${key}=${value}`]), '--file', dockerfile, '--tag', image, root], context, { timeout: 15 * 60_000 });
+    await this.docker(['build', '--build-arg', 'BUILDKIT_INLINE_CACHE=1', '--label', `drevanta.application=${app.id}`, '--label', `drevanta.source=${source.sha256}`, ...Object.entries(app.buildEnvironment || {}).flatMap(([key, value]) => ['--build-arg', `${key}=${value}`]), '--file', dockerfile, '--tag', image, root], context, { timeout: 15 * 60_000, env: { DOCKER_BUILDKIT: '1', BUILDKIT_PROGRESS: 'plain' } });
     return image;
   }
   async deploy(context) {

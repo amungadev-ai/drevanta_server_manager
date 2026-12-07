@@ -59,7 +59,7 @@ class Updater:
         if installation.get('format')!=1 or installation.get('phase')!='installed':raise RuntimeError('Resume the unfinished installer before using update.')
         if not previous.is_relative_to(self.path('/opt/drevanta/releases')):raise RuntimeError('The selected release is outside the managed release directory.')
         if old_version==self.meta['version']:print('Drevanta '+old_version+' is already installed.');return
-        if old_version not in ['0.3.0','0.3.1','0.4.0','0.5.0','0.6.0','0.7.0','0.7.1','0.7.2','0.7.3','0.8.0','0.8.1','0.8.2','0.8.3','0.8.4','0.8.5','0.8.6','0.8.7']or self.meta['version']!='0.8.8':raise RuntimeError('This release supports updates from 0.3.0 through 0.8.7 to 0.8.8. Other migrations need a reviewed updater.')
+        if old_version not in ['0.3.0','0.3.1','0.4.0','0.5.0','0.6.0','0.7.0','0.7.1','0.7.2','0.7.3','0.8.0','0.8.1','0.8.2','0.8.3','0.8.4','0.8.5','0.8.6','0.8.7','0.8.8']or self.meta['version']!='0.8.9':raise RuntimeError('This release supports updates from 0.3.0 through 0.8.8 to 0.8.9. Other migrations need a reviewed updater.')
         self.check_idle();target=self.path('/opt/drevanta/releases')/(self.meta['version']+'-linux-x64')
         if target.exists():
             if(target/'release.json').read_bytes()!=(self.package/'release.json').read_bytes():raise RuntimeError('A different package already uses this version.')

@@ -1,3 +1,9 @@
+# Drevanta 0.8.9 — builds force BuildKit for cache mounts
+
+The generated Dockerfiles' npm cache mounts (`RUN --mount=type=cache`) require BuildKit, and a daemon configured for the legacy builder rejects them. The build command now sets `DOCKER_BUILDKIT=1` explicitly, so cache mounts and inline cache metadata work on every host regardless of the daemon default.
+
+Verified with a live preview build of the production application.
+
 # Drevanta 0.8.8 — every DNS directory level readable for the signed listener
 
 The intermediate `keys/` directory itself stayed at 0700 from installations created by older releases (the per-zone leaf was fixed in 0.8.6/0.8.7, but the parent between `/zones` and the key files still denied the uid-65532 CoreDNS traversal). Publishing now chmods the whole chain: the DNS directory, the `keys/` directory, the per-zone directory and every file.
