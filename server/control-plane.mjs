@@ -248,7 +248,9 @@ export class ControlPlane {
       } else throw new Problem(400, 'Unsupported operation.');
     } catch (error) {
       const state = error.partial ? 'recovery_required' : controller.signal.aborted ? 'canceled' : error.status === 503 ? 'blocked' : 'failed';
-      this.log(job.id, error.message || 'Operation failed.'); this.finish(job, state, null, this.store.redact(error.message || 'Operation failed.'));
+      const tail = error.output ? this.store.redact(String(error.output)).trim().split('\n').filter(Boolean).slice(-4).join(' | ').slice(-600) : '';
+      const message = (error.message || 'Operation failed.') + (tail ? ' Output tail: ' + tail : '');
+      this.log(job.id, message); this.finish(job, state, null, this.store.redact(message));
       if (job.type === 'database.provision') { const db = this.store.get('database', job.resourceId); if (db) this.store.put('database', { ...db, state }); }
       if (job.type.startsWith('website.')) { const site = this.store.get('website', job.resourceId); if (site) this.store.put('website', { ...site, status: state === 'recovery_required' ? 'blocked' : 'failed', lastError: this.store.redact(error.message || 'The website operation failed.') }); }
       if (job.type.startsWith('service.')) { const service = this.store.get('service', job.resourceId); if (service && job.type !== 'service.uninstall') this.store.put('service', { ...service, state: state === 'recovery_required' ? 'blocked' : 'failed', lastError: this.store.redact(error.message || 'The service operation failed.') }); }
