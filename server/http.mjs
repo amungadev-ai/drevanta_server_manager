@@ -46,10 +46,10 @@ export function createControlServer(plane, options = {}) {
         }
         if (!staticRoot || !['GET', 'HEAD'].includes(method)) throw new Problem(404, 'Not found.');
         let path = decodeURIComponent(url.pathname); ensure(!path.includes('\0'), 'Invalid path.');
-        /* Reference prototypes and extracted runtime sources are build inputs,
-           not product surface: keep them off the public static root. The
-           console itself only loads styles from /unified-v1.7/. */
-        ensure(!path.startsWith('/reference/') && !(path.startsWith('/unified-v1.7/') && !path.endsWith('.css')), 'Not found.', 404);
+        /* The reference prototype document is a build input, not product
+           surface: keep it off the public static root. The /unified-v1.7/
+           scripts and styles are the console's own modules and stay served. */
+        ensure(!path.startsWith('/reference/'), 'Not found.', 404);
         let file = resolve(staticRoot, '.' + path); ensure(file === staticRoot || file.startsWith(staticRoot + sep), 'Not found.', 404);
         let information;
         try { information = await stat(file); if (information.isDirectory()) { file = join(file, 'index.html'); information = await stat(file); } } catch { throw new Problem(404, 'Not found.'); }

@@ -35,5 +35,5 @@ plane.telemetryTick().catch(() => {});
 plane.cron.tick();
 const sampler = setInterval(() => { plane.telemetryTick().catch(() => {});
 plane.cron.tick(); }, 60000);
-async function stop() { clearInterval(worker); clearInterval(sampler); clearInterval(scheduler); server.close(); for (const controller of plane.running.values()) controller.abort(); while (plane.running.size || plane.bootstrap.running) await new Promise(resolvePromise => setTimeout(resolvePromise, 100)); plane.close(); process.exit(0); }
+async function stop() { clearInterval(worker); clearInterval(sampler); server.close(); for (const controller of plane.running.values()) controller.abort(); while (plane.running.size || plane.bootstrap.running) await new Promise(resolvePromise => setTimeout(resolvePromise, 100)); plane.close(); process.exit(0); }
 process.once('SIGTERM', stop); process.once('SIGINT', stop);
