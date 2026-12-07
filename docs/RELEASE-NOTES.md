@@ -8,6 +8,24 @@ The remaining prototype surface was removed or made honest: the Interactive-demo
 
 Verified with the full suite: 70 control-plane tests, 153 differential parity scenarios, live connected-UI, platform, domains, console, onboarding, token, service and login checkers, the Python host-agent suites, and typecheck.
 
+# Drevanta 0.8.0 through 0.8.2 — websites, one-click services, packaging
+
+These releases (already deployed before 0.8.3) added Websites (nginx + PHP-FPM static sites and a WordPress installer), one-click services (Redis, n8n, Uptime Kuma), mail packaging fixes, the control-plane website roots in the host agent, and the packaging of deploy/control_backup.py for the updater. See the repository history for the full detail of 2d6df96, f14377f, e219396 and 3ad1dea.
+
+# Drevanta 0.7.1 — mail-first setup on an empty server
+
+The native mailbox creation form now creates the workspace project when the server has no projects. An administrator can start with domain email without first creating an application or database. The native Email UI/API acceptance begins with an empty project list and verifies the first mailbox and its subsequent application binding. Existing 0.7.0 release assets are preserved; packaged installations from 0.3.0 through 0.7.0 can upgrade without resetting the administrator or mail data.
+
+## Previous release: Drevanta 0.7.0 — optional mail hosting and application SMTP
+
+Connects the existing domain Email components to on-demand Postfix, Dovecot and Rspamd: project mailboxes, quotas, password rotation, disabling without data deletion, aliases/catch-all, dedicated hostname TLS/renewal, reviewed DNS proposals and actual DNS/PTR checks. Mail is activated by the first mailbox and remains independent of unbound deployments. Mail-hostname migration and permanent mail deletion are not exposed as ordinary settings.
+
+The original native Mail shell now supports real IMAP folders, safe text reading, search, flags/moves, compose, MIME attachments and saving drafts through owner-authenticated APIs. Every mailbox retains its own Open Mail action. Protected SMTP application bindings work through the shared deployment pipeline and require redeployment after password changes. SMTP acceptance is reported separately from recipient delivery; uncertain acknowledgements require review.
+
+Release gates include actual isolated Postfix/Dovecot/Rspamd checks, local SMTP→IMAP delivery, attachment and alias round trips, verified TLS failures, quota, relay refusal, deployed application authentication, password rotation/redeployment, disabled-account rejection and retained data, alongside native UI/API and existing regression checks. No external recipient is contacted. The target VPS, public mail DNS/PTR/certificates, external relay/deliverability, live GitHub push and browser pixel comparison remain unverified. See EMAIL-WORKFLOW.md and IMPLEMENTATION-CHECKLIST.md for exact limits, including owner-only webmail, latest-50/ASCII search, no contacts/rich HTML, no permanent purge or editing existing drafts.
+
+Normal upgrades from packaged 0.3.0–0.6.0 preserve the administrator and application data. Fresh setup also archives owned mail configuration/routes and preserves previous mail volumes. The base installer remains a ready-to-run package and does not build Next.js on the VPS.
+
 ## Previous release: Drevanta 0.6.0 — connected database, SSH and domain workflows
 
 Connects the preserved native database screens to real MySQL/PostgreSQL provisioning, account/grant reconciliation, password rotation, app bindings, guarded SQL import/export, private or SSH-tunnel access, and optional owner-gated phpMyAdmin/pgAdmin containers. Public direct database access remains unavailable. PostgreSQL manager privileges stay within logical databases; application writers do not receive server-administrator rights.
@@ -58,4 +76,4 @@ Supported initial package: Linux x86_64 on Ubuntu 22.04+ or Debian 12+, systemd 
 
 An interrupted packaged installation can be resumed by rerunning the installer. Existing initialized installations are left intact; this release does not implement unattended upgrades or automatic database restoration. A partial legacy source installation requires review rather than deleting or overwriting its data. The source-build installer from 0.2 is superseded.
 
-The original installer release did not activate general DNS hosting, mail, fleet management, full monitoring, Cron or unified backup/restore previews. Authoritative DNS is added in 0.6.0 as described above; mail, fleet management, full monitoring, Cron and complete platform recovery remain unavailable. File uploads remain quarantined until the optional scanner is configured and healthy.
+The original installer release did not activate general DNS hosting, mail, fleet management, full monitoring, Cron or unified backup/restore previews. Authoritative DNS was added in 0.6.0, and optional mail in 0.7.0 as described above. Fleet management, full monitoring, Cron and complete platform recovery remain unavailable. File uploads remain quarantined until the optional scanner is configured and healthy.

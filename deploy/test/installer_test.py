@@ -38,7 +38,7 @@ class ReleaseSafety(unittest.TestCase):
 class InstallationContract(unittest.TestCase):
     def setUp(self):
         pathlib.Path('var/tests').mkdir(parents=True,exist_ok=True);self.tmp=tempfile.TemporaryDirectory(dir='var/tests');self.root=pathlib.Path(self.tmp.name);self.package=self.root/'release';self.package.mkdir()
-        for name in ['runtime/bin/node','server/host-agent.py','server/console_tls.py','server/ssh_host.py','deploy/management.py','server/setup-cli.mjs','server/main.mjs']:
+        for name in ['runtime/bin/node','server/host-agent.py','server/console_tls.py','server/ssh_host.py','server/mail_tls.py','deploy/management.py','server/setup-cli.mjs','server/main.mjs']:
             path=self.package/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text('fixture')
         (self.package/'release.json').write_text(json.dumps({'version':'0.3.0','sourceCommit':'a'*40}));self.target=self.root/'host';self.target.mkdir();self.calls=[];self.failed_tls=False;self.owner=False
     def tearDown(self):self.tmp.cleanup()

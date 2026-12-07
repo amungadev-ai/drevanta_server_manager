@@ -10,13 +10,178 @@
   const stateLabel = value => ({ draft: 'Pending', queued: 'Pending', running: 'Running', stopped: 'Stopped', succeeded: 'Ready', failed: 'Failed', blocked: 'Failed', canceled: 'Stopped', recovery_required: 'Failed' }[value] || 'Pending');
   const age = value => value ? new Date(value).toLocaleString() : 'Never';
   const gib = value => value == null ? '—' : (value / 1073741824).toFixed(1);
-  const actionButton = (text, action, id = '', tone = 'primary') => `<button class="button ${tone}" data-live-action="${action}" data-id="${e(id)}">${e(text)}</button>`;
+  const bytes = value => value == null ? '—' : value >= 1073741824 ? (value / 1073741824).toFixed(1) + ' GiB' : Math.max(1, Math.round(value / 1048576)) + ' MiB';
+  const actionButton = (text, action, id = '', tone = 'primary') => `<button class="button ${tone}" data-live-action="${action}" data-id="${e(id)}">${['create-project', 'project-new-app'].includes(action) ? ic('plus') : ''}${e(text)}</button>`;
   const report = error => { if (context && document?.body) native.toast(error.message || String(error), 'error'); };
   function errorIn(element, error) { let node = element?.querySelector('.field-error'); if (!node && element) { node = document.createElement('p'); node.className = 'field-error'; node.setAttribute('role', 'alert'); element.prepend(node); } if (node) node.textContent = error.message || String(error); else report(error); }
   function sourceApp(path) { return context.data.apps.find(app => path === app.workspacePath || path.startsWith(app.workspacePath + '/')); }
   function relative(app, path) { return path === app.workspacePath ? '.' : path.slice(app.workspacePath.length + 1); }
   async function projectId() { if (context.data.projects[0]) return context.data.projects[0].id; if (!projectPromise) projectPromise = context.request('/projects', 'POST', { name: native.state.workspace.name || 'My workspace' }).then(project => { context.data.projects.push(project); return project.id; }).finally(() => { projectPromise = null; }); return projectPromise; }
-  async function createDraft(name, key) { const app = await context.request('/applications', 'POST', { projectId: await projectId(), name }, key ? { key } : {}); context.data.apps.push(app); return app; }
+  async function createDraft(name, key, selectedProject) { const app = await context.request('/applications', 'POST', { projectId: selectedProject || await projectId(), name }, key ? { key } : {}); context.data.apps.push(app); return app; }
+  const projectPath = id => '#projects/' + encodeURIComponent(id);
+  const activeProject = () => context.data.projects.find(project => projectPath(project.id) === location.hash);
+  function projectsPage(project) {
+    if (project) {
+      const ids = new Set(context.data.apps.filter(app => app.projectId === project.id).map(app => app.id));
+      const apps = native.state.apps.filter(app => ids.has(app.id));
+      return `<a class="back-link" href="#projects">${ic('arrowLeft')}All projects</a>`
+        + native.head(project.name, 'Manage the applications in this project.', actionButton('New Application', 'project-new-app', project.id))
+        + (apps.length ? native.sectionTitle('Applications', apps.length) + native.appControls()
+          + `<div class="app-grid" id="app-grid">${apps.map(native.appCard).join('')}<div class="no-results" id="app-no-results" hidden>No applications match your search.</div></div>`
+          : `<section class="panel empty-state">${ic('rocket')}<h2>No applications yet</h2><p>Deploy from GitHub, a ZIP file or a prepared server folder.</p></section>`);
+    }
+    if (route()[0] === 'projects' && route()[1]) return native.head('Project not found', 'Choose a project from your workspace.') + '<a href="#projects" class="button">All projects</a>';
+    const create = context.session?.owner === false ? '' : actionButton('Create project', 'create-project');
+    const cards = context.data.projects.map(item => {
+      const count = context.data.apps.filter(app => app.projectId === item.id).length;
+      return `<a href="${projectPath(item.id)}" class="panel project-card"><span class="infra-icon">${ic('folder')}</span><div><h3>${e(item.name)}</h3><p>${count} ${count === 1 ? 'application' : 'applications'}</p></div>${ic('arrowRight')}</a>`;
+    });
+    return native.head('Projects', 'Organize related applications in one project.', create) + (cards.length
+      ? `<div class="app-grid project-grid">${cards.join('')}</div>`
+      : `<section class="panel empty-state">${ic('folder')}<h2>No projects yet</h2><p>Create a project to deploy your first application.</p></section>`);
+  }
+  function renderPage() {
+    if (!context) return;
+    const [page, id] = route(), breadcrumb = $('breadcrumb-current');
+    main.classList.toggle('live-refined', ['', 'overview', 'projects', 'monitoring', 'databases'].includes(page) || page === 'applications' && !id);
+    if (page === 'projects' || (page === 'applications' && !id)) {
+      const project = activeProject();
+      main.innerHTML = projectsPage(project);
+      text(breadcrumb, project ? 'Projects / ' + project.name : 'Projects');
+      document.title = (project?.name || 'Projects') + ' — Drevanta';
+    }
+    const nav = document.querySelector('[data-page="applications"]');
+    if (nav) {
+      nav.href = '#projects'; nav.title = 'Projects'; nav.setAttribute('aria-label', 'Projects');
+      text(nav.querySelector('.nav-item-label'), 'Projects');
+      text($('app-count'), String(context.data.projects.length));
+      const selected = page === 'projects' || page === 'applications';
+      nav.classList.toggle('active', selected);
+      if (selected) nav.setAttribute('aria-current', 'page'); else nav.removeAttribute('aria-current');
+    }
+    if (page === 'applications' && id) {
+      const app = context.data.apps.find(item => item.id === id);
+      const project = context.data.projects.find(item => item.id === app?.projectId);
+      const back = main.querySelector('.back-link');
+      if (back && project) {
+        back.href = projectPath(project.id);
+        back.replaceChildren(back.querySelector('svg') || '', document.createTextNode(project.name));
+        text(breadcrumb, breadcrumb.textContent.replace(/^Applications/, () => 'Projects / ' + project.name));
+      }
+    }
+    if (breadcrumb) breadcrumb.title = breadcrumb.textContent;
+    renderInfrastructure(page, id);
+  }
+  function monitoringPage() {
+    const server = context.data.overview?.server;
+    const metrics = server ? [
+      ['CPU usage', server.cpuPercent == null ? '—' : server.cpuPercent.toFixed(1) + '%', server.cpuCount + ' vCPU'],
+      ['Memory', gib(server.memory.usedBytes) + ' GiB', gib(server.memory.totalBytes) + ' GiB total'],
+      ['Storage', server.disk ? gib(server.disk.usedBytes) + ' GiB' : '—', server.disk ? gib(server.disk.totalBytes) + ' GiB total' : 'Measurement unavailable']
+    ] : [];
+    const sampled = context.data.overview?.telemetry?.containers || [];
+    const usage = match => { const container = sampled.find(match); return [container?.cpuPercent == null ? '—' : container.cpuPercent.toFixed(1) + '%', bytes(container?.memoryBytes)]; };
+    const workloads = [
+      ...context.data.apps.filter(app => app.activeRelease || ['running', 'stopped'].includes(app.observedState)).map(app => { const [cpu, memory] = usage(item => item.appId === app.id); return [app.name, 'Application', app.observedState, cpu, memory]; }),
+      ...(context.data.dbServices || []).filter(service => service.state !== 'not_installed').map(service => { const [cpu, memory] = usage(item => item.database === service.engine); return [service.engine === 'mysql' ? 'MySQL' : 'PostgreSQL', 'Database service', service.state, cpu, memory]; })
+    ];
+    return native.head('Monitoring', 'Current resource usage on your server.')
+      + (metrics.length ? `<div class="metrics-grid live-metrics">${metrics.map(([label, value, detail]) => `<section class="panel pad"><h2>${label}</h2><p class="live-metric-value">${value}</p><p class="muted">${detail}</p></section>`).join('')}</div>` : '<p class="info-strip neutral">Server measurements are unavailable.</p>')
+      + native.sectionTitle('Containers', workloads.length)
+      + `<section class="panel"><div class="table-wrap"><table class="data-table"><thead><tr><th scope="col">Container</th><th scope="col">Type</th><th scope="col">CPU</th><th scope="col">Memory</th><th scope="col">Status</th></tr></thead><tbody>${workloads.map(([name, type, health, cpu, memory]) => `<tr><th scope="row">${e(name)}</th><td>${type}</td><td>${cpu}</td><td>${memory}</td><td><span class="badge ${['ready', 'running'].includes(health) ? 'green' : 'gray'}">${e(health ? health.replaceAll('_', ' ') : 'Unknown')}</span></td></tr>`).join('') || '<tr><td colspan="5">No managed containers yet.</td></tr>'}</tbody></table></div></section>`;
+  }
+  function renderInfrastructure(page, id) {
+    if (!page || page === 'overview') {
+      const header = main.querySelector('.page-header');
+      header.querySelector('p')?.remove();
+      header.querySelector('.page-header-actions').innerHTML = `<a class="button primary" href="#projects">View projects ${ic('arrowRight')}</a>`;
+      main.querySelector('.server-banner')?.remove();
+      const metrics = main.querySelector('.metrics-grid');
+      const name = context.data.overview?.server?.name;
+      metrics?.insertAdjacentHTML('beforebegin', `<section class="panel pad live-server-status" aria-label="Server status"><span class="infra-icon">${ic('server')}</span><div><h2>Server status</h2>${name ? `<p class="mono muted">${e(name)}</p>` : ''}</div><span class="badge ${name ? 'green' : 'gray'}">${name ? 'Control plane online' : 'Status unavailable'}</span><a class="text-button" href="#monitoring">View server details ${ic('arrowRight')}</a></section>`);
+      metrics?.remove();
+    }
+    if (page === 'monitoring') main.innerHTML = monitoringPage();
+    if (page !== 'databases') return;
+    const tabs = main.querySelector('.tabs');
+    const settings = tabs?.querySelector('[data-value="remote"]');
+    if (!id) { settings?.remove(); return; }
+    if (settings) text(settings, 'Settings');
+    if (tabs) {
+      tabs.setAttribute('aria-label', 'Database sections');
+      const panel = document.createElement('div');
+      panel.id = 'live-database-panel';
+      panel.setAttribute('role', 'tabpanel');
+      panel.tabIndex = 0;
+      tabs.querySelectorAll('[role="tab"]').forEach(tab => {
+        tab.id = 'live-database-tab-' + tab.dataset.value;
+        tab.setAttribute('aria-controls', panel.id);
+        tab.tabIndex = tab.getAttribute('aria-selected') === 'true' ? 0 : -1;
+        if (tab.tabIndex === 0) panel.setAttribute('aria-labelledby', tab.id);
+      });
+      tabs.addEventListener('keydown', event => {
+        const items = Array.from(tabs.querySelectorAll('[role="tab"]'));
+        const index = items.indexOf(event.target);
+        const positions = { ArrowRight: (index + 1) % items.length, ArrowLeft: (index + items.length - 1) % items.length, Home: 0, End: items.length - 1 };
+        if (index < 0 || !Object.hasOwn(positions, event.key)) return;
+        event.preventDefault();
+        items.forEach((tab, position) => { tab.tabIndex = position === positions[event.key] ? 0 : -1; });
+        items[positions[event.key]].focus();
+      });
+      tabs.addEventListener('click', event => {
+        const tab = event.target.closest('[role="tab"]');
+        if (tab) queueMicrotask(() => $(tab.id)?.focus());
+      });
+      while (tabs.nextSibling) panel.append(tabs.nextSibling);
+      tabs.after(panel);
+    }
+    const db = context.data.databases.find(item => item.id === id);
+    if (!db) return;
+    const detail = native.ui.dbDetailTab;
+    const subtitle = main.querySelector('.detail-heading p');
+    if (subtitle) {
+      subtitle.replaceChildren(document.createTextNode(db.engine === 'mysql' ? 'MySQL ' : 'PostgreSQL '));
+      const badge = document.createElement('span');
+      badge.className = 'badge ' + (db.state === 'ready' ? 'green' : 'gray');
+      badge.textContent = db.state === 'ready' ? 'Ready' : db.state?.replaceAll('_', ' ') || 'Unknown';
+      subtitle.append(badge);
+    }
+    if (detail === 'overview') {
+      const grid = main.querySelector('.content-grid');
+      grid?.nextElementSibling?.remove();
+      const details = grid?.querySelector('section');
+      if (details) {
+        const storage = Array.from(details.querySelectorAll('.detail-row')).find(row => row.querySelector('span')?.textContent === 'Storage used');
+        details.innerHTML = '<h2>Storage</h2>';
+        if (storage) details.append(storage);
+      }
+    }
+    if (detail === 'connections') {
+      main.querySelector('.setting-line [data-action="db-link-app"]')?.remove();
+      const field = main.querySelector('#db-connection-url');
+      const summary = field?.closest('.panel')?.querySelector('.review-box');
+      summary?.querySelectorAll('.detail-row').forEach(row => {
+        if (row.querySelector('span')?.textContent === 'Database') row.remove();
+      });
+    }
+    if (detail === 'remote') {
+      const form = main.querySelector('.db-remote-form');
+      const sameEngine = context.data.databases.filter(item => item.engine === db.engine);
+      form?.insertAdjacentHTML('beforebegin', `<h2>Remote access</h2><p class="muted">These settings apply to the shared database service. Affected databases: ${e(sameEngine.map(item => item.database).join(', '))}.</p>`);
+    }
+  }
+  function createProjectDialog() {
+    native.setModal('Create project', 'Give related applications a place in your workspace.',
+      '<form id="live-create-project"><div class="field"><label for="live-project-name">Project name</label><input id="live-project-name" name="name" maxlength="80" required autofocus></div></form>',
+      '<button class="button" type="button" data-action="close-modal">Cancel</button><button class="button primary" type="submit" form="live-create-project">Create project</button>');
+    $('live-project-name').focus();
+  }
+  function startProjectApplication(project) {
+    zipFile = null;
+    native.startWizard();
+    native.wizard()._projectId = project.id;
+    decorateWizard();
+  }
   function sync() {
     const data = context.data, state = native.state, root = data.overview?.workspaceRoot;
     const addresses = data.domainState?.domains || [];
@@ -37,44 +202,131 @@
     state.jobs = (data.cronJobs || []).map(job => ({ id: job.id, applicationId: job.applicationId || null, name: job.name, app: job.app || '', command: job.command, schedule: job.schedule, label: job.label, last: job.lastRunAt ? new Date(job.lastRunAt).toLocaleString() : 'Never', result: job.lastState === 'failed' ? 'Failed' : cronResult(job.lastState), enabled: !!job.enabled, project: job.project }));
     state.media = []; state.domains = []; state.dns = []; state.domainZones = []; state.domainRoutes = []; state.storageKeys = [];
     state.databases = []; state.databaseUsers = []; state.databaseServices = [];
+    const websiteLabel = site => ({ php: 'PHP website', static: 'Static', wordpress: 'WordPress' }[site.type] || site.type);
+    state.websites = (data.websites || []).map(site => ({ id: site.id, name: site.name, domain: site.hostname || 'Not connected', type: websiteLabel(site), php: site.phpVersion || '—', documentRoot: site.rootPath, status: site.status === 'ready' ? 'Ready' : site.status, hostname: site.hostname, url: site.url }));
+    state.services = (data.services?.installed || []).map(service => ({ ...service }));
+    state.serviceCatalog = data.services?.catalog || [];
     window.DrevantaServices?.sync(context);
+    window.DrevantaEmail?.sync(context);
     const previous = state.fileManager?.entries || [], directories = previous.filter(entry => entry.path !== fs.ROOT && sourceApp(entry.path));
     state.fileManager = { version: 1, root: fs.ROOT, entries: [{ id: 'workspace-root', kind: 'folder', name: 'projects', path: fs.ROOT, modified: new Date().toISOString() }, ...data.apps.map(app => ({ id: app.id, kind: 'folder', name: app.name, path: app.workspacePath, modified: app.updatedAt })), ...directories.filter(entry => !data.apps.some(app => app.workspacePath === entry.path))] };
     for (const archive of data.archives || []) state.fileManager.entries.push({ id: archive.id, kind: 'archive', name: archive.name, path: fs.ROOT + '/' + archive.id + '.zip', size: archive.bytes, modified: archive.createdAt, archive: { resourceId: archive.id, files: Array(archive.fileCount), projects: archive.projects, projectErrors: archive.projectErrors, stripPrefix: '' } });
     if (!fs.get(state.fileManager, native.ui.filePath)) native.ui.filePath = fs.ROOT;
   }
   function text(node, value) { if (node && node.textContent !== value) node.textContent = value; }
+  const websiteLabel = site => ({ php: 'PHP website', static: 'Static', wordpress: 'WordPress' }[site.type] || site.type);
+  const badge = (label, tone = '') => `<span class="badge ${tone}">${e(label)}</span>`;
+  function watch(job, title, done) {
+    clearTimeout(operationTimer);
+    const terminal = ['succeeded', 'failed', 'blocked', 'canceled', 'recovery_required'].includes(job.state), success = job.state === 'succeeded';
+    native.setModal(title, 'Observed server operation · ' + job.state.replaceAll('_', ' '), `<pre class="terminal-content">${e((job.logs || []).map(line => line.message).join('\n') || 'Waiting for the server worker…')}</pre>${job.error ? `<p class="field-error" role="alert">${e(job.error)}</p>` : ''}`, actionButton('Close', 'close-operation', '', 'ghost'), true);
+    if (terminal) { (async () => { await context.refresh(); if (success) { native.toast(title + ' completed.'); if (done) await done(job); } })().catch(report); return; }
+    operationTimer = setTimeout(async () => { if (!modal.open) return; try { watch(await context.request('/operations/' + job.id), title, done); } catch (error) { report(error); } }, 900);
+  }
+  function renderWebsitesPage() {
+    const sites = context.data.websites || [], key = 'websites:' + context.revision + ':' + sites.map(site => site.id + site.status + (site.hostname || '') + (site.bytes || 0)).join('|');
+    if (main.dataset.liveWebsites === key) return;
+    main.dataset.liveWebsites = key;
+    const ssl = sites.filter(site => site.ssl).length, bytes = sites.reduce((total, site) => total + (site.bytes || 0), 0), count = type => sites.filter(site => site.type === type).length;
+    main.innerHTML = `<div class="page-header"><div><h1>Websites</h1><p>Traditional hosting for PHP, static sites and WordPress — nginx serves every site with automatic certificates.</p></div><div class="page-header-actions"><button class="button primary" data-live-action="website-create">Create website</button></div></div>
+<div class="metrics-grid"><div class="metric-card"><div class="metric-heading">${ic('globe')}Websites</div><div class="metric-body"><strong class="metric-value">${sites.length}</strong></div><div class="metric-foot">${sites.length ? [count('php') ? count('php') + ' PHP' : '', count('static') ? count('static') + ' static' : '', count('wordpress') ? count('wordpress') + ' WordPress' : ''].filter(Boolean).join(' · ') : 'No websites yet'}</div></div><div class="metric-card"><div class="metric-heading">${ic('shield')}SSL protected</div><div class="metric-body"><strong class="metric-value">${ssl}</strong></div><div class="metric-foot">${ssl ? 'Verified certificates with automatic renewal' : 'Publish a hostname to enable HTTPS'}</div></div><div class="metric-card"><div class="metric-heading">${ic('drive')}Disk used</div><div class="metric-body"><strong class="metric-value">${Math.round(bytes / 1048576)}<small> MB</small></strong></div><div class="metric-foot">Measured website storage</div></div></div>
+<div class="module-toolbar"><div><h2>Your websites</h2><p>Manage document roots, PHP versions, domains, logs and settings.</p></div><span class="service-status">Nginx + PHP-FPM live</span></div>
+<section class="module-table"><div class="table-wrap" tabindex="0"><table class="data-table"><thead><tr><th>WEBSITE</th><th>TYPE</th><th>PHP</th><th>DOCUMENT ROOT</th><th>STATUS</th><th></th></tr></thead><tbody>${sites.map(site => `<tr><td><strong>${e(site.name)}</strong><small class="muted" style="display:block">${e(site.hostname || 'no hostname attached')}</small></td><td>${e(websiteLabel(site))}</td><td>${site.phpVersion ? e(site.phpVersion) : '—'}</td><td><code>${e('websites/' + site.name + (site.documentRoot && site.documentRoot !== '.' ? '/' + site.documentRoot : ''))}</code></td><td>${badge(site.status === 'ready' ? 'Ready' : site.status)}</td><td><a class="text-button" href="#websites/${e(site.id)}">Manage ${ic('arrowRight')}</a></td></tr>`).join('') || '<tr><td colspan="6">No websites yet. Create one to provision nginx, PHP and SSL together.</td></tr>'}</tbody></table></div><div class="table-note">Website pages include Overview, Files, PHP, Domains, Logs and Settings. WordPress installs in one guided step with a managed MySQL database.</div></section>
+<div class="module-grid"><article class="module-card"><div class="module-icon">${ic('file')}</div><h3>PHP website</h3><p>A dedicated PHP-FPM container behind nginx with a per-site document root and verified publication.</p></article><article class="module-card"><div class="module-icon">${ic('image')}</div><h3>Static website</h3><p>HTML, CSS and assets served by nginx with compression and cache headers.</p></article><article class="module-card"><div class="module-icon">${ic('layers')}</div><h3>WordPress</h3><p>Guided installer that provisions the site, a managed MySQL database, domain and SSL together.</p></article></div>`;
+  }
+  async function loadWebsitePanel(site, kind) {
+    const target = main.querySelector(`[data-live-website-panel="${kind}"]`);
+    if (!target || target.dataset.liveLoaded === context.revision + ':' + site.id) return;
+    target.dataset.liveLoaded = context.revision + ':' + site.id;
+    try {
+      if (kind === 'files') {
+        const listing = await context.request(`/websites/${site.id}/files?path=.`);
+        if (!target.isConnected) return;
+        target.innerHTML = listing.entries.length ? '<div class="table-wrap" tabindex="0"><table class="data-table"><thead><tr><th>NAME</th><th>TYPE</th><th>SIZE</th><th></th></tr></thead><tbody>' + listing.entries.map(entry => `<tr><td>${entry.kind === 'file' ? `<button class="text-button" data-live-action="edit-website-file" data-id="${e(site.id)}" data-path="${e(entry.name)}">${e(entry.name)}</button>` : e(entry.name)}</td><td>${entry.kind === 'directory' ? 'folder' : 'file'}</td><td>${entry.kind === 'file' ? Math.max(1, Math.round(entry.bytes / 1024)) + ' KiB' : '—'}</td><td>${entry.kind === 'file' ? `<button class="text-button" data-live-action="website-delete-file" data-id="${e(site.id)}" data-path="${e(entry.name)}">Delete</button>` : ''}</td></tr>`).join('') + '</tbody></table></div>' : '<p class="mini-note">No files yet. Add an index.html or PHP files here.</p>';
+      } else if (kind === 'logs') {
+        const logs = await context.request(`/websites/${site.id}/logs`);
+        if (!target.isConnected) return;
+        target.innerHTML = '<h3 style="margin-bottom:8px">Access log · last ' + logs.access.length + ' lines</h3><pre class="terminal-content">' + e(logs.access.join('\n') || 'No requests recorded yet.') + '</pre><h3 style="margin:14px 0 8px">Error log · last ' + logs.error.length + ' lines</h3><pre class="terminal-content">' + e(logs.error.join('\n') || 'No errors recorded.') + '</pre>';
+      }
+    } catch (error) { if (target.isConnected) target.innerHTML = '<p class="mini-note">' + e(error.message) + '</p>'; }
+  }
+  function renderWebsiteDetail() {
+    const site = (context.data.websites || []).find(item => item.id === route()[1] || item.name === route()[1]);
+    if (!site) { main.innerHTML = '<div class="error-page"><h1>Website not found</h1><p>This website is no longer hosted on the server.</p><a class="button primary" href="#websites">Back to websites</a></div>'; return; }
+    const wp = site.wordpress, key = 'website:' + site.id + ':' + context.revision + ':' + site.status + ':' + (site.hostname || '');
+    loadWebsitePanel(site, 'files'); loadWebsitePanel(site, 'logs');
+    if (main.dataset.liveWebsite === key) return;
+    main.dataset.liveWebsite = key;
+    main.innerHTML = `<div class="page-header"><div><h1>${e(site.name)}</h1><p>${e(websiteLabel(site))} · ${e(site.hostname || 'no hostname attached yet')}</p></div><div class="page-header-actions">${site.url ? `<a class="button small" href="${e(site.url)}" target="_blank" rel="noopener noreferrer">Open website ${ic('external')}</a>` : ''}<button class="button small" data-live-action="website-restart" data-id="${e(site.id)}">Restart</button></div></div>
+${site.lastError ? `<div class="info-strip" role="alert">${ic('alert-circle')}<span>${e(site.lastError)}</span></div>` : ''}
+<div class="panel pad"><div class="section-heading"><div><h2>Overview</h2><p>Live status of the nginx virtual host${site.type === 'static' ? '' : ' and the PHP container'} serving this site.</p></div>${badge(site.status === 'ready' ? 'Ready' : site.status, site.status === 'ready' ? 'green' : 'amber')}</div>
+<div class="setting-readonly-row"><span>Type</span><strong>${e(websiteLabel(site))}</strong></div>
+${site.type === 'static' ? '' : `<div class="setting-readonly-row"><span>PHP version</span><strong>${e(site.phpVersion)}</strong></div>`}
+<div class="setting-readonly-row"><span>Document root</span><strong class="mono">${e('websites/' + site.name + (site.documentRoot && site.documentRoot !== '.' ? '/' + site.documentRoot : ''))}</strong></div>
+<div class="setting-readonly-row"><span>Public address</span><strong>${site.url ? `<a href="${e(site.url)}" target="_blank" rel="noopener noreferrer">${e(site.url)}</a>` : 'Not published — attach a hostname under Domains'}</strong></div>
+<div class="setting-readonly-row"><span>Certificate</span><strong>${site.ssl ? 'Let\u2019s Encrypt · automatic renewal' : 'Issued when a hostname is published'}</strong></div></div>
+${wp ? `<div class="panel pad"><div class="section-heading"><div><h2>WordPress</h2><p>Guided installation on the managed MySQL engine.</p></div>${badge(wp.installed ? 'Installed' : 'Awaiting setup', wp.installed ? 'green' : 'amber')}</div>
+<div class="setting-readonly-row"><span>Site title</span><strong>${e(wp.siteTitle)}</strong></div>
+<div class="setting-readonly-row"><span>Administrator</span><strong>${e(wp.adminUser)}</strong></div>
+<div class="setting-readonly-row"><span>Database</span><strong class="mono">${e(wp.databaseId)}</strong></div>
+${wp.installed ? `<div class="setting-readonly-row"><span>Sign-in</span><strong><a href="${e((site.url || 'https://' + site.hostname) + '/wp-admin')}" target="_blank" rel="noopener noreferrer">${e((site.url || 'https://' + site.hostname) + '/wp-admin')}</a></strong></div>` : `<form id="website-wordpress-form" data-id="${e(site.id)}"><div class="field"><label for="wp-password">Administrator password</label><input id="wp-password" name="adminPassword" type="password" required minlength="12" autocomplete="new-password"><small>The username and email below were chosen at creation. Finish here to install WordPress.</small></div><div class="field"><label for="wp-email">Administrator email</label><input id="wp-email" name="adminEmail" type="email" value="${e(wp.adminEmail)}" required></div><button class="button primary" type="submit">Install WordPress</button></form>`}</div>` : ''}
+<div class="panel pad"><div class="section-heading"><div><h2>Files</h2><p>Website documents served by nginx. Static edits go live immediately; PHP runs from the same folder.</p></div><button class="button primary small" data-live-action="website-new-file" data-id="${e(site.id)}">New file</button></div><div data-live-website-panel="files"><p class="mini-note">Loading files…</p></div></div>
+<div class="panel pad"><div class="section-heading"><div><h2>Domains</h2><p>Attach a hostname to publish this website with HTTPS and automatic certificates.</p></div></div><form id="website-settings-form" data-id="${e(site.id)}"><div class="field"><label for="website-hostname">Hostname</label><input id="website-hostname" name="hostname" value="${e(site.hostname || '')}" placeholder="www.example.com" spellcheck="false"><small>Leave empty to keep the site private on the server. The hostname must point at this VPS.</small></div></form></div>
+${site.type !== 'static' ? `<div class="panel pad"><div class="section-heading"><div><h2>PHP</h2><p>Changing the version recreates this site's PHP-FPM container.</p></div></div><div class="field"><label for="website-php">PHP version</label><select id="website-php" name="phpVersion" form="website-settings-form">${['8.2', '8.3', '8.4'].map(version => `<option ${version === site.phpVersion ? 'selected' : ''}>${version}</option>`).join('')}</select></div></div>` : ''}
+<div class="panel pad"><div class="section-heading"><div><h2>Logs</h2><p>nginx access and error output for this website.</p></div></div><div data-live-website-panel="logs"><p class="mini-note">Loading logs…</p></div></div>
+<div class="panel pad"><div class="section-heading"><div><h2>Settings</h2><p>Document root and advanced options.</p></div></div><div class="field"><label for="website-docroot">Document root folder</label><input id="website-docroot" name="documentRoot" form="website-settings-form" value="${e(site.documentRoot || '.')}" placeholder="public"><small>A subfolder of the site root, useful for frameworks that keep a public directory.</small></div><button class="button primary" form="website-settings-form" type="submit">Save settings</button></div>
+<div class="panel pad app-danger-panel"><div class="section-heading"><div><h2>Danger zone</h2><p>Removing the website deletes its nginx virtual host, its PHP container and its files.${wp ? ' The WordPress database is kept — delete it from Databases if it is no longer needed.' : ''}</p></div></div><form id="website-delete-form" data-id="${e(site.id)}" data-name="${e(site.name)}"><div class="field"><label for="website-delete-confirm">Type ${e(site.name)} to confirm</label><input id="website-delete-confirm" name="confirm" autocomplete="off" required></div><button class="button danger" type="submit">Delete website</button></form></div>`;
+  }
+  function renderServicesPage() {
+    const data = context.data.services || { catalog: [], installed: [] };
+    const key = 'services:' + context.revision + ':' + data.installed.map(service => service.id + service.state + (service.hostname || '')).join('|');
+    if (main.dataset.liveServices === key) return;
+    main.dataset.liveServices = key;
+    main.innerHTML = `<div class="page-header"><div><h1>Services</h1><p>Optional infrastructure installed on demand as hardened containers on the private network. Databases and their admin tools stay in Databases; private storage stays in Files.</p></div></div>
+<div class="module-toolbar"><div><h2>Available services</h2><p>Each service keeps its data in a named volume and can be stopped, published or removed at any time.</p></div><span class="badge">${data.catalog.length} catalogue entries</span></div>
+<div class="module-grid">${data.catalog.map(entry => { const service = data.installed.find(item => item.catalogId === entry.id); return `<article class="module-card"><div class="module-icon">${ic(entry.icon || 'external')}</div><h3>${e(entry.label)}</h3><p>${e(entry.description)}</p><div class="module-meta">${service ? (service.state === 'ready' ? 'Running · drevanta-' + e(entry.id) : e(service.state)) : 'Not installed'}</div>${service ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">${service.url ? `<a class="button small" href="${e(service.url)}" target="_blank" rel="noopener noreferrer">Open ${ic('external')}</a>` : ''}<button class="button small" data-live-action="service-credentials" data-id="${e(service.id)}">Credentials</button>${service.state === 'ready' ? `<button class="button small ghost" data-live-action="service-stop" data-id="${e(service.id)}">Stop</button>` : `<button class="button small" data-live-action="service-start" data-id="${e(service.id)}">Start</button>`}<button class="button small ghost" data-live-action="service-publish" data-id="${e(service.id)}">${service.hostname ? 'Domain' : 'Publish'}</button><button class="button small danger" data-live-action="service-uninstall" data-id="${e(service.id)}">Remove</button></div>${service.hostname ? `<p class="mini-note">Published at ${e(service.url || 'https://' + service.hostname)}</p>` : `<p class="mini-note">Private only · ${e(service.connection || '')}</p>`}` : `<div style="margin-top:10px"><button class="button primary small" data-live-action="service-install" data-id="${e(entry.id)}">Install ${e(entry.label)}</button></div>`}</article>`; }).join('')}</div>
+<section class="panel pad"><h2>How services run</h2><p class="small muted" style="margin-top:6px">Services are containers with dedicated volumes, loopback-only ports and health-checked startup. Applications reach them over the private network — for example redis://drevanta-redis:6379 with the managed password. Publishing a hostname adds a verified HTTPS route with automatic certificate renewal.</p></section>`;
+  }
   function decorateMain() {
     window.DrevantaServices?.decorate();
-    const server = context.data.overview?.server, telemetry = context.data.overview?.telemetry, backup = context.data.overview?.backup;
+    window.DrevantaEmail?.decorate();
+    const caption = main.querySelector('.fm-tree-caption'); if (caption?.firstChild?.nodeType === 3) caption.firstChild.nodeValue = 'Server workspace';
+    text(main.querySelector('.fm-bottom-bar span:last-child'), 'Files are stored in this server workspace.');
+    main.querySelectorAll('.fm-entry').forEach(row => { const entry = native.state.fileManager.entries.find(item => item.name.toLowerCase() === row.dataset.fileName && fs.parent(item.path) === native.ui.filePath); const label = row.querySelector('.cell-title strong'); if (entry?.kind === 'file' && label && label.dataset.liveFile !== '1') { label.dataset.liveFile = '1'; label.tabIndex = 0; label.setAttribute('role', 'button'); label.dataset.liveAction = 'edit-file'; label.dataset.id = entry.path; } });
+    main.querySelectorAll('[data-action="reveal-env"]').forEach(button => { button.title = 'Stored values stay protected. Replace a value to change it.'; });
+    const note = main.querySelector('.application-log-page .log-view-note'); if (note) text(note, native.ui.logSource === 'deployment' ? 'Observed build and deployment output from the server.' : 'Runtime log streaming will be connected separately. Deployment logs show actual operation output.');
+    const measured = route()[0] === 'applications' && route()[1] ? (context.data.overview?.telemetry?.containers || []).find(item => item.appId === route()[1]) : null;
+    main.querySelectorAll('.detail-stat').forEach(stat => { const label = stat.querySelector('span')?.textContent || ''; if (!/CPU|Memory/.test(label)) return; const strong = stat.querySelector('strong'); if (/CPU/.test(label) && measured?.cpuPercent != null) text(strong, measured.cpuPercent.toFixed(1) + '%'); else if (/Memory/.test(label) && measured?.memoryBytes != null) text(strong, bytes(measured.memoryBytes)); else text(strong, '—'); });
+    if (route()[0] === 'websites' && !route()[1]) renderWebsitesPage();
+    else if (route()[0] === 'websites' && route()[1]) renderWebsiteDetail();
+    else if (route()[0] === 'services') renderServicesPage();
     if (route()[0] === 'overview' || !route()[0]) {
-      const description = main.querySelector('.banner-description');
-      if (description && server) { const spans = description.querySelectorAll('span:not(.separator)'); [server.name, server.cpuCount + ' vCPU', gib(server.memory.totalBytes) + ' GiB RAM', gib(server.disk?.totalBytes) + ' GB storage'].forEach((value, index) => text(spans[index], value)); }
-      const status = main.querySelector('.banner-status'); if (status) { const dot = status.querySelector('i'); if (status.dataset.liveStatus !== '1') { status.replaceChildren(...(dot ? [dot] : []), document.createTextNode('Control plane online')); status.dataset.liveStatus = '1'; } }
-      const alerts = telemetry?.alerts || [];
+      const alerts = context.data.overview?.telemetry?.alerts || [];
       let strip = main.querySelector('.live-alert-strip');
       if (alerts.length) {
-        if (!strip) { strip = document.createElement('div'); strip.className = 'live-alert-strip'; strip.setAttribute('role', 'alert'); strip.setAttribute('aria-live', 'assertive'); const anchor = main.querySelector('.metric-card')?.closest('section, .panel, .content-grid, .page-body, main section') || description?.parentElement; if (anchor?.parentElement) anchor.parentElement.insertBefore(strip, anchor); }
+        if (!strip) { strip = document.createElement('div'); strip.className = 'live-alert-strip'; strip.setAttribute('role', 'alert'); strip.setAttribute('aria-live', 'assertive'); const anchor = main.querySelector('.live-server-status'); if (anchor?.parentElement) anchor.parentElement.insertBefore(strip, anchor); else main.prepend(strip); }
         const key = alerts.map(alert => alert.container + ':' + alert.at + ':' + alert.detail).join('|');
-        if (strip && strip.dataset.liveAlerts !== key) {
+        if (strip.dataset.liveAlerts !== key) {
           strip.dataset.liveAlerts = key;
           strip.innerHTML = '<div class="live-alert-head">' + ic('alert-circle') + '<strong>' + e(alerts.length === 1 ? '1 container needs attention' : alerts.length + ' containers need attention') + '</strong></div>' + alerts.map(alert => { const app = context.data.apps?.find(item => item.id === alert.appId); const suffix = String(alert.container || '').split('-').at(-1); return '<div class="live-alert-card"><div class="live-alert-copy"><strong>' + e(app ? app.name : 'A container') + ' stopped unexpectedly</strong><p>' + e(alert.detail) + (suffix ? ' Container <span class="mono">…' + e(suffix) + '</span>.' : '') + '</p></div>' + (app ? '<div class="live-alert-actions"><a class="button ghost small" href="#applications/' + e(app.id) + '/logs">Open logs</a><button class="button small" data-live-action="app-restart" data-id="' + e(app.id) + '">Restart</button></div>' : '<p class="mini-note">Run drevanta doctor on the server for the full check list.</p>') + '</div>'; }).join('');
         }
       } else if (strip) strip.remove();
-      const cards = main.querySelectorAll('.metric-card');
-      const values = [server?.cpuPercent == null ? '—' : server.cpuPercent.toFixed(1), gib(server?.memory.usedBytes), gib(server?.disk?.usedBytes)];
-      const limits = [server ? server.cpuCount + ' vCPU' : 'Unavailable', server ? gib(server.memory.totalBytes) + ' GiB total' : 'Unavailable', server?.disk ? gib(server.disk.totalBytes) + ' GB total' : 'Unavailable'];
-      const notes = [server?.cpuPercent == null ? 'Waiting for the next CPU sample' : 'Measured CPU utilization', server ? (100 * server.memory.usedBytes / server.memory.totalBytes).toFixed(0) + '% of physical memory' : 'Measurement unavailable', server?.disk ? gib(server.disk.availableBytes) + ' GB available' : 'Measurement unavailable'];
-      cards.forEach((card, index) => { const value = card.querySelector('.metric-value'); if (value?.firstChild?.nodeType === 3 && value.firstChild.nodeValue !== values[index]) value.firstChild.nodeValue = values[index]; text(card.querySelector('.metric-limit'), limits[index]); const foot = card.querySelector('.metric-foot'); if (foot && foot.dataset.liveMetric !== notes[index]) { const icon = foot.querySelector('svg'); foot.replaceChildren(...(icon ? [icon] : []), document.createTextNode(notes[index])); foot.dataset.liveMetric = notes[index]; } card.querySelectorAll('.sparkline polygon,.sparkline polyline').forEach(node => { if (node.getAttribute('points') !== '0,36 100,36') node.setAttribute('points', '0,36 100,36'); }); });
     }
-    main.querySelectorAll('.text-button[data-action="deployment-logs"]').forEach(button => {
-      const entry = native.state.deployments.find(item => item.id === button.dataset.id);
-      if (!entry?.sourceId || button.parentElement.querySelector('[data-live-action="rollback-deploy"]')) return;
-      const rollback = document.createElement('button');
-      rollback.className = 'text-button'; rollback.setAttribute('data-live-action', 'rollback-deploy'); rollback.setAttribute('data-id', entry.id);
-      rollback.textContent = 'Roll back';
-      button.parentElement.insertBefore(rollback, button);
-    });
+    if (route()[0] === 'applications' && route()[2] === 'settings') {
+      const appId = route()[1], danger = main.querySelector('.app-danger-panel');
+      if (danger && !main.querySelector('.live-snapshot-panel')) {
+        const panel = document.createElement('section');
+        panel.className = 'panel live-snapshot-panel';
+        panel.innerHTML = '<div class="settings-section"><div class="section-heading"><div><h3>Snapshots</h3><p>Point-in-time copies of this application on the server. Restore after a bad change; the newest five are kept.</p></div><span class="badge" data-snapshot-count>—</span></div><div class="live-snapshot-rows"><p class="mini-note">Loading snapshots…</p></div><button class="button primary" data-live-action="create-snapshot" data-id="' + e(appId) + '">Create snapshot</button></div>';
+        danger.parentElement.insertBefore(panel, danger);
+        context.request('/snapshots?applicationId=' + encodeURIComponent(appId)).then(({ snapshots }) => {
+          const rows = panel.querySelector('.live-snapshot-rows'), count = panel.querySelector('[data-snapshot-count]');
+          if (count) text(count, snapshots.length + ' kept');
+          if (!snapshots.length) rows.innerHTML = '<p class="mini-note">No snapshots yet. Create one before large file changes.</p>';
+          else rows.innerHTML = snapshots.map(snapshot => '<div class="setting-readonly-row"><span>' + e(new Date(snapshot.createdAt).toLocaleString()) + '<small>' + e(Math.max(1, Math.round(snapshot.bytes / 1024)) + ' KiB') + ' · revision ' + e(snapshot.configRevision) + '</small></span><button class="text-button" data-live-action="restore-snapshot" data-id="' + e(snapshot.id) + '">Restore</button></div>').join('');
+        }).catch(error => { const rows = panel.querySelector('.live-snapshot-rows'); if (rows) rows.innerHTML = '<p class="mini-note">' + e(error.message) + '</p>'; });
+      }
+    }
     if (route().join('/') === 'settings/general') {
       const grid = main.querySelector('.workspace-settings-grid');
       if (grid && !main.querySelector('.live-domain-panel')) {
@@ -91,17 +343,6 @@
           list.dataset.zones = value;
           list.innerHTML = zones.map(zone => '<div class="setting-readonly-row"><span>' + e(zone.name) + (zone.builtin ? ' <span class="badge">built-in IP zone</span>' : '') + '</span><strong>' + e(zone.liveStatus?.label || 'Needs setup') + '</strong></div>').join('') || '<p class="mini-note">No domains yet. Applications receive an address under the built-in IP zone automatically, and can be published with HTTPS without owning a domain.</p>';
         }
-      }
-    }
-    if (route()[0] === 'applications' && !route()[1]) {
-      const header = main.querySelector('.page-header');
-      if (header && !main.querySelector('.live-projects-panel') && (context.data.projects || []).length) {
-        const section = document.createElement('section');
-        section.className = 'panel live-projects-panel';
-        const rows = context.data.projects.map(project => { const apps = context.data.apps.filter(app => app.projectId === project.id).length; const databases = (context.data.databases || []).filter(db => db.projectId === project.id).length; const buckets = (context.data.buckets || []).filter(bucket => bucket.projectId === project.id).length; return '<div class="setting-readonly-row"><span>' + e(project.name) + '</span><strong>' + apps + ' application' + (apps === 1 ? '' : 's') + ' · ' + databases + ' database' + (databases === 1 ? '' : 's') + ' · ' + buckets + ' storage bucket' + (buckets === 1 ? '' : 's') + '</strong></div>'; }).join('');
-        section.innerHTML = '<div class="settings-section"><div class="section-heading"><div><h3>Projects</h3><p>Group a full-stack effort — frontend, backend, databases and storage — into one project instead of scattered applications.</p></div><button class="button primary small" data-live-action="new-project">New project</button></div>' + rows + '</div>';
-        const anchor = header.nextElementSibling;
-        header.parentElement.insertBefore(section, anchor);
       }
     }
     if (route().join('/') === 'settings/account') {
@@ -131,12 +372,8 @@
       const note = [...main.querySelectorAll('.mini-note')].find(node => node.textContent.includes('No real enrollment occurs'));
       if (note) note.textContent = 'Enrollment uses the server-side TOTP store with real QR setup; recovery codes are shown once when MFA is enabled.';
     }
-    if (route().join('/') === 'settings/api') {
-      const apiStrip = [...main.querySelectorAll('.info-strip')].find(node => node.textContent.includes('demo tokens'));
-      if (apiStrip) apiStrip.innerHTML = ic('info') + '<span>These tokens authenticate real API requests with exactly the scopes granted. Revoke any token immediately if it leaks.</span>';
-    }
     if (route().join('/') === 'settings/infrastructure') {
-      const infrastructure = context.data.infrastructure, health = infrastructure?.health;
+      const infrastructure = context.data.infrastructure, health = infrastructure?.health, server = context.data.overview?.server, telemetry = context.data.overview?.telemetry, backup = context.data.overview?.backup;
       const percent = (available, total) => total ? Math.round(100 * (total - available) / total) + '% used' : 'Unavailable';
       const healthPanel = [...main.querySelectorAll('.panel')].find(node => node.querySelector('h3')?.textContent === 'System health checks');
       if (healthPanel && health && !healthPanel.dataset.liveHealth) {
@@ -157,25 +394,6 @@
         for (const row of resourcePanel.querySelectorAll('.setting-readonly-row')) { const label = row.querySelector('span')?.textContent; if (values[label] !== undefined) text(row.querySelector('strong'), values[label]); }
         const note = resourcePanel.querySelector('.mini-note'); if (note) note.textContent = 'Memory and storage are measured live by the host agent; CPU count and the provider label come from the server plan.';
       }
-      const healthButton = [...healthPanel?.querySelectorAll('button') || []].find(node => node.textContent.includes('Run health checks'));
-      if (healthButton && !healthButton.dataset.liveBound) { healthButton.dataset.liveBound = '1'; healthButton.addEventListener('click', () => { delete healthPanel.dataset.liveHealth; decorateMain(); }); }
-    }
-    if (route()[0] === 'applications' && route()[2] === 'settings') {
-      const appId = route()[1], danger = main.querySelector('.app-danger-panel');
-      if (danger && !main.querySelector('.live-snapshot-panel')) {
-        const panel = document.createElement('section');
-        panel.className = 'panel live-snapshot-panel';
-        panel.innerHTML = '<div class="settings-section"><div class="section-heading"><div><h3>Snapshots</h3><p>Point-in-time copies of this application on the server. Restore after a bad change; the newest five are kept.</p></div><span class="badge" data-snapshot-count>—</span></div><div class="live-snapshot-rows"><p class="mini-note">Loading snapshots…</p></div><button class="button primary" data-live-action="create-snapshot" data-id="' + e(appId) + '">Create snapshot</button></div>';
-        danger.parentElement.insertBefore(panel, danger);
-        context.request('/snapshots?applicationId=' + encodeURIComponent(appId)).then(({ snapshots }) => {
-          const rows = panel.querySelector('.live-snapshot-rows'), count = panel.querySelector('[data-snapshot-count]');
-          if (count) text(count, snapshots.length + ' kept');
-          if (!snapshots.length) rows.innerHTML = '<p class="mini-note">No snapshots yet. Create one before large file changes.</p>';
-          else rows.innerHTML = snapshots.map(snapshot => '<div class="setting-readonly-row"><span>' + e(new Date(snapshot.createdAt).toLocaleString()) + '<small>' + e(Math.max(1, Math.round(snapshot.bytes / 1024)) + ' KiB') + ' · revision ' + e(snapshot.configRevision) + '</small></span><button class="text-button" data-live-action="restore-snapshot" data-id="' + e(snapshot.id) + '">Restore</button></div>').join('');
-        }).catch(error => { const rows = panel.querySelector('.live-snapshot-rows'); if (rows) rows.innerHTML = '<p class="mini-note">' + e(error.message) + '</p>'; });
-      }
-    }
-    if (route().join('/') === 'settings/infrastructure') {
       const rows = main.querySelectorAll('.setting-readonly-row');
       rows.forEach(row => {
         const label = row.querySelector('span')?.textContent || '', value = row.querySelector('strong');
@@ -192,6 +410,8 @@
         if (state) text(state, backup?.at ? (backup.state === 'succeeded' ? 'Last backup ' + new Date(backup.at).toLocaleString() + (backup.target ? ' · mirrored off-VPS' : ' · local retention only') : 'Needs attention: ' + (backup.error || backup.state)) : 'The daily timer will create the first backup');
         const backupNote = backupPanel.querySelector('.mini-note'); if (backupNote && /isolated target/.test(backupNote.textContent)) text(backupNote, 'Backups run daily on the server and retain 14 archives. Set DREVANTA_BACKUP_TARGET in server.env to mirror them off-VPS, and test restores in isolation.');
       }
+      const healthButton = [...healthPanel?.querySelectorAll('button') || []].find(node => node.textContent.includes('Run health checks'));
+      if (healthButton && !healthButton.dataset.liveBound) { healthButton.dataset.liveBound = '1'; healthButton.addEventListener('click', () => { delete healthPanel.dataset.liveHealth; decorateMain(); }); }
     }
     const caption = main.querySelector('.fm-tree-caption'); if (caption?.firstChild?.nodeType === 3) caption.firstChild.nodeValue = 'Server workspace';    text(main.querySelector('.fm-bottom-bar span:last-child'), 'Files are stored in this server workspace.');
     const folders = native.state.fileManager.entries.filter(item => item.kind === 'folder' && item.path !== fs.ROOT && !item.path.includes('.zip')).length;
@@ -294,7 +514,8 @@
     const key = settings._requestKey ||= 'ui-deployment:' + crypto.randomUUID();
     let app = context.data.apps.find(value => value.id === (existingId || settings.updateId || settings._draftId));
     if (!app && settings.source === 'folder') app = sourceApp(settings.serverPath || settings.rootFolder);
-    if (!app) { app = await createDraft(settings.name, key + ':application'); settings._draftId = app.id; }
+    if (app && settings._projectId && app.projectId !== settings._projectId) throw Error('Choose a folder from this project.');
+    if (!app) { app = await createDraft(settings.name, key + ':application', settings._projectId); settings._draftId = app.id; }
     app = await context.request('/applications/' + app.id);
     const folder = settings.source === 'folder' ? settings.serverPath || settings.rootFolder : null;
     if (folder && sourceApp(folder)?.id !== app.id) throw Error('Choose the prepared folder belonging to this application.');
@@ -342,7 +563,20 @@
   }
   async function click(action, target) {
     const id = target.dataset.id;
-    if (action === 'new-app') { zipFile = null; return false; }
+    if (action === 'website-create') {
+      native.setModal('Create website', 'Provisioning wires nginx, PHP, SSL and — for WordPress — a managed database together.', `<form id="website-create-form"><div class="field"><label for="website-name">Website name</label><input id="website-name" name="name" required placeholder="company-site" pattern="[a-z0-9][a-z0-9-]{1,39}"><small>Lowercase letters, numbers and dashes. Files live under websites/&lt;name&gt; on the server.</small></div><div class="field"><label for="website-type">Hosting type</label><select id="website-type" name="type"><option value="php">PHP website — nginx + PHP-FPM</option><option value="static">Static website — nginx</option><option value="wordpress">WordPress — guided installer + MySQL</option></select></div><div class="field"><label for="website-php">PHP version</label><select id="website-php" name="phpVersion"><option>8.3</option><option>8.2</option><option>8.4</option></select></div><div id="website-wordpress-fields"></div><div class="field"><label for="website-host">Hostname (optional)</label><input id="website-host" name="hostname" placeholder="www.example.com" spellcheck="false"><small>Must point at this VPS. A Let\u2019s Encrypt certificate is issued before the site goes live.</small></div><div class="field"><label for="website-docroot">Document root (optional)</label><input id="website-docroot" name="documentRoot" placeholder="public"></div></form>`, `${actionButton('Cancel', 'close-operation', '', 'ghost')}<button class="button primary" type="submit" form="website-create-form">Create website</button>`, true);
+      document.getElementById('website-type')?.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    }
+    if (action === 'website-restart') { watch(await context.request(`/websites/${id}/restart`, 'POST', {}), 'Restart website'); return true; }
+    if (action === 'website-new-file') { native.setModal('New website file', 'Creates a file at the top of the document root.', `<form id="website-file-form" data-id="${e(id)}"><div class="field"><label for="wf-path">File name</label><input id="wf-path" name="path" required placeholder="index.html"></div><div class="field"><label for="wf-content">Contents</label><textarea id="wf-content" name="content" rows="14" class="mono" spellcheck="false"></textarea></div></form>`, `${actionButton('Cancel', 'close-operation', '', 'ghost')}<button class="button primary" type="submit" form="website-file-form">Save file</button>`, true); return true; }
+    if (action === 'edit-website-file') { const response = await context.request(`/websites/${id}/files?path=${encodeURIComponent(target.dataset.path)}`); native.setModal('Edit ' + target.dataset.path, 'nginx serves the saved content immediately.', `<form id="website-file-form" data-id="${e(id)}" data-path="${e(target.dataset.path)}"><div class="field"><label for="wf-content">File contents</label><textarea id="wf-content" name="content" rows="18" class="mono" spellcheck="false">${e(response.content)}</textarea></div></form>`, `${actionButton('Cancel', 'close-operation', '', 'ghost')}<button class="button primary" type="submit" form="website-file-form">Save file</button>`, true); return true; }
+    if (action === 'website-delete-file') { await context.request(`/websites/${id}/files?path=${encodeURIComponent(target.dataset.path)}`, 'DELETE'); await context.refresh(); native.toast('File moved to the server trash.'); return true; }
+    if (action === 'service-install') { watch(await context.request('/services/' + id, 'POST', {}), 'Install service', async () => { native.closeModal(); decorateMain(); }); return true; }
+    if (action === 'service-credentials') { const outcome = await context.request(`/services/${id}/credentials`, 'POST', {}); native.setModal('Service credential', 'Copy this value now. It is stored encrypted on the server and revealed only here.', `<div class="copy-box"><span>${e(outcome.credential)}</span><button class="icon-button" data-action="copy-value" data-value="${e(outcome.credential)}" aria-label="Copy credential">${ic('copy')}</button></div><p class="mini-note">${e(outcome.connection || '')}</p>`, actionButton('Done', 'close-operation', '', 'ghost'), true); return true; }
+    if (action === 'service-stop' || action === 'service-start') { watch(await context.request(`/services/${id}/${action === 'service-stop' ? 'stop' : 'start'}`, 'POST', {}), action === 'service-stop' ? 'Stop service' : 'Start service'); return true; }
+    if (action === 'service-publish') { const service = (context.data.services?.installed || []).find(item => item.id === id); native.setModal(service?.hostname ? 'Service domain' : 'Publish service', 'Publishes a verified HTTPS route with an automatic certificate for this service.', `<form id="service-publish-form" data-id="${e(id)}"><div class="field"><label for="service-hostname">Hostname</label><input id="service-hostname" name="hostname" value="${e(service?.hostname || '')}" placeholder="n8n.example.com" spellcheck="false"><small>Leave empty to detach the current hostname. The hostname must point at this VPS.</small></div></form>`, `${actionButton('Cancel', 'close-operation', '', 'ghost')}<button class="button primary" type="submit" form="service-publish-form">Apply</button>`, true); return true; }
+    if (action === 'service-uninstall') { const service = (context.data.services?.installed || []).find(item => item.id === id); native.setModal('Remove ' + (service?.name || 'service') + '?', 'The container is removed; its data volume is kept for safety.', `<form id="service-uninstall-form" data-id="${e(id)}" data-name="${e(service?.name || '')}"><div class="field"><label for="service-confirm">Type ${e(service?.name || '')} to confirm</label><input id="service-confirm" name="confirm" autocomplete="off" required></div></form>`, `${actionButton('Cancel', 'close-operation', '', 'ghost')}<button class="button danger" type="submit" form="service-uninstall-form">Remove service</button>`, true); return true; }
     if (action === 'wizard-deploy' || action === 'redeploy') { await deploy(action === 'redeploy' ? id : null); return true; }
     if (['app-start', 'app-stop', 'app-restart'].includes(action)) { const job = await context.request(`/applications/${id}/${action === 'app-stop' ? 'stop' : 'restart'}`, 'POST', {}); await context.refresh(); progress(job, id); return true; }
     if (action === 'wizard-connect' || action === 'github-toggle') { await github(); return true; }
@@ -371,10 +605,10 @@
   const handled = new Set(['new-app', 'wizard-deploy', 'redeploy', 'app-start', 'app-stop', 'app-restart', 'wizard-connect', 'github-toggle', 'fm-open', 'fm-new-app', 'select-server-folder', 'select-server-path', 'sample-project', 'fm-sample', 'reveal-env', 'remove-env', 'logout', 'api-token-revoke', 'toggle-cron', 'run-cron', 'delete-cron', 'mail-open', 'profile', 'revoke-session', 'save-resource-alerts', 'mfa-setup', 'new-project', 'dns-apply-change', 'storage-api', 'storage-revoke', 'media-link']);
   document.addEventListener('click', event => {
     if (!context) return; const live = event.target.closest?.('[data-live-action]');
-    if (live) { event.preventDefault(); event.stopImmediatePropagation(); const action = live.dataset.liveAction; (async () => { if (action === 'edit-file') await editFile(live.dataset.id); else if (action === 'copy-path') await navigator.clipboard.writeText(live.dataset.id); else if (action === 'rollback-deploy') await rollbackConfirm(live.dataset.id); else if (action === 'create-snapshot') { await context.request('/snapshots', 'POST', { applicationId: live.dataset.id }); await context.refresh(); decorateMain(); native.toast('Snapshot created.'); } else if (action === 'restore-snapshot') restoreSnapshotConfirm(live.dataset.id); else if (action === 'close-operation') { clearTimeout(operationTimer); native.closeModal(); } else if (action === 'manage-app') { native.closeModal(); location.hash = '#applications/' + live.dataset.id; } else if (action === 'view-folder') { native.closeModal(); native.openManagedFolder(live.dataset.id); } else if (action === 'deploy-folder') { native.closeModal(); await directory(live.dataset.id, false); native.startWizard(); native.wizard().source = 'folder'; native.selectServerFolder(live.dataset.id); } })().catch(report); return; }
+    if (live) { event.preventDefault(); event.stopImmediatePropagation(); const action = live.dataset.liveAction; (async () => { if (action === 'create-project') createProjectDialog(); else if (action === 'project-new-app') { const project = activeProject(); if (project) startProjectApplication(project); } else if (action === 'edit-file') await editFile(live.dataset.id); else if (action === 'copy-path') await navigator.clipboard.writeText(live.dataset.id); else if (action === 'rollback-deploy') await rollbackConfirm(live.dataset.id); else if (action === 'create-snapshot') { await context.request('/snapshots', 'POST', { applicationId: live.dataset.id }); await context.refresh(); decorateMain(); native.toast('Snapshot created.'); } else if (action === 'restore-snapshot') restoreSnapshotConfirm(live.dataset.id); else if (action === 'close-operation') { clearTimeout(operationTimer); native.closeModal(); } else if (action === 'manage-app') { native.closeModal(); location.hash = '#applications/' + live.dataset.id; } else if (action === 'view-folder') { native.closeModal(); native.openManagedFolder(live.dataset.id); } else if (action === 'deploy-folder') { native.closeModal(); await directory(live.dataset.id, false); native.startWizard(); native.wizard().source = 'folder'; native.selectServerFolder(live.dataset.id); } else await click(action, live); })().catch(report); return; }
     const target = event.target.closest?.('[data-action]'); if (!target) return; const action = target.dataset.action;
-    if (['new-app', 'sample-project', 'fm-sample'].includes(action)) { if (action === 'new-app') zipFile = null; if (action === 'sample-project') zipFile = native.sampleProjectFile(); if (action === 'fm-sample') managerFile = native.sampleProjectFile(); return; }
-    if (!handled.has(action) && !/^confirm-/.test(action)) return;
+    if (['new-app', 'sample-project', 'fm-sample'].includes(action)) { if (action === 'new-app') { event.preventDefault(); event.stopImmediatePropagation(); const project = activeProject(); if (project) startProjectApplication(project); else location.hash = '#projects'; return; } if (action === 'sample-project') zipFile = native.sampleProjectFile(); if (action === 'fm-sample') managerFile = native.sampleProjectFile(); return; }
+    if (!handled.has(action) && !/confirm-|^dns-delete|^cron-toggle|^storage-revoke|^app-delete|^sample-request/.test(action)) return;
     event.preventDefault(); event.stopImmediatePropagation(); if (operating) return; operating = true;
     if (action === 'wizard-deploy') { native.setBusy(true); target.disabled = true; const close = modal.querySelector('.modal-close'); if (close) close.disabled = true; }
     Promise.resolve(click(action, target)).catch(error => errorIn(modal.open ? modal.querySelector('.modal-body') : null, error)).finally(() => { operating = false; native.setBusy(false); if (target.isConnected) target.disabled = false; const close = modal.querySelector('.modal-close'); if (close) close.disabled = false; decorateWizard(); });
@@ -384,7 +618,24 @@
     if (['global-search-form'].includes(form.id)) return;
     event.preventDefault(); event.stopImmediatePropagation(); if (operating) return; operating = true; const values = Object.fromEntries(new FormData(form));
     (async () => {
-      if (form.id === 'fm-address-form') await directory(values.path);
+      if (form.id === 'live-create-project') {
+        const submit = modal.querySelector('[form="live-create-project"]'), name = values.name.trim();
+        submit.setAttribute('aria-busy', 'true');
+        submit.setAttribute('aria-disabled', 'true');
+        submit.textContent = 'Creating…';
+        if (form.dataset.requestName !== name) {
+          form.dataset.requestName = name;
+          form.dataset.requestKey = 'ui-project:' + crypto.randomUUID();
+        }
+        try {
+          const project = await context.request('/projects', 'POST', { name }, { key: form.dataset.requestKey });
+          if (!context.data.projects.some(item => item.id === project.id)) context.data.projects.push(project);
+          native.closeModal(); location.hash = projectPath(project.id);
+        } finally {
+          submit.removeAttribute('aria-busy'); submit.removeAttribute('aria-disabled'); submit.textContent = 'Create project';
+        }
+      }
+      else if (form.id === 'fm-address-form') await directory(values.path);
       else if (form.id === 'fm-extract-form') await extract(form, values);
       else if (form.id === 'fm-folder-form') { const parent = form.dataset.parent || native.ui.filePath; if (parent === fs.ROOT) { const app = await createDraft(values.name); await context.refresh(); await directory(app.workspacePath); } else { const app = sourceApp(parent); await context.request(`/applications/${app.id}/files`, 'PUT', { path: relative(app, parent + '/' + values.name), directory: true }); await directory(parent); } native.closeModal(); }
       else if (form.id === 'live-project-file') { const app = sourceApp(form.dataset.path); await context.request(`/applications/${app.id}/files`, 'PUT', { path: relative(app, form.dataset.path), content: values.content }); native.closeModal(); await directory(fs.parent(form.dataset.path)); }
@@ -461,14 +712,26 @@
         native.setModal('Save your recovery codes', 'Each code works once and is shown only here.', `<pre class="mono">${e(outcome.recoveryCodes.join('\n'))}</pre>`, '<button class="button primary" type="button" data-action="close-modal">Done</button>', true);
       }
       else if (form.id === 'new-project-form') { const project = await context.request('/projects', 'POST', { name: values.name }); native.closeModal(); await context.refresh(); native.toast('Project "' + project.name + '" created — group applications, databases and storage inside it.'); }
+      else if (form.id === 'website-create-form') {
+        const payload = { name: String(values.name || '').trim(), type: values.type, phpVersion: values.phpVersion, hostname: String(values.hostname || '').trim(), documentRoot: String(values.documentRoot || '').trim() };
+        if (values.type === 'wordpress') payload.wordpress = { siteTitle: values.siteTitle, adminUser: values.adminUser, adminEmail: values.adminEmail, adminPassword: values.adminPassword };
+        const outcome = await context.request('/websites', 'POST', payload);
+        await watch(outcome.operation, 'Provision website', async () => { native.closeModal(); location.hash = '#websites/' + outcome.website.id; });
+      }
+      else if (form.id === 'website-settings-form') { const outcome = await context.request('/websites/' + form.dataset.id, 'PATCH', { ...(values.phpVersion ? { phpVersion: values.phpVersion } : {}), documentRoot: values.documentRoot, hostname: String(values.hostname || '').trim() || null }); await watch(outcome.operation, 'Apply website settings'); }
+      else if (form.id === 'website-wordpress-form') { const outcome = await context.request(`/websites/${form.dataset.id}/wordpress-setup`, 'POST', { adminPassword: values.adminPassword, adminEmail: values.adminEmail }); await watch(outcome, 'Install WordPress', async () => { native.closeModal(); await context.refresh(); decorateMain(); }); }
+      else if (form.id === 'website-file-form') { await context.request(`/websites/${form.dataset.id}/files`, 'PUT', { path: form.dataset.path || values.path, content: values.content }); native.closeModal(); await context.refresh(); decorateMain(); native.toast('Saved. nginx serves the new content immediately.'); }
+      else if (form.id === 'website-delete-form') { const site = (context.data.websites || []).find(item => item.id === form.dataset.id); if (values.confirm !== site?.name) throw Error('Type the exact website name to confirm deletion.'); const outcome = await context.request('/websites/' + form.dataset.id + '?confirm=' + encodeURIComponent(site.name), 'DELETE'); await watch(outcome, 'Remove website', async () => { native.closeModal(); location.hash = '#websites'; }); }
+      else if (form.id === 'service-publish-form') { const outcome = await context.request(`/services/${form.dataset.id}/publish`, 'PUT', { hostname: String(values.hostname || '').trim() }); await watch(outcome, values.hostname ? 'Publish service' : 'Detach service domain', async () => { native.closeModal(); decorateMain(); }); }
+      else if (form.id === 'service-uninstall-form') { const service = (context.data.services?.installed || []).find(item => item.id === form.dataset.id); if (values.confirm !== service?.name) throw Error('Type the exact service name to confirm.'); const outcome = await context.request('/services/' + form.dataset.id + '?confirm=' + encodeURIComponent(service.name), 'DELETE'); await watch(outcome, 'Remove service', async () => { native.closeModal(); decorateMain(); }); }
       else throw Error('This service form has not been connected to the VPS yet. Its settings were not changed.');
     })().catch(error => errorIn(form, error)).finally(() => { operating = false; });
   }, true);
-  document.addEventListener('change', event => { if (!context) return; if (event.target.id === 'project-upload') zipFile = event.target.files?.[0]; if (event.target.id === 'fm-upload') managerFile = event.target.files?.[0]; }, true);
+  document.addEventListener('change', event => { if (!context) return; if (event.target.id === 'project-upload') zipFile = event.target.files?.[0]; if (event.target.id === 'fm-upload') managerFile = event.target.files?.[0]; if (event.target.id === 'website-type') { const box = document.getElementById('website-wordpress-fields'); if (box) box.innerHTML = event.target.value === 'wordpress' ? `<div class="field"><label for="wp-title">WordPress site title</label><input id="wp-title" name="siteTitle" required placeholder="Company site"></div><div class="field"><label for="wp-admin">Administrator username</label><input id="wp-admin" name="adminUser" required value="owner"></div><div class="field"><label for="wp-admin-email">Administrator email</label><input id="wp-admin-email" name="adminEmail" type="email" required></div><div class="field"><label for="wp-admin-password">Administrator password</label><input id="wp-admin-password" name="adminPassword" type="password" required minlength="12" autocomplete="new-password"><small>Stored encrypted; used once by the guided installer.</small></div>` : ''; } }, true);
   document.addEventListener('drop', event => { if (!context) return; if (event.target.closest?.('#project-dropzone')) zipFile = event.dataTransfer?.files?.[0]; if (event.target.closest?.('#fm-dropzone')) managerFile = event.dataTransfer?.files?.[0]; }, true);
   new MutationObserver(() => { if (context) decorateWizard(); }).observe(modal, { childList: true, subtree: true });
   modal.addEventListener('close', () => modal.querySelectorAll('[data-ephemeral-token]').forEach(node => node.replaceChildren()));
-  window.DrevantaLiveWorkspace = Object.freeze({ async present(value) { context = value; if (seenRevision !== value.revision) { seenRevision = value.revision; sync(); native.render(); } decorateMain(); decorateWizard(); if (native.state.github && !repositoriesLoaded) { repositoriesLoaded = true; context.request('/integrations/github/repositories').then(repos => { native.repositories.splice(0, native.repositories.length, ...repos.map(repo => ({ name: repo.name.split('/').at(-1), repo: repo.name, framework: 'Node.js', description: repo.private ? 'Private repository' : 'Public repository', defaultBranch: repo.defaultBranch }))); const wizard = native.wizard(); if (wizard?.source === 'github' && wizard.step === 0) native.renderWizard(); }).catch(error => { repositoriesLoaded = false; report(error); }); } } });
+  window.DrevantaLiveWorkspace = Object.freeze({ renderPage, async present(value) { context = value; if (seenRevision !== value.revision) { seenRevision = value.revision; sync(); native.render(); } decorateMain(); decorateWizard(); if (native.state.github && !repositoriesLoaded) { repositoriesLoaded = true; context.request('/integrations/github/repositories').then(repos => { native.repositories.splice(0, native.repositories.length, ...repos.map(repo => ({ name: repo.name.split('/').at(-1), repo: repo.name, framework: 'Node.js', description: repo.private ? 'Private repository' : 'Public repository', defaultBranch: repo.defaultBranch }))); const wizard = native.wizard(); if (wizard?.source === 'github' && wizard.step === 0) native.renderWizard(); }).catch(error => { repositoriesLoaded = false; report(error); }); } } });
   const refreshTimer = setInterval(() => { if (context && !operating && !modal.open && document.visibilityState !== 'hidden' && !document.activeElement?.matches('input,textarea,select')) context.refresh().catch(report); }, 30000);
   window.addEventListener('pagehide', () => { context = null; clearTimeout(operationTimer); clearInterval(refreshTimer); });
 })();

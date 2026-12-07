@@ -1,0 +1,22 @@
+name: Isolated mail acceptance
+on:
+  push:
+    branches: [work/email-0.7]
+permissions:
+  contents: read
+concurrency:
+  group: mail-acceptance-${{ github.sha }}
+  cancel-in-progress: false
+jobs:
+  mail:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Verify actual mail service
+        run: node scripts/check-mail-host.mjs

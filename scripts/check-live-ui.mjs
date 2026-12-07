@@ -10,7 +10,21 @@ import { createZip, inspectZip } from '../server/archive.mjs';
 
 await mkdir('var/tests', { recursive: true });
 const directory = await mkdtemp('var/tests/live-ui-'), deployments = [], errors = [];
-const plane = new ControlPlane({ directory, driver: { enabled: true, async deploy(context) { const pkg = JSON.parse(await readFile(join(context.root, 'package.json'), 'utf8')); assert.ok(pkg.name); deployments.push({ kind: context.source.kind, root: context.root, name: context.app.name }); return { container: 'test-container', image: 'test-image', url: context.app.hostname ? 'https://' + context.app.hostname : null, serving: context.app.hostname ? 'https_proxy' : 'private_only', publicationCommitted: !!context.app.hostname, healthVerifiedAt: new Date().toISOString() }; } } });
+const plane = new ControlPlane({ directory, driver: { enabled: true,
+  async deploy(context) { const pkg = JSON.parse(await readFile(join(context.root, 'package.json'), 'utf8')); assert.ok(pkg.name); deployments.push({ kind: context.source.kind, root: context.root, name: context.app.name }); return { container: 'test-container', image: 'test-image', url: context.app.hostname ? 'https://' + context.app.hostname : null, serving: context.app.hostname ? 'https_proxy' : 'private_only', publicationCommitted: !!context.app.hostname, healthVerifiedAt: new Date().toISOString() }; },
+  async websitePrepare() { return { prepared: true }; },
+  async websiteProvision(context) { return { container: context.website.type === 'static' ? null : 'drevanta-web-' + context.website.name, phpPort: context.website.type === 'static' ? null : 45001 }; },
+  async websitePublish(context) { return { url: 'https://' + context.website.hostname }; },
+  async websiteRemove() { return { removed: true }; },
+  async websiteLifecycle() { return { state: 'running' }; },
+  async websiteCommand() { return 'success'; },
+  async websiteLogs() { return { access: ['test access line'], error: [] }; },
+  async installService(context) { return { container: 'drevanta-' + context.entry.id, port: 45100 }; },
+  async serviceLifecycle(context) { return { state: context.job.type === 'service.stop' ? 'stopped' : 'running' }; },
+  async serviceUninstall() { return { removed: true }; },
+  async servicePublish(context) { return { url: 'https://' + (context.hostname || context.service.hostname) }; },
+  async serviceUnpublish() { return { removed: true }; },
+} });
 await plane.initialize('owner', 'Live-prototype-test-password-123');
 const server = createControlServer(plane); await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const origin = 'http://127.0.0.1:' + server.address().port;
@@ -42,15 +56,45 @@ try {
   for (const script of manifest.scripts) { const path = script.path.endsWith('/workspace-runtime.js') ? '/workspace-enhancements/workspace-controller.js' : script.path.endsWith('/file-system.js') ? '/workspace-enhancements/file-system-controller.js' : script.path.endsWith('/domain-model.js') ? '/workspace-enhancements/domain-model-controller.js' : script.path; w.eval(await readFile('public' + path, 'utf8')); }
   for (const file of ['domains.js', 'mail-preview.js', 'console.js', 'applications.js', 'services.js', 'live-workspace.js', 'platform.js']) w.eval(await readFile('public/workspace-enhancements/' + file, 'utf8'));
   native = w.DrevantaWorkspaceController;
-  await settle(() => w.DrevantaConnectedPlatform.connected() && d.documentElement.dataset.authState === 'ready' && native.state.apps.length === 0 && !!d.querySelector('.server-banner'), 'original overview after sign-in');
-  assert.equal(d.querySelector('[data-platform-form="connect"]'), null); assert.equal(w.localStorage.getItem('drevanta-token'), null); assert.equal(d.querySelectorAll('.metric-card').length, 3); assert.equal(d.querySelectorAll('.dashboard-lower > .panel').length, 2); assert.ok(d.querySelector('.overview-apps #app-grid')); assert.equal(d.querySelector('.platform-summary'), null); assert.equal(d.querySelector('.platform-project-filter'), null); assert.equal(d.querySelector('main .platform-workspace'), null); assert.equal(native.state.apps.length, 0); assert.equal(d.querySelector('.banner-description').textContent.includes('Leaseweb VPS'), false);
-  await route('applications'); click('main [data-action="new-app"]'); await settle(() => !!native.wizard()); action('deployment-source');
+  await settle(() => w.DrevantaConnectedPlatform.connected() && d.documentElement.dataset.authState === 'ready' && !!d.querySelector('.live-server-status'), 'overview after sign-in');
+  assert.equal(d.querySelector('[data-platform-form="connect"]'), null);
+  assert.equal(w.localStorage.getItem('drevanta-token'), null);
+  assert.equal(d.querySelectorAll('.metric-card').length, 0);
+  assert.equal(d.querySelectorAll('.dashboard-lower > .panel').length, 2);
+  assert.equal(d.querySelector('[data-page="applications"]').getAttribute('href'), '#projects');
+  await route('monitoring');
+  assert.equal(d.querySelectorAll('.live-metrics .panel').length, 3);
+  assert.equal(d.querySelector('.monitoring-charts'), null);
+  assert.equal(d.querySelector('.section-title .count-badge').textContent, '0');
+  const monitoringHead = d.querySelector('.data-table thead').textContent;
+  for (const column of ['Container', 'Type', 'CPU', 'Memory', 'Status']) assert.ok(monitoringHead.includes(column), 'monitoring table shows the ' + column + ' column');
+  assert.equal(d.querySelector('.data-table tbody').textContent.trim(), 'No managed containers yet.');
+
+  await route('projects');
+  async function createProject(name) {
+    click('main [data-live-action="create-project"]');
+    const form = d.getElementById('live-create-project');
+    form.elements.name.value = name;
+    submit(form);
+    await settle(() => d.querySelector('main h1')?.textContent === name && !d.getElementById('modal').open, 'project created');
+    return plane.store.list('project').find(project => project.name === name).id;
+  }
+  const otherProject = await createProject('First project');
+  await route('projects');
+  const selectedProject = await createProject('Deployment project');
+  click('main [data-live-action="project-new-app"]'); await settle(() => !!native.wizard());
   // Select the existing ZIP source control, then the original sample upload.
   click('#modal [data-action="deployment-source"][data-source="zip"]'); action('sample-project'); await settle(() => !!native.wizard()?.archive, 'ZIP inspected');
   const sample = native.sampleProjectFile(), sampleBytes = Buffer.from(await sample.arrayBuffer());
   await review('native-zip-backend', 'test-app.billucsolutions.co.ke'); await runDeployment();
-  assert.equal(deployments[0].kind, 'zip'); assert.equal(plane.store.list('application')[0].hostname, 'test-app.billucsolutions.co.ke');
+  assert.equal(deployments[0].kind, 'zip');
+  assert.equal(plane.store.list('application')[0].projectId, selectedProject); assert.equal(plane.store.list('application')[0].hostname, 'test-app.billucsolutions.co.ke');
   click('#modal [data-live-action="manage-app"]'); await settle(() => !!d.querySelector('.app-detail-header'), 'original application details'); assert.equal(d.querySelector('.platform-form'), null);
+  assert.equal(d.querySelector('main .back-link').getAttribute('href'), '#projects/' + selectedProject);
+  await route('projects/' + otherProject);
+  assert.equal(d.querySelector('.app-card'), null);
+  await route('projects/' + selectedProject);
+  assert.equal(d.querySelectorAll('.app-card').length, 1);
   await route('applications/' + plane.store.list('application')[0].id + '/environment'); click('[data-action="add-env"]'); await settle(() => !!d.getElementById('env-form')); const environment = d.getElementById('env-form'); environment.elements.key.value = 'SCHOOL_SECRET'; environment.elements.value.value = 'Native-private-secret-123'; submit(environment);
   await settle(() => plane.store.list('application')[0].env.some(item => item.key === 'SCHOOL_SECRET') && !d.getElementById('modal').open, 'protected environment saved'); assert.equal(d.querySelector('main').textContent.includes('Native-private-secret-123'), false); assert.equal([...Array(w.localStorage.length)].map((_, i) => w.localStorage.getItem(w.localStorage.key(i))).join('').includes('Native-private-secret-123'), false);
   await route('files'); assert.ok(d.querySelector('.fm-layout')); assert.equal(d.querySelector('main .platform-workspace'), null);
@@ -62,7 +106,17 @@ try {
   const githubEntries = inspectZip(sampleBytes).entries, prefix = githubEntries.find(entry => entry.name.endsWith('package.json')).name.replace(/package.json$/, '');
   const githubBytes = createZip(githubEntries.filter(entry => entry.name.startsWith(prefix) && entry.name.length > prefix.length).map(entry => ({ ...entry, name: entry.name.slice(prefix.length) })));
   plane.github.publicConfig = () => ({ status: 'connected', appId: '1', installationId: '2' }); plane.github.repositories = async () => [{ name: 'school-owner/school-api', private: true, defaultBranch: 'main' }]; plane.github.branches = async () => ['main', 'release/school']; plane.github.archive = async () => ({ bytes: githubBytes, repository: 'school-owner/school-api', commit: 'b'.repeat(40) }); plane.github.status = async () => {};
-  await w.DrevantaConnectedPlatform.refresh(); await route('applications'); await new Promise(resolve => setTimeout(resolve, 80)); click('main [data-action="new-app"]'); await settle(() => !!d.querySelector('[data-repo="school-owner/school-api"]'), 'authorized repositories'); click('[data-repo="school-owner/school-api"]'); await settle(() => [...d.getElementById('deploy-branch').options].some(option => option.value === 'release/school'), 'real branches'); assert.equal(d.querySelector('#modal').textContent.includes('my-workspace/'), false);
+  await w.DrevantaConnectedPlatform.refresh(); await route('projects/' + selectedProject); click('main [data-live-action="project-new-app"]'); await settle(() => !!d.querySelector('[data-repo="school-owner/school-api"]'), 'authorized repositories'); click('[data-repo="school-owner/school-api"]'); await settle(() => [...d.getElementById('deploy-branch').options].some(option => option.value === 'release/school'), 'real branches'); assert.equal(d.querySelector('#modal').textContent.includes('my-workspace/'), false);
   await review('native-github-backend'); await runDeployment(); assert.equal(deployments[2].kind, 'github');
-  assert.deepEqual(errors, []); process.stdout.write('Passed original connected UI: unchanged overview structure, native application wizard, ZIP/folder/GitHub API jobs, protected environment, server File Manager extraction and file editing. Host execution uses a test adapter here.\n');
+  // Websites: the server-backed page replaces the prototype samples end to end.
+  await route('websites'); await settle(() => d.querySelector('main').textContent.includes('Create website') && !d.querySelector('main').textContent.includes('sample records'), 'websites page is server-backed');
+  click('main [data-live-action="website-create"]'); await settle(() => !!d.getElementById('website-create-form'), 'website creation modal');
+  const websiteForm = d.getElementById('website-create-form'); websiteForm.elements.name.value = 'live-site'; websiteForm.elements.type.value = 'static'; websiteForm.elements.type.dispatchEvent(new w.Event('change', { bubbles: true })); submit(websiteForm);
+  await settle(() => plane.store.list('website').length === 1, 'website operation queued'); await plane.runNext(); await w.DrevantaConnectedPlatform.refresh();
+  await settle(() => d.querySelector('main').textContent.includes('live-site') && d.querySelector('main').textContent.includes('Ready'), 'website listed after provisioning');
+  await route('websites/' + plane.store.list('website')[0].id); await settle(() => d.querySelector('main').textContent.includes('Danger zone'), 'website detail page');
+  await route('services'); await settle(() => d.querySelector('main').textContent.includes('Install Redis') && !d.querySelector('main').textContent.includes('MinIO'), 'services catalogue is real');
+  click('main [data-live-action="service-install"][data-id="redis"]'); await settle(() => plane.store.list('service').length === 1, 'service install queued'); await plane.runNext(); await w.DrevantaConnectedPlatform.refresh();
+  await settle(() => d.querySelector('main').textContent.includes('Running · drevanta-redis'), 'service card shows running state');
+  assert.deepEqual(errors, []); process.stdout.write('Passed original connected UI: compact overview, measured monitoring, project-scoped application wizard, ZIP/folder/GitHub API jobs, protected environment, server File Manager extraction and file editing. Host execution uses a test adapter here.\n');
 } finally { w.dispatchEvent(new w.Event('pagehide')); dom.window.close(); await new Promise(resolve => server.close(resolve)); plane.close(); await rm(directory, { recursive: true, force: true }); }

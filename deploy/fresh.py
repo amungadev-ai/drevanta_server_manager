@@ -22,7 +22,7 @@ from install import Installer, atomic
 SERVICES = ['drevanta', 'drevanta-agent', 'drevanta-renew.timer', 'drevanta-renew.service', 'drevanta-backup.timer', 'drevanta-backup.service']
 FILES = ['/etc/drevanta/server.env', '/etc/drevanta/agent.json', '/etc/drevanta/install.json',
          '/usr/local/libexec/drevanta/host-agent.py', '/usr/local/libexec/drevanta/console_tls.py',
-         '/usr/local/libexec/drevanta/management.py', '/usr/local/libexec/drevanta/ssh_host.py',
+         '/usr/local/libexec/drevanta/management.py', '/usr/local/libexec/drevanta/ssh_host.py', '/usr/local/libexec/drevanta/mail_tls.py',
          '/usr/local/libexec/drevanta/control_backup.py', '/usr/local/bin/drevanta', '/usr/local/bin/drevanta-client',
          '/var/lib/drevanta-shell/.ssh/authorized_keys', '/etc/ssh/sshd_config.d/drevanta.conf',
          '/etc/systemd/system/drevanta.service', '/etc/systemd/system/drevanta-agent.service',
@@ -97,14 +97,14 @@ class FreshSetup:
         address = ipaddress.ip_address(self.address)
         if address.version != 4 or not address.is_global:
             raise RuntimeError('Use this server’s public IPv4 address.')
-        moved = [self.path('/var/lib/drevanta/control-plane'), self.path('/var/lib/drevanta-agent/routes'),
+        moved = [self.path('/var/lib/drevanta/control-plane'), self.path('/var/lib/drevanta-agent/routes'), self.path('/var/lib/drevanta-agent/mail.json'),
                  environment_path, self.path('/etc/drevanta/agent.json'), marker]
         nginx = self.checked(self.path('/etc/nginx/conf.d'))
-        for path in sorted(nginx.glob('drevanta-application_*.conf')) + [nginx / 'drevanta-console-domain.conf']:
+        for path in sorted(nginx.glob('drevanta-application_*.conf')) + sorted(nginx.glob('drevanta-mail-*.conf')) + [nginx / 'drevanta-console-domain.conf']:
             if not path.exists():
                 continue
             self.checked(path)
-            header = '# Drevanta managed application ' if path.name.startswith('drevanta-application_') else '# Drevanta managed console route.'
+            header = '# Drevanta managed application ' if path.name.startswith('drevanta-application_') else '# Drevanta managed mail certificate' if path.name.startswith('drevanta-mail-') else '# Drevanta managed console route.'
             if not path.read_text().startswith(header):
                 raise RuntimeError('An unmanaged web configuration was preserved: ' + str(path))
             moved.append(path)
@@ -120,7 +120,7 @@ class FreshSetup:
             database = name in ['drevanta-mysql', 'drevanta-postgres']
             if database and labels.get('drevanta.database') != name.removeprefix('drevanta-'):
                 raise RuntimeError('An unmanaged container uses ' + name + '; it was preserved.')
-            fixed_tools = {'drevanta-phpmyadmin': ('drevanta.tool', 'mysql'), 'drevanta-pgadmin': ('drevanta.tool', 'postgres'), 'drevanta-dns': ('drevanta.dns', 'true')}
+            fixed_tools = {'drevanta-phpmyadmin': ('drevanta.tool', 'mysql'), 'drevanta-pgadmin': ('drevanta.tool', 'postgres'), 'drevanta-dns': ('drevanta.dns', 'true'), 'drevanta-mail': ('drevanta.mail', 'true')}
             if name in fixed_tools and labels.get(fixed_tools[name][0]) != fixed_tools[name][1]:raise RuntimeError('An unmanaged container uses ' + name + '; it was preserved.')
             if labels.get('drevanta.managed') == 'true' or database:
                 if not re.fullmatch(r'[a-f0-9]{12,64}', item['Id']):

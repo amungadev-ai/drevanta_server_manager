@@ -75,3 +75,25 @@
 .dv-unified .live-projects-panel{margin-bottom:18px}
 .dv-unified .live-mfa-qr{display:flex;justify-content:center;padding:8px}
 .dv-unified .live-mfa-qr svg{max-width:200px;height:auto}
+/* Project and infrastructure views in the connected console. */
+.dv-unified main.live-refined .page-header h1{font-size:2.25rem;line-height:2.5rem;font-weight:700;letter-spacing:-.05em;margin-block:0 8px;overflow-wrap:anywhere}
+.dv-unified main.live-refined .section-title{display:flex;align-items:center;gap:8px}
+.dv-unified main.live-refined .section-title h2{font-size:1.5rem;line-height:2rem;font-weight:700;letter-spacing:-.025em;margin:0}
+.dv-unified main.live-refined .section-title .count-badge{display:inline-flex;align-items:center;justify-content:center;align-self:center;margin:0;line-height:1rem;font-variant-numeric:tabular-nums}
+.dv-unified main .project-card,.dv-unified main .live-server-status,.dv-unified main .live-metrics .panel{background:var(--raised);border-radius:8px;padding:24px;box-shadow:var(--shadow-sm)}
+.dv-unified main .project-card{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:12px;color:var(--text);text-decoration:none;transition:background-color 120ms,border-color 120ms}
+.dv-unified main .project-card:hover{background:var(--surface-hover);border-color:var(--control-border-hover)}
+.dv-unified main .project-card:focus-visible{outline:2px solid var(--focus-ring);outline-offset:3px}
+.dv-unified main .project-card h3,.dv-unified main .live-server-status h2,.dv-unified main .live-metrics h2{margin:0 0 4px;font-size:1.125rem;line-height:1.625rem;font-weight:600;letter-spacing:-.02em;overflow-wrap:anywhere}
+.dv-unified main .project-card p,.dv-unified main .live-server-status p,.dv-unified main .live-metrics p{margin:0;overflow-wrap:anywhere}
+.dv-unified main .project-card p{color:var(--muted)}
+.dv-unified main .live-server-status{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin-block-end:20px}
+.dv-unified main .live-server-status .text-button{margin-inline-start:auto}
+.dv-unified main .live-metrics{margin-block-end:20px}
+.dv-unified main .live-metrics .live-metric-value{font-size:1.875rem;line-height:2.25rem;font-weight:700;letter-spacing:-.04em;font-variant-numeric:tabular-nums}
+.dv-unified main .data-table tbody th[scope="row"]{text-transform:none;letter-spacing:normal;font-size:.875rem;font-weight:600;background:transparent}
+@media(max-width:600px){
+  .dv-unified main.live-refined .page-header h1{font-size:1.875rem;line-height:2.25rem}
+  .dv-unified main .project-card,.dv-unified main .live-server-status,.dv-unified main .live-metrics .panel{padding:18px}
+  .dv-unified main .live-server-status .text-button{margin-inline-start:0}
+}

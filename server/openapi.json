@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Drevanta control API",
-    "version": "0.6.0",
+    "version": "0.7.1",
     "description": "Single-VPS control API. Host operations require explicitly enabled Docker/SSH/scanner adapters. A queued operation is not a successful deployment."
   },
   "servers": [
@@ -1397,6 +1397,44 @@
           },
           "409": {
             "description": "Stale revision or prerequisite missing"
+          },
+          "428": {
+            "description": "Idempotency key required"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "delete": {
+        "summary": "Delete a database",
+        "description": "Removes an external database record immediately; a managed database is deleted through a queued host operation that revokes privileges, drops the managed user and drops the database. Bound applications must be unlinked first.",
+        "operationId": "delete_databases_id",
+        "responses": {
+          "202": {
+            "description": "The deletion is queued as a host operation"
+          },
+          "200": {
+            "description": "An external database record was removed"
+          },
+          "401": {
+            "description": "Credential missing, expired or revoked"
+          },
+          "403": {
+            "description": "Scope or project denied"
+          },
+          "404": {
+            "description": "Unknown database"
+          },
+          "409": {
+            "description": "Applications are still bound to this database"
           },
           "428": {
             "description": "Idempotency key required"
@@ -4884,6 +4922,1357 @@
         }
       }
     },
+    "/email": {
+      "get": {
+        "summary": "Read optional mail service, mailbox and DNS-check state",
+        "description": "Administrator owner authority required. Cookie-authenticated mutations also require the console Origin. Mail service jobs must be observed; a queued job is not a completed change.",
+        "operationId": "get_email",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Observed result or safe resource metadata"
+          },
+          "202": {
+            "description": "Queued operation; inspect /operations/{id}"
+          },
+          "403": {
+            "description": "Owner authority required"
+          },
+          "409": {
+            "description": "Configuration, message state or dependency is not ready"
+          },
+          "428": {
+            "description": "Idempotency-Key required on mutations"
+          },
+          "502": {
+            "description": "Mail transport, certificate or message operation failed; SMTP uncertainty requires review"
+          }
+        }
+      }
+    },
+    "/email/configure": {
+      "post": {
+        "summary": "Configure the shared dedicated mail hostname and optional authenticated outbound relay",
+        "description": "Administrator owner authority required. Cookie-authenticated mutations also require the console Origin. Mail service jobs must be observed; a queued job is not a completed change.",
+        "operationId": "post_email_configure",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 160
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Observed result or safe resource metadata"
+          },
+          "202": {
+            "description": "Queued operation; inspect /operations/{id}"
+          },
+          "403": {
+            "description": "Owner authority required"
+          },
+          "409": {
+            "description": "Configuration, message state or dependency is not ready"
+          },
+          "428": {
+            "description": "Idempotency-Key required on mutations"
+          },
+          "502": {
+            "description": "Mail transport, certificate or message operation failed; SMTP uncertainty requires review"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "hostname": {
+                    "type": "string"
+                  },
+                  "relayHost": {
+                    "type": "string"
+                  },
+                  "relayPort": {
+                    "type": "integer",
+                    "enum": [
+                      465,
+                      587,
+                      2525
+                    ]
+                  },
+                  "relayUser": {
+                    "type": "string"
+                  },
+                  "relayPassword": {
+                    "type": "string",
+                    "minLength": 16,
+                    "maxLength": 128,
+                    "writeOnly": true
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/email/reconcile": {
+      "post": {
+        "summary": "Retry desired mail configuration without deleting stored messages",
+        "description": "Administrator owner authority required. Cookie-authenticated mutations also require the console Origin. Mail service jobs must be observed; a queued job is not a completed change.",
+        "operationId": "post_email_reconcile",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 160
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Observed result or safe resource metadata"
+          },
+          "202": {
+            "description": "Queued operation; inspect /operations/{id}"
+          },
+          "403": {
+            "description": "Owner authority required"
+          },
+          "409": {
+            "description": "Configuration, message state or dependency is not ready"
+          },
+          "428": {
+            "description": "Idempotency-Key required on mutations"
+          },
+          "502": {
+            "description": "Mail transport, certificate or message operation failed; SMTP uncertainty requires review"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/email/domains/{zoneId}/records": {
+      "get": {
+        "summary": "Review DNS proposals; preserve existing conflicting records",
+        "description": "Administrator owner authority required. Cookie-authenticated mutations also require the console Origin. Mail service jobs must be observed; a queued job is not a completed change.",
+        "operationId": "get_email_domains_zoneId_records",
+        "parameters": [
+          {
+            "name": "zoneId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Observed result or safe resource metadata"
+          },
+          "202": {
+            "description": "Queued operation; inspect /operations/{id}"
+          },
+          "403": {
+            "description": "Owner authority required"
+          },
+          "409": {
+            "description": "Configuration, message state or dependency is not ready"
+          },
+          "428": {
+            "description": "Idempotency-Key required on mutations"
+          },
+          "502": {
+            "description": "Mail transport, certificate or message operation failed; SMTP uncertainty requires review"
+          }
+        }
+      },
+      "post": {
+        "summary": "Add reviewed missing records to managed DNS only",
+        "description": "Administrator owner authority required. Cookie-authenticated mutations also require the console Origin. Mail service jobs must be observed; a queued job is not a completed change.",
+        "operationId": "post_email_domains_zoneId_records",
+        "parameters": [
+          {
+            "name": "zoneId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 160
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Observed result or safe resource metadata"
+          },
+          "202": {
+            "description": "Queued operation; inspect /operations/{id}"
+          },
+          "403": {
+            "description": "Owner authority required"
+          },
+          "409": {
+            "description": "Configuration, message state or dependency is not ready"
+          },
+          "428": {
+            "description": "Idempotency-Key required on mutations"
+          },
+          "502": {
+            "description": "Mail transport, certificate or message operation failed; SMTP uncertainty requires review"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "review": {
+                    "const": true
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/email/domains/{zoneId}/check": {
+      "post": {
+        "summary": "Check actual DNS and PTR; does not establish policy validity or delivery",
+        "description": "Administrator owner authority required. Cookie-authenticated mutations also require the console Origin. Mail service jobs must be observed; a queued job is not a completed change.",
+        "operationId": "post_email_domains_zoneId_check",
+        "parameters": [
+          {
+            "name": "zoneId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 160
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Observed result or safe resource metadata"
+          },
+          "202": {
+            "description": "Queued operation; inspect /operations/{id}"
+          },
+          "403": {
+            "description": "Owner authority required"
+          },
+          "409": {
+            "description": "Configuration, message state or dependency is not ready"
+          },
+          "428": {
+            "description": "Idempotency-Key required on mutations"
+          },
+          "502": {
+            "description": "Mail transport, certificate or message operation failed; SMTP uncertainty requires review"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/email/aliases": {
+      "post": {
+        "summary": "Create a loop-checked forwarder or catch-all",
+        "description": "Administrator owner authority required. Cookie-authenticated mutations also require the console Origin. Mail service jobs must be observed; a queued job is not a completed change.",
+        "operationId": "post_email_aliases",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 160
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Observed result or safe resource metadata"
+          },
+          "202": {
+            "description": "Queued operation; inspect /operations/{id}"
+          },
+          "403": {
+            "description": "Owner authority required"
+          },
+          "409": {
+            "description": "Configuration, message state or dependency is not ready"
+          },
+          "428": {
+            "description": "Idempotency-Key required on mutations"
+          },
+          "502": {
+            "description": "Mail transport, certificate or message operation failed; SMTP uncertainty requires review"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "zoneId": {
+                    "type": "string"
+                  },
+                  "address": {
+                    "type": "string",
+                    "maxLength": 254
+                  },
+                  "destination": {
+                    "type": "string",
+                    "maxLength": 254
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/email/aliases/{aliasId}": {
+      "delete": {
+        "summary": "Disable a forwarder and reconcile the mail service",
+        "description": "Administrator owner authority required. Cookie-authenticated mutations also require the console Origin. Mail service jobs must be observed; a queued job is not a completed change.",
+        "operationId": "delete_email_aliases_aliasId",
+        "parameters": [
+          {
+            "name": "aliasId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 160
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Observed result or safe resource metadata"
+          },
+          "202": {
+            "description": "Queued operation; inspect /operations/{id}"
+          },
+          "403": {
+            "description": "Owner authority required"
+          },
+          "409": {
+            "description": "Configuration, message state or dependency is not ready"
+          },
+          "428": {
+            "description": "Idempotency-Key required on mutations"
+          },
+          "502": {
+            "description": "Mail transport, certificate or message operation failed; SMTP uncertainty requires review"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/email/mailboxes": {
+      "post": {
+        "summary": "Create a project mailbox and activate optional hosting",
+        "description": "Administrator owner authority required. Cookie-authenticated mutations also require the console Origin. Mail service jobs must be observed; a queued job is not a completed change.",
+        "operationId": "post_email_mailboxes",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 160
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Observed result or safe resource metadata"
+          },
+          "202": {
+            "description": "Queued operation; inspect /operations/{id}"
+          },
+          "403": {
+            "description": "Owner authority required"
+          },
+          "409": {
+            "description": "Configuration, message state or dependency is not ready"
+          },
+          "428": {
+            "description": "Idempotency-Key required on mutations"
+          },
+          "502": {
+            "description": "Mail transport, certificate or message operation failed; SMTP uncertainty requires review"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "zoneId": {
+                    "type": "string"
+                  },
+                  "projectId": {
+                    "type": "string"
+                  },
+                  "address": {
+                    "type": "string",
+                    "maxLength": 254
+                  },
+                  "password": {
+                    "type": "string",
+                    "minLength": 16,
+                    "maxLength": 128,
+                    "writeOnly": true
+                  },
+                  "quotaBytes": {
+                    "type": "integer",
+                    "minimum": 10485760,
+                    "maximum": 1099511627776
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/email/mailboxes/{mailboxId}": {
+      "put": {
+        "summary": "Change password or quota, or disable while retaining messages",
+        "description": "Administrator owner authority required. Cookie-authenticated mutations also require the console Origin. Mail service jobs must be observed; a queued job is not a completed change.",
+        "operationId": "put_email_mailboxes_mailboxId",
+        "parameters": [
+          {
+            "name": "mailboxId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 160
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Observed result or safe resource metadata"
+          },
+          "202": {
+            "description": "Queued operation; inspect /operations/{id}"
+          },
+          "403": {
+            "description": "Owner authority required"
+          },
+          "409": {
+            "description": "Configuration, message state or dependency is not ready"
+          },
+          "428": {
+            "description": "Idempotency-Key required on mutations"
+          },
+          "502": {
+            "description": "Mail transport, certificate or message operation failed; SMTP uncertainty requires review"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "password": {
+                    "type": "string",
+                    "minLength": 16,
+                    "maxLength": 128,
+                    "writeOnly": true
+                  },
+                  "quotaBytes": {
+                    "type": "integer",
+                    "minimum": 10485760,
+                    "maximum": 1099511627776
+                  },
+                  "disabled": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/email/mailboxes/{mailboxId}/binding": {
+      "post": {
+        "summary": "Bind SMTP variables to an application in this mailbox project; redeploy to apply",
+        "description": "Administrator owner authority required. Cookie-authenticated mutations also require the console Origin. Mail service jobs must be observed; a queued job is not a completed change.",
+        "operationId": "post_email_mailboxes_mailboxId_binding",
+        "parameters": [
+          {
+            "name": "mailboxId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 160
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Observed result or safe resource metadata"
+          },
+          "202": {
+            "description": "Queued operation; inspect /operations/{id}"
+          },
+          "403": {
+            "description": "Owner authority required"
+          },
+          "409": {
+            "description": "Configuration, message state or dependency is not ready"
+          },
+          "428": {
+            "description": "Idempotency-Key required on mutations"
+          },
+          "502": {
+            "description": "Mail transport, certificate or message operation failed; SMTP uncertainty requires review"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "appId": {
+                    "type": "string"
+                  },
+                  "prefix": {
+                    "type": "string",
+                    "pattern": "^[A-Z][A-Z0-9_]{0,40}$"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/email/mailboxes/{mailboxId}/credentials": {
+      "post": {
+        "summary": "Reveal mailbox TLS connection details for the current owner request only",
+        "description": "Administrator owner authority required. Cookie-authenticated mutations also require the console Origin. Mail service jobs must be observed; a queued job is not a completed change.",
+        "operationId": "post_email_mailboxes_mailboxId_credentials",
+        "parameters": [
+          {
+            "name": "mailboxId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 160
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Observed result or safe resource metadata"
+          },
+          "202": {
+            "description": "Queued operation; inspect /operations/{id}"
+          },
+          "403": {
+            "description": "Owner authority required"
+          },
+          "409": {
+            "description": "Configuration, message state or dependency is not ready"
+          },
+          "428": {
+            "description": "Idempotency-Key required on mutations"
+          },
+          "502": {
+            "description": "Mail transport, certificate or message operation failed; SMTP uncertainty requires review"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/email/mailboxes/{mailboxId}/uploads": {
+      "post": {
+        "summary": "Upload a private expiring attachment, up to 10 MiB",
+        "description": "Administrator owner authority required. Cookie-authenticated mutations also require the console Origin. Mail service jobs must be observed; a queued job is not a completed change.",
+        "operationId": "post_email_mailboxes_mailboxId_uploads",
+        "parameters": [
+          {
+            "name": "mailboxId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 160
+            }
+          },
+          {
+            "name": "X-File-Name",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "encodeURIComponent filename; no path separators."
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Observed result or safe resource metadata"
+          },
+          "202": {
+            "description": "Queued operation; inspect /operations/{id}"
+          },
+          "403": {
+            "description": "Owner authority required"
+          },
+          "409": {
+            "description": "Configuration, message state or dependency is not ready"
+          },
+          "428": {
+            "description": "Idempotency-Key required on mutations"
+          },
+          "502": {
+            "description": "Mail transport, certificate or message operation failed; SMTP uncertainty requires review"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary",
+                "maxLength": 10485760
+              }
+            }
+          }
+        }
+      }
+    },
+    "/email/mailboxes/{mailboxId}/folders": {
+      "get": {
+        "summary": "List actual IMAP folders and counts",
+        "description": "Administrator owner authority required. Cookie-authenticated mutations also require the console Origin. Mail service jobs must be observed; a queued job is not a completed change.",
+        "operationId": "get_email_mailboxes_mailboxId_folders",
+        "parameters": [
+          {
+            "name": "mailboxId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Observed result or safe resource metadata"
+          },
+          "202": {
+            "description": "Queued operation; inspect /operations/{id}"
+          },
+          "403": {
+            "description": "Owner authority required"
+          },
+          "409": {
+            "description": "Configuration, message state or dependency is not ready"
+          },
+          "428": {
+            "description": "Idempotency-Key required on mutations"
+          },
+          "502": {
+            "description": "Mail transport, certificate or message operation failed; SMTP uncertainty requires review"
+          }
+        }
+      },
+      "post": {
+        "summary": "Create an IMAP folder",
+        "description": "Administrator owner authority required. Cookie-authenticated mutations also require the console Origin. Mail service jobs must be observed; a queued job is not a completed change.",
+        "operationId": "post_email_mailboxes_mailboxId_folders",
+        "parameters": [
+          {
+            "name": "mailboxId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 160
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Observed result or safe resource metadata"
+          },
+          "202": {
+            "description": "Queued operation; inspect /operations/{id}"
+          },
+          "403": {
+            "description": "Owner authority required"
+          },
+          "409": {
+            "description": "Configuration, message state or dependency is not ready"
+          },
+          "428": {
+            "description": "Idempotency-Key required on mutations"
+          },
+          "502": {
+            "description": "Mail transport, certificate or message operation failed; SMTP uncertainty requires review"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/email/mailboxes/{mailboxId}/messages": {
+      "get": {
+        "summary": "List up to 50 newest matching message headers; ASCII TEXT search",
+        "description": "Administrator owner authority required. Cookie-authenticated mutations also require the console Origin. Mail service jobs must be observed; a queued job is not a completed change.",
+        "operationId": "get_email_mailboxes_mailboxId_messages",
+        "parameters": [
+          {
+            "name": "mailboxId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "folder",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "starred",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Observed result or safe resource metadata"
+          },
+          "202": {
+            "description": "Queued operation; inspect /operations/{id}"
+          },
+          "403": {
+            "description": "Owner authority required"
+          },
+          "409": {
+            "description": "Configuration, message state or dependency is not ready"
+          },
+          "428": {
+            "description": "Idempotency-Key required on mutations"
+          },
+          "502": {
+            "description": "Mail transport, certificate or message operation failed; SMTP uncertainty requires review"
+          }
+        }
+      }
+    },
+    "/email/mailboxes/{mailboxId}/message": {
+      "get": {
+        "summary": "Read message as safe text and attachment metadata; 20 MiB encoded limit",
+        "description": "Administrator owner authority required. Cookie-authenticated mutations also require the console Origin. Mail service jobs must be observed; a queued job is not a completed change.",
+        "operationId": "get_email_mailboxes_mailboxId_message",
+        "parameters": [
+          {
+            "name": "mailboxId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "folder",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "uid",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "validity",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Observed result or safe resource metadata"
+          },
+          "202": {
+            "description": "Queued operation; inspect /operations/{id}"
+          },
+          "403": {
+            "description": "Owner authority required"
+          },
+          "409": {
+            "description": "Configuration, message state or dependency is not ready"
+          },
+          "428": {
+            "description": "Idempotency-Key required on mutations"
+          },
+          "502": {
+            "description": "Mail transport, certificate or message operation failed; SMTP uncertainty requires review"
+          }
+        }
+      },
+      "put": {
+        "summary": "Update read/star flags or move a UID after validating UIDVALIDITY",
+        "description": "Administrator owner authority required. Cookie-authenticated mutations also require the console Origin. Mail service jobs must be observed; a queued job is not a completed change.",
+        "operationId": "put_email_mailboxes_mailboxId_message",
+        "parameters": [
+          {
+            "name": "mailboxId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 160
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Observed result or safe resource metadata"
+          },
+          "202": {
+            "description": "Queued operation; inspect /operations/{id}"
+          },
+          "403": {
+            "description": "Owner authority required"
+          },
+          "409": {
+            "description": "Configuration, message state or dependency is not ready"
+          },
+          "428": {
+            "description": "Idempotency-Key required on mutations"
+          },
+          "502": {
+            "description": "Mail transport, certificate or message operation failed; SMTP uncertainty requires review"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "folder": {
+                    "type": "string"
+                  },
+                  "uid": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "uidValidity": {
+                    "type": "string"
+                  },
+                  "seen": {
+                    "type": "boolean"
+                  },
+                  "starred": {
+                    "type": "boolean"
+                  },
+                  "destination": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/email/mailboxes/{mailboxId}/attachment": {
+      "get": {
+        "summary": "Download a private attachment as a file; up to 10 MiB",
+        "description": "Administrator owner authority required. Cookie-authenticated mutations also require the console Origin. Mail service jobs must be observed; a queued job is not a completed change.",
+        "operationId": "get_email_mailboxes_mailboxId_attachment",
+        "parameters": [
+          {
+            "name": "mailboxId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "folder",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "uid",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "validity",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "part",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Observed result or safe resource metadata"
+          },
+          "202": {
+            "description": "Queued operation; inspect /operations/{id}"
+          },
+          "403": {
+            "description": "Owner authority required"
+          },
+          "409": {
+            "description": "Configuration, message state or dependency is not ready"
+          },
+          "428": {
+            "description": "Idempotency-Key required on mutations"
+          },
+          "502": {
+            "description": "Mail transport, certificate or message operation failed; SMTP uncertainty requires review"
+          }
+        }
+      }
+    },
+    "/email/mailboxes/{mailboxId}/send": {
+      "post": {
+        "summary": "Queue authenticated SMTP submission; acceptance is not delivery",
+        "description": "Administrator owner authority required. Cookie-authenticated mutations also require the console Origin. Mail service jobs must be observed; a queued job is not a completed change.",
+        "operationId": "post_email_mailboxes_mailboxId_send",
+        "parameters": [
+          {
+            "name": "mailboxId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 160
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Observed result or safe resource metadata"
+          },
+          "202": {
+            "description": "Queued operation; inspect /operations/{id}"
+          },
+          "403": {
+            "description": "Owner authority required"
+          },
+          "409": {
+            "description": "Configuration, message state or dependency is not ready"
+          },
+          "428": {
+            "description": "Idempotency-Key required on mutations"
+          },
+          "502": {
+            "description": "Mail transport, certificate or message operation failed; SMTP uncertainty requires review"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "to": {
+                    "oneOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "maxLength": 254
+                        },
+                        "maxItems": 50
+                      }
+                    ]
+                  },
+                  "cc": {
+                    "oneOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "maxLength": 254
+                        },
+                        "maxItems": 50
+                      }
+                    ]
+                  },
+                  "bcc": {
+                    "oneOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "maxLength": 254
+                        },
+                        "maxItems": 50
+                      }
+                    ]
+                  },
+                  "subject": {
+                    "type": "string",
+                    "maxLength": 300
+                  },
+                  "text": {
+                    "type": "string",
+                    "description": "Plain text up to 1 MiB UTF-8."
+                  },
+                  "attachmentIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 10
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/email/mailboxes/{mailboxId}/draft": {
+      "post": {
+        "summary": "Save a MIME draft through IMAP APPEND",
+        "description": "Administrator owner authority required. Cookie-authenticated mutations also require the console Origin. Mail service jobs must be observed; a queued job is not a completed change.",
+        "operationId": "post_email_mailboxes_mailboxId_draft",
+        "parameters": [
+          {
+            "name": "mailboxId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 160
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Observed result or safe resource metadata"
+          },
+          "202": {
+            "description": "Queued operation; inspect /operations/{id}"
+          },
+          "403": {
+            "description": "Owner authority required"
+          },
+          "409": {
+            "description": "Configuration, message state or dependency is not ready"
+          },
+          "428": {
+            "description": "Idempotency-Key required on mutations"
+          },
+          "502": {
+            "description": "Mail transport, certificate or message operation failed; SMTP uncertainty requires review"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "to": {
+                    "oneOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "maxLength": 254
+                        },
+                        "maxItems": 50
+                      }
+                    ]
+                  },
+                  "cc": {
+                    "oneOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "maxLength": 254
+                        },
+                        "maxItems": 50
+                      }
+                    ]
+                  },
+                  "bcc": {
+                    "oneOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "maxLength": 254
+                        },
+                        "maxItems": 50
+                      }
+                    ]
+                  },
+                  "subject": {
+                    "type": "string",
+                    "maxLength": 300
+                  },
+                  "text": {
+                    "type": "string",
+                    "description": "Plain text up to 1 MiB UTF-8."
+                  },
+                  "attachmentIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 10
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/applications/{id}/releases": {
       "get": {
         "summary": "List immutable releases with serving state; redeploy any prior source through deployments for rollback",
@@ -5118,315 +6507,6 @@
       "get": {
         "summary": "Recent run history for this scheduled job",
         "operationId": "get_cron_jobs_id_runs",
-        "responses": {
-          "200": {
-            "description": "Observed result or resource metadata"
-          },
-          "400": {
-            "description": "Input rejected"
-          },
-          "401": {
-            "description": "Credential missing, expired or revoked"
-          },
-          "403": {
-            "description": "Scope or project denied"
-          },
-          "404": {
-            "description": "Resource not found"
-          },
-          "409": {
-            "description": "Stale revision or prerequisite missing"
-          },
-          "428": {
-            "description": "Idempotency key required"
-          }
-        },
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ]
-      }
-    },
-    "/mailbox": {
-      "get": {
-        "summary": "Owner mailbox connection state (no secrets)",
-        "operationId": "get_mailbox",
-        "responses": {
-          "200": {
-            "description": "Observed result or resource metadata"
-          },
-          "400": {
-            "description": "Input rejected"
-          },
-          "401": {
-            "description": "Credential missing, expired or revoked"
-          },
-          "403": {
-            "description": "Scope or project denied"
-          },
-          "404": {
-            "description": "Resource not found"
-          },
-          "409": {
-            "description": "Stale revision or prerequisite missing"
-          },
-          "428": {
-            "description": "Idempotency key required"
-          }
-        }
-      },
-      "put": {
-        "summary": "Configure the IMAP/SMTP mailbox used by Drevanta Mail; passwords are stored encrypted",
-        "operationId": "put_mailbox",
-        "responses": {
-          "200": {
-            "description": "Observed result or resource metadata"
-          },
-          "400": {
-            "description": "Input rejected"
-          },
-          "401": {
-            "description": "Credential missing, expired or revoked"
-          },
-          "403": {
-            "description": "Scope or project denied"
-          },
-          "404": {
-            "description": "Resource not found"
-          },
-          "409": {
-            "description": "Stale revision or prerequisite missing"
-          },
-          "428": {
-            "description": "Idempotency key required"
-          }
-        }
-      }
-    },
-    "/mailbox/test": {
-      "post": {
-        "summary": "Verify the IMAP login, list folders and probe SMTP submission",
-        "operationId": "post_mailbox_test",
-        "responses": {
-          "200": {
-            "description": "Observed result or resource metadata"
-          },
-          "400": {
-            "description": "Input rejected"
-          },
-          "401": {
-            "description": "Credential missing, expired or revoked"
-          },
-          "403": {
-            "description": "Scope or project denied"
-          },
-          "404": {
-            "description": "Resource not found"
-          },
-          "409": {
-            "description": "Stale revision or prerequisite missing"
-          },
-          "428": {
-            "description": "Idempotency key required"
-          }
-        }
-      }
-    },
-    "/mailbox/folders": {
-      "get": {
-        "summary": "List IMAP folders",
-        "operationId": "get_mailbox_folders",
-        "responses": {
-          "200": {
-            "description": "Observed result or resource metadata"
-          },
-          "400": {
-            "description": "Input rejected"
-          },
-          "401": {
-            "description": "Credential missing, expired or revoked"
-          },
-          "403": {
-            "description": "Scope or project denied"
-          },
-          "404": {
-            "description": "Resource not found"
-          },
-          "409": {
-            "description": "Stale revision or prerequisite missing"
-          },
-          "428": {
-            "description": "Idempotency key required"
-          }
-        }
-      }
-    },
-    "/mailbox/messages": {
-      "get": {
-        "summary": "List message headers in a folder with optional text search",
-        "operationId": "get_mailbox_messages",
-        "responses": {
-          "200": {
-            "description": "Observed result or resource metadata"
-          },
-          "400": {
-            "description": "Input rejected"
-          },
-          "401": {
-            "description": "Credential missing, expired or revoked"
-          },
-          "403": {
-            "description": "Scope or project denied"
-          },
-          "404": {
-            "description": "Resource not found"
-          },
-          "409": {
-            "description": "Stale revision or prerequisite missing"
-          },
-          "428": {
-            "description": "Idempotency key required"
-          }
-        },
-        "parameters": [
-          {
-            "name": "folder",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "query",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "schema": {
-              "type": "integer"
-            }
-          }
-        ]
-      }
-    },
-    "/mailbox/messages/{uid}": {
-      "get": {
-        "summary": "Read one message with decoded headers and text/HTML bodies",
-        "operationId": "get_mailbox_message",
-        "responses": {
-          "200": {
-            "description": "Observed result or resource metadata"
-          },
-          "400": {
-            "description": "Input rejected"
-          },
-          "401": {
-            "description": "Credential missing, expired or revoked"
-          },
-          "403": {
-            "description": "Scope or project denied"
-          },
-          "404": {
-            "description": "Resource not found"
-          },
-          "409": {
-            "description": "Stale revision or prerequisite missing"
-          },
-          "428": {
-            "description": "Idempotency key required"
-          }
-        },
-        "parameters": [
-          {
-            "name": "uid",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "folder",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ]
-      }
-    },
-    "/mailbox/send": {
-      "post": {
-        "summary": "Send through the configured SMTP submission server",
-        "operationId": "post_mailbox_send",
-        "responses": {
-          "200": {
-            "description": "Observed result or resource metadata"
-          },
-          "400": {
-            "description": "Input rejected"
-          },
-          "401": {
-            "description": "Credential missing, expired or revoked"
-          },
-          "403": {
-            "description": "Scope or project denied"
-          },
-          "404": {
-            "description": "Resource not found"
-          },
-          "409": {
-            "description": "Stale revision or prerequisite missing"
-          },
-          "428": {
-            "description": "Idempotency key required"
-          }
-        }
-      }
-    },
-    "/mail": {
-      "get": {
-        "summary": "Mail readiness per domain (MX, SPF, DMARC, DKIM)",
-        "operationId": "get_mail",
-        "responses": {
-          "200": {
-            "description": "Observed result or resource metadata"
-          },
-          "400": {
-            "description": "Input rejected"
-          },
-          "401": {
-            "description": "Credential missing, expired or revoked"
-          },
-          "403": {
-            "description": "Scope or project denied"
-          },
-          "404": {
-            "description": "Resource not found"
-          },
-          "409": {
-            "description": "Stale revision or prerequisite missing"
-          },
-          "428": {
-            "description": "Idempotency key required"
-          }
-        }
-      }
-    },
-    "/mail/{zoneId}": {
-      "post": {
-        "summary": "Apply mail DNS records to a managed zone and return DKIM instructions for any zone",
-        "operationId": "post_mail_zone",
         "responses": {
           "200": {
             "description": "Observed result or resource metadata"

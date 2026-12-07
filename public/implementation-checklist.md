@@ -1,4 +1,4 @@
-# Drevanta 0.6.0 implementation and verification checklist
+# Drevanta 0.7.1 implementation and verification checklist
 
 Implemented does not mean verified on the target VPS. The release workflow must pass before the package is published. Its container and SSH checks run on a disposable Linux worker. No item in this document establishes “100% working” on 95.211.164.33.
 
@@ -26,7 +26,11 @@ Implemented does not mean verified on the target VPS. The release workflow must 
 | Automatic preview URLs | No invented Drevanta wildcard domain or branch URL | Requires an operator-owned preview domain and DNS setup. Per-branch/deployment-isolated preview environments are not implemented |
 | HTTPS choices | Managed certificates, renewal timer and forced HTTPS for published routes | Existing ACME client and adapter tests; custom certificate upload and HTTP-only public serving remain unavailable |
 | Fresh setup/update | Existing verified packages and archived fresh setup retained; reset also isolates optional tool/DNS containers and clears managed SSH entries | Isolated installer/update/reset tests; full production recovery drills are still required |
-| Existing other previews | Mail, email delivery, Cron, fleet, general firewall and full platform backups remain their preserved prototype flows | Not activated by this release. SQL export/import is not a complete platform backup/restore system |
+| Optional Email | Postfix/Dovecot/Rspamd, project mailboxes, quotas, rotation/disable, aliases, catch-all, dedicated TLS/renewal and reviewed DNS proposals | Actual isolated SMTP/IMAP receipt, wrong-credential/name rejection, quota, DKIM public key, Rspamd validation, aliases and relay refusal. Public DNS/PTR/ACME and external delivery remain unverified |
+| Native Mail | Existing Email tab and Mail shell, safe text reader, folders/search, flags/moves, compose, MIME attachments, saved drafts and a protected new tab | Native UI/API checks with explicit transport fixtures plus real protocol acceptance. Owner web UI only; pagination, rich HTML, contacts, permanent deletion and draft editing are not enabled |
+| Application email | Protected project mailbox binding supplies SMTP variables to all deployment sources; rotation requires redeployment | Real deployed app authenticates with verified TLS; old credentials fail after rotation and redeployment restores authentication. The application must implement its own email logic |
+| SMTP relay | Optional authenticated outbound relay configuration with protected file credentials and verified TLS | Configuration implemented; a real provider relay and external delivery are not verified |
+| Existing other previews | Cron, fleet, general firewall and full platform backups remain their preserved prototype flows | Not activated by this release. SQL export/import is not a complete platform backup/restore system |
 
 ## Acceptance on the actual VPS
 
@@ -39,5 +43,6 @@ Implemented does not mean verified on the target VPS. The release workflow must 
 7. Point `test-app.billucsolutions.co.ke` at the VPS. Verify its HTTPS URL in another browser/network, add an alias, redeploy, and confirm both addresses serve the new release. Exercise primary selection, destination changes and removal.
 8. For managed DNS, configure real nameserver hostnames and registrar glue/delegation. Verify external UDP and TCP port 53, answers, serial changes and renewal after a restart. A single VPS hosting both NS names is not independent DNS redundancy.
 9. Test the original layouts on desktop/mobile and every theme in an actual browser. No pixel-identical claim can be inferred from DOM tests alone.
+10. Follow [EMAIL-WORKFLOW.md](EMAIL-WORKFLOW.md) with a real mail hostname, public DNS and provider PTR. Check inbound mail and receipt at explicitly selected external test accounts, authenticated submission, renewal, and an actual relay if used. No external message was sent during isolated CI acceptance.
 
 Additional production work: load/capacity testing, off-server backups and restoration drills, independent authoritative DNS, admin-tool origin isolation/security review, and application-specific migration acceptance. This release serves a single trusted server owner; it does not establish untrusted multi-tenant isolation.

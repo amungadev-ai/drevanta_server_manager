@@ -41,3 +41,37 @@ test('alerts reflect only the latest sample and skip containers of deleted appli
     assert.match(oom[0].detail, /exceeded its memory limit/);
   } finally { await f.close(); }
 });
+
+test('container sampling records real per-container usage from docker stats', async () => {
+  const f = await fixture(); try {
+    const app = f.plane.store.create('application', { name: 'fitness-studio' });
+    const docker = async args => {
+      const [command] = args;
+      if (command === 'ps') return 'id1\nid2\nid3\n';
+      if (command === 'inspect') return ['/dv-application_x-live|' + app.id + '||false|true|0|2', '/drevanta-database-postgres||postgres|false|true|0|0', '/drevanta-phpmyadmin|||false|true|0|0'].join('\n');
+      if (command === 'stats') return ['dv-application_x-live|2.14%|412.3MiB / 1.942GiB', 'drevanta-database-postgres|0.35%|88.2MiB / 512MiB', 'drevanta-phpmyadmin|0.10%|35.6MiB / 256MiB'].join('\n');
+      throw new Error('unexpected docker command ' + command);
+    };
+    f.plane.driver = { enabled: true, docker };
+    const sampled = await f.telemetry.containers({ log: () => {} });
+    assert.equal(sampled.length, 3);
+    const application = sampled.find(item => item.name === 'dv-application_x-live');
+    assert.equal(application.appId, app.id);
+    assert.equal(application.cpuPercent, Math.round(2.14 * 10) / 10);
+    assert.equal(application.memoryBytes, Math.round(412.3 * 1024 ** 2));
+    assert.equal(application.restartCount, 2);
+    const database = sampled.find(item => item.name === 'drevanta-database-postgres');
+    assert.equal(database.database, 'postgres');
+    assert.equal(database.cpuPercent, 0.4);
+    assert.equal(database.memoryBytes, Math.round(88.2 * 1024 ** 2));
+    const tool = sampled.find(item => item.name === 'drevanta-phpmyadmin');
+    assert.equal(tool.appId, null);
+    assert.equal(tool.database, null);
+    f.plane.driver = { enabled: true, docker: async args => args[0] === 'stats' ? Promise.reject(new Error('stats unavailable')) : docker(args) };
+    const degraded = await f.telemetry.containers({ log: () => {} });
+    assert.equal(degraded.length, 3, 'a failed stats call still returns the container rows');
+    assert.equal(degraded[0].cpuPercent, null);
+    assert.equal(degraded[0].memoryBytes, null);
+    assert.equal(degraded[0].running, true);
+  } finally { await f.close(); }
+});

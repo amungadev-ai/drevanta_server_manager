@@ -11,7 +11,7 @@ if (end < 0 || source.slice(end).trim() !== '})();') throw Error('The original c
 const bridge = `
   /* BEGIN DREVANTA CONTROLLER BRIDGE */
   window.DrevantaWorkspaceController=Object.freeze({
-    state,ui,render,startWizard,renderWizard,captureWizard,readProjectUpload,
+    state,ui,render,head,sectionTitle,appCard,appControls,startWizard,renderWizard,captureWizard,readProjectUpload,
     sampleProjectFile,selectServerFolder,openManagedFolder,repositories,
     setModal,closeModal,toast,icons:ic,escape:e,
     dnsDraft:()=>dnsDraft,reviewDnsChange,centralLogRows,
@@ -22,7 +22,7 @@ const bridge = `
   });
   /* END DREVANTA CONTROLLER BRIDGE */
 `;
-writeFileSync('public/workspace-enhancements/workspace-controller.js', source.slice(0, end) + bridge + source.slice(end));
+writeFileSync('public/workspace-enhancements/workspace-controller.js', source.slice(0, end).replace("    main.querySelectorAll('[data-icon]')", "    window.DrevantaLiveWorkspace?.renderPage();\n    main.querySelectorAll('[data-icon]')") + bridge + source.slice(end));
 const filesPath = '/unified-v1.7/file-system.js';
 const files = readFileSync('public' + filesPath, 'utf8');
 if (createHash('sha256').update(files).digest('hex') !== manifest.scripts.find(asset => asset.path === filesPath).sha256) throw Error('The filesystem source changed.');
