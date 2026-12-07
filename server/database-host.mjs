@@ -1,8 +1,10 @@
 import { mkdir, writeFile, readFile, chmod, rename } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { ensure, Problem } from './security.mjs';
-import { privileges, databaseOwnerRole } from './databases.mjs';
+import { privileges, permission, databaseOwnerRole } from './databases.mjs';
 
 const name = value => { ensure(/^[a-z_][a-z0-9_]{0,47}$/.test(value), 'Invalid SQL identifier.'); return value; };
 const quoted = value => "'" + value.replaceAll("'", "''") + "'";
@@ -169,4 +171,50 @@ export async function databaseDelete(context) {
     if (db.userId) try { await this.admin(engine, `DROP ROLE IF EXISTS "${name(db.username)}";`, context, false); } catch (error) { context.log?.(`The database user "${name(db.username)}" could not be dropped automatically: ${error.message}`); }
   }
   return { removed: db.database, engine };
+}
+/* Point-in-time recovery for managed MySQL: restore the latest full backup
+ * taken at or before the target time, then replay binary log events (rewritten
+ * onto the recovered copy) up to the target. The original database is never
+ * touched. PostgreSQL needs WAL archiving, which the managed engine does not
+ * enable, so PITR is refused there with a clear message. */
+export async function pitrRestore(context) {
+  const db = context.database, { store, job, log } = context;
+  ensure(db && !db.external && db.engine === 'mysql', 'Point-in-time recovery restores managed MySQL databases. PostgreSQL needs WAL archiving, which is not enabled on this server.', 409);
+  await this.service('mysql', context);
+  const target = Date.parse(job.input.targetTime);
+  ensure(Number.isFinite(target) && target > 0 && target < Date.now(), 'Choose a UTC timestamp in the past.', 400);
+  const backups = store.list('operation').filter(item => item.type === 'database.backup' && item.resourceId === db.id && item.state === 'succeeded' && Date.parse(item.finishedAt || item.startedAt) <= target).sort((a, b) => (a.finishedAt || '').localeCompare(b.finishedAt || ''));
+  ensure(backups.length, 'No completed backup exists at or before the target time. Create a backup, then restore to a point after it.', 409);
+  const base = backups.at(-1), backupFile = join(store.directory, 'backups', base.id + '.sql');
+  const hash = createHash('sha256'); for await (const chunk of createReadStream(backupFile)) hash.update(chunk);
+  ensure(hash.digest('hex') === base.result?.sha256, 'The recovery backup is unavailable or changed.', 409);
+  const stamp = new Date(target).toISOString().replace(/[-:T]/g, '').slice(0, 12), targetName = name(db.database.slice(0, 40) + '_pitr' + stamp);
+  ensure(!store.list('database').some(item => !item.external && item.engine === 'mysql' && item.database === targetName), 'A recovered copy with this name already exists. Remove it, then retry.', 409);
+  await this.admin('mysql', `CREATE DATABASE IF NOT EXISTS \`${targetName}\` CHARACTER SET utf8mb4;`, context, false);
+  const dump = await readFile(backupFile, 'utf8');
+  try {
+    await this.docker(['exec', '-i', 'drevanta-mysql', 'mysql', '--defaults-extra-file=/run/drevanta/root.cnf', targetName], context, { input: dump, log: () => {}, timeout: 15 * 60_000 });
+    log('The full backup was restored into the recovered copy.');
+    let replayed = false;
+    const coordinates = /CHANGE (?:MASTER|REPLICATION SOURCE) TO (?:MASTER_LOG_FILE|SOURCE_BINLOG)='([^']+)', (?:MASTER_LOG_POS|SOURCE_BINLOG_POS)=(\d+)/.exec(dump.slice(0, 8000));
+    if (coordinates) {
+      const listing = await this.admin('mysql', 'SHOW BINARY LOGS;', context, false);
+      const files = listing.split('\n').map(line => line.split('\t')[0]).filter(Boolean).filter(file => file >= coordinates[1]);
+      if (files.length) {
+        const stop = new Date(target).toISOString().replace('T', ' ').slice(0, 19);
+        const command = `mysqlbinlog --defaults-extra-file=/run/drevanta/root.cnf --start-position=${coordinates[2]} --stop-datetime='${stop}' --rewrite-db='${db.database}->${targetName}' --skip-gtids ${files.join(' ')} | mysql --defaults-extra-file=/run/drevanta/root.cnf ${targetName}`;
+        await this.docker(['exec', '-i', 'drevanta-mysql', 'sh', '-c', command], context, { log: () => {}, timeout: 15 * 60_000 });
+        replayed = true;
+        log(`Binary log events were replayed from ${coordinates[1]} at position ${coordinates[2]} up to ${stop} into the recovered copy.`);
+      }
+    }
+    if (!replayed) log('The backup carried no replication coordinates, so recovery stops at the backup moment. Verify the copy before switching data.');
+    const restored = store.create('database', { projectId: db.projectId, engine: 'mysql', database: targetName, username: db.username, passwordRef: db.passwordRef, userId: db.userId, state: 'pending', pitrOf: db.id, pitrTargetAt: new Date(target).toISOString(), restoredFromBackupId: base.id });
+    const user = store.get('databaseUser', db.userId);
+    if (user) store.put('databaseUser', { ...user, grants: [...user.grants, { databaseId: restored.id, ...permission('mysql', 'manager') }], state: 'pending' });
+    await databaseUsers.call(this, { ...context, engine: 'mysql' });
+    store.put('database', { ...store.get('database', restored.id), state: 'ready', host: 'drevanta-mysql', port: 3306, testedAt: new Date().toISOString() });
+    log('The recovered copy is ready. Compare its data in the database tools, then keep or discard it.');
+    return { databaseId: restored.id, database: targetName, backupId: base.id, binlogReplayed: replayed, targetTime: new Date(target).toISOString() };
+  } catch (error) { try { await this.admin('mysql', `DROP DATABASE IF EXISTS \`${targetName}\`;`, { ...context, signal: undefined }, false); } catch { /* Cleanup is best effort. */ } throw error; }
 }

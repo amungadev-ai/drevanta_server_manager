@@ -91,6 +91,7 @@ class Updater:
             for name,text in [('drevanta-backup.service',BACKUP_SERVICE),('drevanta-backup.timer',BACKUP_TIMER)]:atomic(self.path('/etc/systemd/system/'+name),text,0o644)
             atomic(self.path('/usr/local/bin/drevanta-client'),'#!/usr/bin/env bash\nexec /opt/drevanta/current/runtime/bin/node /opt/drevanta/current/server/cli.mjs "$@"\n',0o755)
             link=current.with_name('current.next');link.unlink(missing_ok=True);link.symlink_to(target);os.replace(link,current)
+            if current.resolve()!=target:raise RuntimeError('The current release symlink did not land on the staged release.')
             self.command(['systemctl','daemon-reload']);self.command(['systemctl','restart','drevanta-agent']);self.command(['systemctl','start','drevanta'])
             healthy=False
             for attempt in range(30):

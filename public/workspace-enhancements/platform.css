@@ -20,14 +20,14 @@
 .dv-unified .platform-workspace .button,.dv-unified .platform-dialog .button{white-space:nowrap;min-height:32px;padding:6px 11px;font-size:12px}
 .dv-unified .platform-workspace .button.small{min-height:28px;padding:4px 9px}
 .dv-unified .platform-form+.platform-form{border-top:1px solid var(--border);padding-top:12px;margin-top:12px}
-.dv-unified .platform-error{color:var(--danger,#b42318)!important;font-size:13px;line-height:1.45;margin:8px 0;overflow-wrap:anywhere}
+.dv-unified .platform-error{color:var(--danger)!important;font-size:13px;line-height:1.45;margin:8px 0;overflow-wrap:anywhere}
 .dv-unified .platform-error:empty{display:none}
 .dv-unified .platform-form-actions{display:flex;align-items:center;gap:8px;margin-top:8px}
 .dv-unified .platform-state{font-size:11px;font-weight:500;display:inline-flex;align-items:center;gap:6px;color:var(--muted);white-space:nowrap}
 .dv-unified .platform-state:before{content:"";width:6px;height:6px;flex:none;border-radius:50%;background:var(--muted)}
-.dv-unified .platform-state:is([data-state=ready],[data-state=running],[data-state=succeeded],[data-state=connected],[data-state=active],[data-state=applied]):before{background:var(--success,#16845b)}
-.dv-unified .platform-state:is([data-state=failed],[data-state=recovery_required],[data-state=rejected]):before{background:var(--danger,#b42318)}
-.dv-unified .platform-state:is([data-state=blocked],[data-state=quarantined],[data-state=queued],[data-state=pending]):before{background:var(--warning,#b97715)}
+.dv-unified .platform-state:is([data-state=ready],[data-state=running],[data-state=succeeded],[data-state=connected],[data-state=active],[data-state=applied]):before{background:var(--success)}
+.dv-unified .platform-state:is([data-state=failed],[data-state=recovery_required],[data-state=rejected]):before{background:var(--danger)}
+.dv-unified .platform-state:is([data-state=blocked],[data-state=quarantined],[data-state=queued],[data-state=pending]):before{background:var(--warning)}
 .dv-unified .platform-status-row{display:flex;align-items:center;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin:10px 0 14px}
 .dv-unified .platform-resource-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--border);font-size:12px}
 .dv-unified .platform-resource-row strong{font-weight:500;overflow-wrap:anywhere}
@@ -42,8 +42,8 @@
 .dv-unified .platform-disclosure{border:1px solid var(--border);border-radius:8px;padding:12px;margin:14px 0}
 .dv-unified .platform-disclosure>summary{font-size:13px;font-weight:500;cursor:pointer}
 .dv-unified .platform-disclosure[open]>summary{margin-bottom:14px}
-.dv-unified .platform-dialog{width:min(680px,calc(100vw - 32px));max-height:85vh;box-sizing:border-box;border:1px solid var(--border);border-radius:12px;background:var(--paper);color:var(--text);padding:18px;box-shadow:0 20px 70px #0003}
-.dv-unified .platform-dialog::backdrop{background:#10181966}
+.dv-unified .platform-dialog{width:min(680px,calc(100vw - 32px));max-height:85vh;box-sizing:border-box;border:1px solid var(--border);border-radius:12px;background:var(--paper);color:var(--text);padding:18px;box-shadow:var(--shadow-dialog)}
+.dv-unified .platform-dialog::backdrop{background:var(--backdrop-tint)}
 .dv-unified .platform-dialog-heading{position:sticky;top:-18px;padding:4px 0 10px;background:var(--paper);z-index:1}
 .dv-unified .platform-dialog-body{min-width:0}
 .dv-unified .platform-log,.dv-unified .platform-secret{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.6 var(--font-code);padding:12px;background:var(--surface-selected);border:1px solid var(--border);border-radius:8px;max-height:360px;overflow:auto}
@@ -57,13 +57,13 @@
 .dv-unified[data-auth-state=checking] body:after{content:"Opening Drevanta…";position:fixed;inset:0;display:grid;place-items:center;background:var(--bg,var(--paper));color:var(--muted);font:400 14px/1.5 var(--font-ui);z-index:2147483000}
 
 /* Live alert strip: wrapped, breakable, actionable — long container ids must never overflow. */
-.dv-unified .live-alert-strip{display:grid;gap:10px;background:#fdf1f0;border:1px solid #eccfcc;border-radius:12px;padding:14px;margin:0 0 18px}
-.dv-unified .live-alert-head{display:flex;gap:8px;align-items:center;color:#8f2f2f;font-size:13px}
+.dv-unified .live-alert-strip{display:grid;gap:10px;background:var(--alert-surface);border:1px solid var(--alert-border);border-radius:12px;padding:14px;margin:0 0 18px}
+.dv-unified .live-alert-head{display:flex;gap:8px;align-items:center;color:var(--alert-ink);font-size:13px}
 .dv-unified .live-alert-head svg{flex-shrink:0}
-.dv-unified .live-alert-card{display:flex;gap:14px;align-items:center;justify-content:space-between;background:#fff;border:1px solid #eccfcc;border-radius:10px;padding:12px 14px;flex-wrap:wrap}
+.dv-unified .live-alert-card{display:flex;gap:14px;align-items:center;justify-content:space-between;background:var(--paper);border:1px solid var(--alert-border);border-radius:10px;padding:12px 14px;flex-wrap:wrap}
 .dv-unified .live-alert-copy{min-width:0;flex:1 1 260px}
-.dv-unified .live-alert-copy strong{color:#263d32;font-size:14px}
-.dv-unified .live-alert-copy p{margin:3px 0 0;color:#52675a;font-size:13px;overflow-wrap:anywhere}
+.dv-unified .live-alert-copy strong{color:var(--alert-ink-strong);font-size:14px}
+.dv-unified .live-alert-copy p{margin:3px 0 0;color:var(--alert-ink-soft);font-size:13px;overflow-wrap:anywhere}
 .dv-unified .live-alert-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .dv-unified .live-alert-actions .button.small{padding:6px 12px;font-size:12px}
 /* Settings layout balance: columns align to the top, long values wrap, nothing overflows. */

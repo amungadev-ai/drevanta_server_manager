@@ -146,6 +146,18 @@ export class ControlPlane {
   }
   log(jobId, message) { const job = this.store.get('operation', jobId); if (job) this.store.put('operation', { ...job, logs: [...job.logs.slice(-399), { at: now(), message: this.store.redact(message) }] }); }
   telemetryTick() { return this.telemetry.collect(); }
+  /* Preview environments live for two hours: the sampler stops their containers
+   * and retires the records once the TTL passes (or their application is gone). */
+  async expirePreviews() {
+    const liveApps = new Set(this.store.list('application').map(item => item.id));
+    const expired = this.store.list('preview').filter(item => item.state === 'ready' && (Date.parse(item.expiresAt) <= Date.now() || !liveApps.has(item.appId)));
+    for (const preview of expired) {
+      if (this.driver?.previewStop && this.driver.enabled) { try { await this.driver.previewStop({ job: { input: { container: preview.container } }, log: () => {}, signal: undefined }); } catch { /* Best effort; the sweep retries next tick. */ } }
+      this.store.put('preview', { ...preview, state: 'expired', container: null, port: null });
+      this.store.audit({ id: 'system' }, 'preview.expire', preview.id);
+    }
+    return expired.length;
+  }
   async runNext() {
     if (this.running.size) return false;
     const job = this.store.list('operation').find(item => item.state === 'queued'); if (!job) return false;
@@ -224,6 +236,25 @@ export class ControlPlane {
           else if ((user.grants || []).some(grant => grant.databaseId === database.id)) this.store.put('databaseUser', { ...user, grants: user.grants.filter(grant => grant.databaseId !== database.id) });
         }
         this.finish(job, 'succeeded', observed);
+      } else if (job.type === 'application.preview' || job.type === 'application.previewStop') {
+        ensure(this.driver?.preview, 'The preview adapter is not enabled. Configure the host worker first.', 503, 'host_not_configured');
+        if (job.type === 'application.previewStop') {
+          const record = this.store.list('preview').find(item => item.id === job.input.previewId);
+          if (record) this.store.put('preview', { ...record, state: 'stopped', container: null, port: null });
+          this.finish(job, 'succeeded', await this.driver.previewStop(context));
+        }
+        else {
+          const source = this.store.get('source', job.input.sourceId); ensure(source?.appId === app.id, 'Choose a source snapshot for this application.', 409);
+          deploymentSource = source;
+          const root = resolve(source.directory, app.rootDirectory); ensure(root === source.directory || root.startsWith(source.directory + sep), 'Invalid application root.');
+          ensure((await lstat(root)).isDirectory(), 'The selected project root is not a directory.');
+          const observed = await this.driver.preview({ ...context, source, root, environment: this.environment(app) });
+          const preview = this.store.create('preview', { id: job.input.previewId, appId: app.id, projectId: app.projectId, sourceId: source.id, container: observed.container, port: observed.privatePort, state: 'ready', createdAt: now(), expiresAt: new Date(Date.now() + 2 * 3600_000).toISOString() });
+          this.finish(job, 'succeeded', { previewId: preview.id, container: observed.container, expiresAt: preview.expiresAt });
+        }
+      } else if (job.type === 'database.pitr') {
+        ensure(this.driver?.pitr, 'The recovery adapter is not enabled.', 503, 'host_not_configured');
+        this.finish(job, 'succeeded', await this.driver.pitr(context));
       } else if (job.type === 'mail.reconcile') {
         ensure(this.driver?.mailReconcile, 'The mail execution adapter is not enabled.', 503, 'host_not_configured');
         this.finish(job, 'succeeded', await this.driver.mailReconcile(context));
@@ -380,7 +411,7 @@ export class ControlPlane {
         await mkdir(this.workspace(app.id), { recursive: true, mode: 0o700 }); this.store.audit(actor, 'application.create', app.id); syncDefaultAddress(this, app); return result(this.safeApplication(app), 201);
       }
       const readScope = ['sources', 'files', 'logs'].includes(action) ? action === 'files' ? 'files:read' : action === 'logs' ? 'logs:read' : 'apps:read' : 'apps:read';
-      const app = this.resource(actor, 'application', id, method === 'GET' ? readScope : action === 'sources' ? 'sources:write' : action === 'files' ? 'files:write' : action === 'deployments' || ['restart', 'stop'].includes(action) ? 'deployments:write' : 'apps:write');
+      const app = this.resource(actor, 'application', id, method === 'GET' ? readScope : action === 'previews' ? 'deployments:write' : action === 'sources' ? 'sources:write' : action === 'files' ? 'files:write' : action === 'deployments' || ['restart', 'stop'].includes(action) ? 'deployments:write' : 'apps:write');
       if (!action && method === 'GET') return result(this.safeApplication(app));
       if (!action && method === 'PATCH') {
         ensure(input.expectedRevision === app.configRevision, 'The application changed. Refresh before saving.', 409, 'stale_revision');
@@ -484,6 +515,19 @@ export class ControlPlane {
         const source = input.sourceId && this.store.get('source', input.sourceId); ensure(source?.appId === id || (!input.sourceId && app.source.kind === 'github'), 'Choose an existing source snapshot or configured GitHub source.');
         return result(this.enqueue(actor, 'deployment.create', app, { ...(source ? { sourceId: source.id } : {}), expectedRevision: app.configRevision }, key, 'deployments:write'), 202);
       }
+      if (action === 'previews') {
+        if (!detail && method === 'GET') return result(this.store.list('preview').filter(item => item.appId === id).sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')));
+        if (!detail && method === 'POST') {
+          ensure(this.store.list('preview').filter(item => item.appId === id && item.state === 'ready').length < 3, 'This application already runs three previews. Let one expire or stop it first.', 409);
+          const sourceId = input.sourceId || app.lastSourceId || this.store.get('release', app.activeReleaseId)?.sourceId;
+          const source = sourceId && this.store.get('source', sourceId); ensure(source?.appId === id, 'Upload or deploy a source snapshot before opening a preview.', 409);
+          return result(this.enqueue(actor, 'application.preview', app, { sourceId: source.id, previewId: 'preview_' + randomUUID(), expectedRevision: app.configRevision }, key, 'deployments:write'), 202);
+        }
+        const preview = this.store.list('preview').find(item => item.id === detail && item.appId === id); ensure(preview, 'Preview not found.', 404);
+        if (method === 'DELETE') { ensure(preview.state === 'ready', 'This preview is not running.', 409); return result(this.enqueue(actor, 'application.previewStop', app, { previewId: preview.id, container: preview.container }, key, 'deployments:write'), 202); }
+        if (parts[4] === 'promote' && method === 'POST') { ensure(preview.sourceId && this.store.get('source', preview.sourceId)?.appId === id, 'The preview source snapshot is no longer available.', 409); return result(this.enqueue(actor, 'deployment.create', app, { sourceId: preview.sourceId, expectedRevision: app.configRevision }, key, 'deployments:write'), 202); }
+        throw new Problem(404, 'Preview operation not found.');
+      }
       if (['restart', 'stop'].includes(action) && method === 'POST') return result(this.enqueue(actor, `application.${action}`, app, { expectedRevision: app.configRevision }, key, 'deployments:write'), 202);
     }
     if (collection === 'databases') {
@@ -511,6 +555,7 @@ export class ControlPlane {
       if (action === 'test' && method === 'POST') return result(this.enqueue(actor, 'database.test', database, {}, key, 'databases:write'), 202);
       if (action === 'backups' && detail && method === 'GET') { const backup = this.store.get('operation', detail); ensure(backup?.resourceId === id && backup.type === 'database.backup' && backup.state === 'succeeded' && backup.result?.sha256, 'A completed backup for this database is required.', 404); return { status: 200, file: join(this.store.directory, 'backups', detail + '.sql'), type: 'application/sql', filename: database.database + '.sql' }; }
       if (action === 'backups' && method === 'POST') { ensure(!database.external, 'Back up an external database using its hosting provider first.'); return result(this.enqueue(actor, 'database.backup', database, {}, key, 'databases:write'), 202); }
+      if (action === 'pitr' && method === 'POST') { ensure(!database.external && database.state === 'ready', 'Choose a ready managed database.', 409); ensure(database.engine === 'mysql', 'Point-in-time recovery is available for managed MySQL databases.', 409); return result(this.enqueue(actor, 'database.pitr', database, { targetTime: String(input.targetTime || '') }, key, 'databases:write'), 202); }
       if (action === 'imports' && method === 'POST') {
         ensure(!database.external && database.state === 'ready', 'Choose a ready database managed by Drevanta.', 409);
         ensure(key && /^[\w.:/-]{8,160}$/.test(key), 'Provide an Idempotency-Key header of 8–160 characters.', 428, 'idempotency_required');
@@ -622,7 +667,7 @@ export class ControlPlane {
       owner(actor);
       const stored = this.store.get('setting', 'preferences');
       const defaults = { id: 'preferences', notifications: { security: true, deployments: true, backups: true, ssl: true }, security: { failedLoginAlerts: true, confirmSensitive: true, sslExpiryAlerts: true }, general: { workspaceName: 'My workspace', displayName: 'Server admin', contactEmail: null, timezone: 'UTC', language: 'en', dateFormat: 'DD MMM YYYY' }, resourceAlerts: { cpu: 80, memory: 85, disk: 85 } };
-      if (method === 'GET' && !id) return result(stored ? { ...defaults, ...stored } : defaults);
+      if (method === 'GET' && !id) return result({ ...(stored ? { ...defaults, ...stored } : defaults), alertDelivery: this.store.get('setting', 'alerts') || { enabled: false, webhookUrl: null, mailboxId: null, notifyEmail: null } });
       if (method === 'PUT' && !id) {
         const flags = (base, values, keys) => { const out = { ...(base || {}) }; for (const key of keys) if (values?.[key] !== undefined) out[key] = values[key] === true; return out; };
         const general = { ...(defaults.general), ...(stored?.general || {}), ...(input.general || {}) };
@@ -636,7 +681,16 @@ export class ControlPlane {
         for (const key of ['cpu', 'memory', 'disk']) if (input.resourceAlerts?.[key] !== undefined) { const value = Number(input.resourceAlerts[key]); ensure(Number.isInteger(value) && value >= 50 && value <= 99, 'Set alert thresholds between 50 and 99 percent.', 400); alerts[key] = value; }
         const preferences = { id: 'preferences', notifications: flags(stored?.notifications ?? defaults.notifications, input.notifications, ['security', 'deployments', 'backups', 'ssl']), security: flags(stored?.security ?? defaults.security, input.security, ['failedLoginAlerts', 'confirmSensitive', 'sslExpiryAlerts']), general, resourceAlerts: alerts };
         this.store.put('setting', preferences); this.store.audit(actor, 'preferences.update', 'preferences');
-        return result(preferences);
+        if (input.alertDelivery) {
+          const next = { ...(this.store.get('setting', 'alerts') || { id: 'alerts', enabled: false }), };
+          const value = input.alertDelivery;
+          if (value.enabled !== undefined) next.enabled = value.enabled === true;
+          if (value.webhookUrl !== undefined) { const url = String(value.webhookUrl || '').trim(); ensure(!url || /^https?:\/\/\S{4,500}$/.test(url), 'Enter a valid webhook URL (http or https).'); next.webhookUrl = url || null; }
+          if (value.mailboxId !== undefined) { if (value.mailboxId) ensure(this.store.get('mailbox', value.mailboxId), 'Choose an existing mailbox for alert email delivery.', 409); next.mailboxId = value.mailboxId || null; }
+          if (value.notifyEmail !== undefined) { const email = String(value.notifyEmail || '').trim(); ensure(!email || /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email), 'Enter a valid notification email address.'); next.notifyEmail = email || null; }
+          this.store.put('setting', next); this.store.audit(actor, 'alerts.configure', 'alerts');
+        }
+        return result({ ...preferences, alertDelivery: this.store.get('setting', 'alerts') || { enabled: false, webhookUrl: null, mailboxId: null, notifyEmail: null } });
       }
     }
     if (collection === 'snapshots') { const response = await snapshotOperations(this, actor, method, id, action, input, context); return result(response.body, response.status); }

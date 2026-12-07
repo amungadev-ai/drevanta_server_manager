@@ -80,7 +80,7 @@ test('the generated Node build workspace is explicitly writable by its non-root 
     const root = join(directory, 'source'); await mkdir(root); await writeFile(join(root, 'package.json'), JSON.stringify({ scripts: { start: 'node index.js' } })); let recipe;
     const driver = new HostDriver({ enabled: true, execute: async (_command, args) => { if (args[0] === 'build') { recipe = await import('node:fs/promises').then(fs => fs.readFile(args[args.indexOf('--file') + 1], 'utf8')); throw Error('Stopped after recipe validation'); } return ''; } });
     await assert.rejects(driver.deploy({ app: { id: 'application_fixture', framework: 'node', startCommand: 'npm start', port: 3000, configRevision: 1 }, source: { sha256: 'a'.repeat(64) }, store, root, job: { id: 'job_fixture' }, signal: new AbortController().signal, environment: {}, log() {} }), /Stopped after recipe validation/);
-    assert.ok(recipe.indexOf('RUN chown node:node /app') < recipe.indexOf('USER node')); assert.ok(recipe.includes('RUN npm install'));
+    assert.ok(recipe.indexOf('RUN chown node:node /app') < recipe.indexOf('USER node')); assert.ok(recipe.includes('--mount=type=cache,target=/home/node/.npm,uid=1000,gid=1000 npm install'));
   } finally { store.close(); await rm(directory, { recursive: true, force: true }); }
 });
 

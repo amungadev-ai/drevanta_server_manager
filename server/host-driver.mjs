@@ -8,7 +8,7 @@ import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import { databaseOwnerRole } from './databases.mjs';
 import { mailReconcile, mailClient } from './mail-host.mjs';
 import { publishDNS } from './dns-host.mjs';
-import { provisionDatabase, databaseUsers, databaseNetwork, databaseTool, databaseDelete } from './database-host.mjs';
+import { provisionDatabase, databaseUsers, databaseNetwork, databaseTool, databaseDelete, pitrRestore } from './database-host.mjs';
 import { ensure, Problem, digest, externalHost } from './security.mjs';
 
 export async function execute(command, args, { input, env, signal, timeout = 120000, log = () => {}, stdoutFile } = {}) {
@@ -35,13 +35,19 @@ export class HostDriver {
   async mailClient(context) { return mailClient.call(this, context); }
   async docker(args, context, extra = {}) { this.requireHost(); try { return await this.run('docker', args, { signal: context.signal, log: context.log, ...extra }); } catch (error) { if (error.code === 'ENOENT') throw new Problem(503, 'Docker is not installed or available to this worker.', 'host_not_configured'); throw error; } }
   async network(context) { try { await this.docker(['network', 'inspect', 'drevanta-private'], context, { log: () => {} }); } catch { await this.docker(['network', 'create', '--label', 'drevanta.managed=true', 'drevanta-private'], context); } }
-  async deploy(context) {
-    this.requireHost(); const { app, source, root, store, job, signal, log, environment } = context;
-    if (app.hostname) ensure(this.options.proxySocket, 'Configure the local reverse-proxy host agent before publishing a hostname.', 503, 'host_not_configured');
-    await this.network(context);
-    const image = `drevanta/app-${app.id.replaceAll('_', '-').toLowerCase()}:${source.sha256.slice(0, 16)}-${app.configRevision}`;
-    const name = `dv-${app.id}-${job.id.slice(-12)}`, directory = join(store.directory, 'builds', job.id);
-    await mkdir(directory, { recursive: true, mode: 0o700 });
+  /* Build (or reuse) the application image. Generated Node Dockerfiles mount a
+   * per-application cache volume for npm so repeated builds skip re-downloads;
+   * user Dockerfile builds keep inline cache metadata for the same reason. */
+  async buildImage(context, { image, root, directory }) {
+    const { app, source, signal, log } = context;
+    // Only previews reuse a cached image tag: their turnaround is the point, and
+    // their inputs (source revision) are fully encoded in the tag. Release builds
+    // always rebuild so BuildKit layer caches and the npm cache volume do the work.
+    if (app.buildMode !== 'dockerfile' && context.allowCachedImage === true) {
+      let reused = false;
+      try { await this.docker(['image', 'inspect', image], { ...context, log: () => {} }, { log: () => {} }); reused = true; log('Reusing the previously built image for this source revision.'); } catch { /* Build it below. */ }
+      if (reused) return image;
+    }
     let dockerfile = join(root, 'Dockerfile');
     try { ensure((await lstat(dockerfile)).isFile(), 'Dockerfile must be a regular file.'); }
     catch (error) {
@@ -49,17 +55,27 @@ export class HostDriver {
       ensure(app.buildMode !== 'dockerfile', 'The selected application root does not contain a Dockerfile.', 409, 'runtime_configuration_required');
       ensure(app.framework !== 'php', 'PHP applications currently require their own production Dockerfile. A native PHP-FPM recipe is not enabled.', 409, 'runtime_configuration_required');
       let install = '', detectedBuild = '';
-      try { const pkg = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')); ensure(!pkg.packageManager || pkg.packageManager.startsWith('npm@'), 'Provide a Dockerfile for Yarn or pnpm projects.'); if (typeof pkg.scripts?.build === 'string' && pkg.scripts.build.trim()) detectedBuild = 'npm run build'; try { await lstat(join(root, 'package-lock.json')); install = 'RUN npm ci\n'; } catch { install = 'RUN npm install\n'; } } catch (error) { if (error.code !== 'ENOENT') throw error; ensure(app.framework === 'static', 'A Node application needs package.json or a Dockerfile.'); }
+      try { const pkg = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')); ensure(!pkg.packageManager || pkg.packageManager.startsWith('npm@'), 'Provide a Dockerfile for Yarn or pnpm projects.'); if (typeof pkg.scripts?.build === 'string' && pkg.scripts.build.trim()) detectedBuild = 'npm run build'; try { await lstat(join(root, 'package-lock.json')); install = 'RUN --mount=type=cache,target=/home/node/.npm,uid=1000,gid=1000 npm ci\n'; } catch { install = 'RUN --mount=type=cache,target=/home/node/.npm,uid=1000,gid=1000 npm install\n'; } } catch (error) { if (error.code !== 'ENOENT') throw error; ensure(app.framework === 'static', 'A Node application needs package.json or a Dockerfile.'); }
       const buildCommand = app.buildCommand || detectedBuild;
       const build = buildCommand ? `RUN ${JSON.stringify(['sh', '-lc', buildCommand])}\n` : '';
       const publicArguments = Object.keys(app.buildEnvironment || {}).map(key => `ARG ${key}\nENV ${key}=$${key}\n`).join('');
       const nodeVersion = ['22', '24'].includes(app.nodeVersion) ? app.nodeVersion : '24';
-      const base = `FROM node:${nodeVersion}-bookworm-slim AS build\nWORKDIR /app\nRUN chown node:node /app\nCOPY --chown=node:node . .\nUSER node\n${publicArguments}${install}${build}`;
+      const base = `FROM node:${nodeVersion}-bookworm-slim AS build\nWORKDIR /app\nENV npm_config_cache=/home/node/.npm\nRUN chown node:node /app\nCOPY --chown=node:node . .\nUSER node\n${publicArguments}${install}${build}`;
       const content = app.framework === 'static' ? `${base}\nFROM caddy:2-alpine\nCOPY --from=build --chown=1000:1000 ${JSON.stringify(['/app/' + (app.publishDirectory || '.'), '/srv'])}\nUSER 1000:1000\nCMD ${JSON.stringify(['caddy', 'file-server', '--root', '/srv', '--listen', ':' + app.port])}\n` : `${base}\nENV NODE_ENV=production\nEXPOSE ${app.port}\nCMD ${JSON.stringify(['sh', '-lc', app.startCommand])}\n`;
       dockerfile = join(directory, 'Dockerfile'); await writeFile(dockerfile, content, { mode: 0o600 });
     }
     log('Building the source snapshot. Existing application traffic remains on the prior release.');
-    await this.docker(['build', '--label', `drevanta.application=${app.id}`, '--label', `drevanta.source=${source.sha256}`, ...Object.entries(app.buildEnvironment || {}).flatMap(([key, value]) => ['--build-arg', `${key}=${value}`]), '--file', dockerfile, '--tag', image, root], context, { timeout: 15 * 60_000 });
+    await this.docker(['build', '--build-arg', 'BUILDKIT_INLINE_CACHE=1', '--label', `drevanta.application=${app.id}`, '--label', `drevanta.source=${source.sha256}`, ...Object.entries(app.buildEnvironment || {}).flatMap(([key, value]) => ['--build-arg', `${key}=${value}`]), '--file', dockerfile, '--tag', image, root], context, { timeout: 15 * 60_000 });
+    return image;
+  }
+  async deploy(context) {
+    this.requireHost(); const { app, source, root, store, job, signal, log, environment } = context;
+    if (app.hostname) ensure(this.options.proxySocket, 'Configure the local reverse-proxy host agent before publishing a hostname.', 503, 'host_not_configured');
+    await this.network(context);
+    const image = `drevanta/app-${app.id.replaceAll('_', '-').toLowerCase()}:${source.sha256.slice(0, 16)}-${app.configRevision}`;
+    const name = `dv-${app.id}-${job.id.slice(-12)}`, directory = join(store.directory, 'builds', job.id);
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    await this.buildImage(context, { image, root, directory });
     signal.throwIfAborted();
     const envFile = join(directory, 'runtime.env');
     for (const value of Object.values(environment)) ensure(!/[\r\n\0]/.test(value), 'Multiline environment values require an application secret file adapter.');
@@ -103,6 +119,39 @@ export class HostDriver {
       socket.on('error', error => { if (!complete) { complete = true; cleanup(); error.partial = submitted; reject(error); } });
       socket.on('close', () => { if (!complete) { complete = true; cleanup(); const error = Error('The local host agent closed without a result.'); error.partial = submitted; reject(error); } });
     });
+  }
+  /* Preview environments: the same build pipeline publishes a candidate to a
+   * loopback-only container that is reachable through the authenticated
+   * console preview route. No public route, no release record, TTL enforced. */
+  async preview(context) {
+    this.requireHost(); const { app, source, root, store, job, signal, log, environment } = context, previewId = job.input.previewId;
+    await this.network(context);
+    const hash = source.sha256.slice(0, 12), image = `drevanta/app-${app.id.replaceAll('_', '-').toLowerCase()}:preview-${hash}`, name = 'drevanta-preview-' + hash, directory = join(store.directory, 'builds', 'preview-' + job.id);
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    await this.buildImage({ ...context, allowCachedImage: true }, { image, root, directory });
+    signal.throwIfAborted();
+    const envFile = join(directory, 'runtime.env');
+    for (const value of Object.values(environment)) ensure(!/[\r\n\0]/.test(value), 'Multiline environment values require an application secret file adapter.');
+    await writeFile(envFile, Object.entries({ ...environment, PORT: String(app.port), NODE_ENV: environment.NODE_ENV || 'production' }).map(([key, value]) => `${key}=${value}`).join('\n'), { mode: 0o600 });
+    try {
+      await this.docker(['rm', '--force', name], { ...context, signal: undefined, log: () => {} }).catch(() => {});
+      await this.docker(['run', '--detach', '--name', name, '--label', `drevanta.application=${app.id}`, '--label', 'drevanta.preview=' + previewId, '--label', 'drevanta.managed=true', '--network', 'drevanta-private', '--add-host', 'host.docker.internal:host-gateway', '--publish', '127.0.0.1::' + app.port, '--env-file', envFile, '--cpus', String(this.options.appCPUs || 1), '--memory', app.memoryMB ? app.memoryMB + 'm' : this.options.appMemory || '512m', '--pids-limit', '256', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--restart', 'no', image], context);
+      const mapping = await this.docker(['port', name, `${app.port}/tcp`], context, { log: () => {} });
+      const match = /^127\.0\.0\.1:(\d+)$/m.exec(mapping); ensure(match, 'The preview did not receive a private host port.', 502);
+      const port = Number(match[1]), health = app.healthPath || '/';
+      let ready = false;
+      for (let attempt = 0; attempt < 60; attempt++) { signal.throwIfAborted(); try { const response = await fetch(`http://127.0.0.1:${port}${health}`, { redirect: 'manual', signal: AbortSignal.any([signal, AbortSignal.timeout(1500)]) }); if (response.status >= 200 && response.status < 400) { await response.body?.cancel(); ready = true; break; } await response.body?.cancel(); } catch { /* Readiness may wait for application initialization. */ } await wait(signal); }
+      ensure(ready, 'The preview failed its health check.', 502, 'health_check_failed');
+      log('The preview passed its health check. It is reachable through the authenticated console preview route until it expires.');
+      return { container: name, image, privatePort: port, previewId };
+    } catch (error) { try { await this.docker(['rm', '--force', name], { ...context, signal: undefined, log: () => {} }); } catch { /* Nothing to clean up. */ } throw error; }
+    finally { await unlink(envFile).catch(() => {}); }
+  }
+  async previewStop(context) {
+    this.requireHost(); const container = context.job?.input?.container;
+    ensure(typeof container === 'string' && /^drevanta-preview-[0-9a-f]{12}$/.test(container), 'Invalid preview container.');
+    try { await this.docker(['rm', '--force', container], context); } catch { /* The container was already absent. */ }
+    return { stopped: true };
   }
   async retirePrevious(context) {
     const previous = context.app.activeReleaseId && context.store.get('release', context.app.activeReleaseId);
@@ -172,7 +221,15 @@ export class HostDriver {
     if (!exists) {
       const image = context.databaseImage || (engine === 'mysql' ? this.options.mysqlImage || 'mysql:8.4' : this.options.postgresImage || 'postgres:17-alpine');
       const environment = engine === 'mysql' ? ['--env', 'MYSQL_ROOT_PASSWORD_FILE=/run/drevanta/root-password'] : ['--env', 'POSTGRES_PASSWORD_FILE=/run/drevanta/root-password'];
-      await this.docker(['run', '--detach', '--name', name, '--label', `drevanta.database=${engine}`, '--network', 'drevanta-private', ...(saved?.remote?.mode === 'ssh' ? ['--publish', '127.0.0.1::' + (engine === 'mysql' ? 3306 : 5432)] : []), '--restart', 'unless-stopped', '--mount', `type=bind,src=${secretDirectory},dst=/run/drevanta,readonly`, '--mount', `type=volume,src=${volume},dst=${engine === 'mysql' ? '/var/lib/mysql' : '/var/lib/postgresql/data'}`, ...environment, image, ...(engine === 'mysql' ? ['--performance-schema=OFF', '--mysqlx=OFF'] : [])], context, { timeout: 5 * 60_000 });
+      const runArgs = ['run', '--detach', '--name', name, '--label', `drevanta.database=${engine}`, '--network', 'drevanta-private', ...(saved?.remote?.mode === 'ssh' ? ['--publish', '127.0.0.1::' + (engine === 'mysql' ? 3306 : 5432)] : []), '--restart', 'unless-stopped', '--mount', `type=bind,src=${secretDirectory},dst=/run/drevanta,readonly`, '--mount', `type=volume,src=${volume},dst=${engine === 'mysql' ? '/var/lib/mysql' : '/var/lib/postgresql/data'}`, ...environment, image, ...(engine === 'mysql' ? ['--performance-schema=OFF', '--mysqlx=OFF'] : [])];
+      try { await this.docker(runArgs, context, { timeout: 5 * 60_000 }); }
+      catch (error) {
+        // A transient docker failure may leave the container created but stopped, or absent: reconcile once instead of surfacing a half-state.
+        let owned = false;
+        try { owned = (await this.docker(['inspect', '--format', '{{index .Config.Labels "drevanta.database"}}', name], { ...context, log: () => {} }, { log: () => {} })) === engine; } catch { /* Still absent. */ }
+        if (owned) await this.docker(['start', name], context, { log: () => {} });
+        else { await wait(context.signal); await this.docker(runArgs, context, { timeout: 5 * 60_000 }); }
+      }
     } else await this.docker(['start', name], context, { log: () => {} });
     context.store.put('engine', { ...saved, id: engine, passwordRef: rootRef, container: name });
     let ready = false;
@@ -214,10 +271,11 @@ export class HostDriver {
   async databaseNetwork(context) { return databaseNetwork.call(this, context); }
   async databaseTool(context) { return databaseTool.call(this, context); }
   async databaseDelete(context) { return databaseDelete.call(this, context); }
+  async pitr(context) { return pitrRestore.call(this, context); }
   async backup(context) {
     const db = context.database; ensure(!db.external, 'External backups require the source provider.');
     const directory = join(context.store.directory, 'backups'); await mkdir(directory, { recursive: true, mode: 0o700 });
-    const args = db.engine === 'mysql' ? ['exec', 'drevanta-mysql', 'mysqldump', '--defaults-extra-file=/run/drevanta/root.cnf', '--single-transaction', '--routines', '--events', '--triggers', '--no-tablespaces', sqlName(db.database)] : ['exec', '--user', 'postgres', 'drevanta-postgres', 'pg_dump', '--username=postgres', '--format=plain', '--no-owner', '--no-privileges', sqlName(db.database)];
+    const args = db.engine === 'mysql' ? ['exec', 'drevanta-mysql', 'mysqldump', '--defaults-extra-file=/run/drevanta/root.cnf', '--single-transaction', '--source-data=2', '--routines', '--events', '--triggers', '--no-tablespaces', sqlName(db.database)] : ['exec', '--user', 'postgres', 'drevanta-postgres', 'pg_dump', '--username=postgres', '--format=plain', '--no-owner', '--no-privileges', sqlName(db.database)];
     const id = context.job.id, path = join(directory, id + '.sql');
     await this.docker(args, context, { log: () => {}, timeout: 15 * 60_000, stdoutFile: path });
     let bytes = 0; const hash = createHash('sha256');

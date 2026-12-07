@@ -1,5 +1,6 @@
 import { cpus, totalmem } from 'node:os';
 import { readFile, statfs } from 'node:fs/promises';
+import { probeDNS } from './dns-host.mjs';
 
 /* Bounded host + container telemetry for one VPS. One sample per minute,
  * retained for 24 hours, with out-of-memory and unexpected-stop detection. */
@@ -47,7 +48,33 @@ export class Telemetry {
       if (container.oomKilled) alerts.set(container.name, { type: 'oom', container: container.name, appId: container.appId, at: latest.at, detail: `The container exited with signal ${container.exitCode} because it exceeded its memory limit.` });
       else if (!container.running && container.exitCode !== 0) alerts.set(container.name, { type: 'exited', container: container.name, appId: container.appId, at: latest.at, detail: `The container stopped unexpectedly with exit code ${container.exitCode}.` });
     }
+    if (latest.dns?.ok === false) alerts.set('dns', { type: 'dns', container: 'drevanta-dns', appId: null, at: latest.at, detail: `The authoritative DNS listener has failed ${latest.dns.failures || 1} consecutive probe${(latest.dns.failures || 1) === 1 ? '' : 's'}. Zone answers no longer confirm the published serial.` });
     return [...alerts.values()].filter(alert => !alert.appId || liveApps.has(alert.appId));
+  }
+  /* New alerts are delivered once to the configured webhook (and mailbox when
+   * one is bound), then again only after the condition clears and returns. */
+  async deliverAlerts(alerts) {
+    const plane = this.plane, config = plane.store.get('setting', 'alerts') || { enabled: false };
+    const active = new Set();
+    for (const alert of alerts) {
+      const key = alert.type + ':' + (alert.container || alert.appId || '');
+      active.add(key);
+      if (this.deliveredAlerts?.has(key)) continue;
+      (this.deliveredAlerts ||= new Map()).set(key, alert.at);
+      const url = String(config.webhookUrl || '');
+      if (config.enabled === true && /^https?:\/\/\S{4,500}$/.test(url)) {
+        let delivered = 'failed';
+        try { const response = await (plane.options.fetch || fetch)(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'drevanta.alert', alert }), signal: AbortSignal.timeout(10000) }); await response.body?.cancel().catch(() => {}); delivered = response.ok ? 'delivered' : 'status_' + response.status; } catch { delivered = 'failed'; }
+        plane.store.audit({ id: 'system' }, 'alert.deliver', alert.type + ':' + delivered);
+      }
+      if (config.enabled === true && config.mailboxId && plane.driver?.mailClient) {
+        const mailbox = plane.store.get('mailbox', config.mailboxId), email = String(config.notifyEmail || plane.store.get('owner', 'owner')?.email || '');
+        if (mailbox && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+          try { await plane.driver.mailClient({ mailbox, store: plane.store, log: () => {}, signal: undefined, request: { action: 'send', message: { to: email, subject: 'Drevanta alert: ' + alert.type, text: alert.detail } } }); plane.store.audit({ id: 'system' }, 'alert.mail', alert.type + ':delivered'); } catch { plane.store.audit({ id: 'system' }, 'alert.mail', alert.type + ':failed'); }
+        }
+      }
+    }
+    for (const key of [...(this.deliveredAlerts?.keys() || [])]) if (!active.has(key)) this.deliveredAlerts.delete(key);
   }
   async collect(force = false) {
     const plane = this.plane;
@@ -63,9 +90,12 @@ export class Telemetry {
       let disk = null;
       try { const fs = await statfs(plane.store.directory); disk = { totalBytes: fs.blocks * fs.bsize, availableBytes: fs.bavail * fs.bsize }; } catch {}
       const containers = await this.containers(context);
+      let dns = null;
+      try { const probe = await probeDNS(plane); if (probe) dns = { ok: probe.ok, failures: probe.failures }; } catch { /* The probe must never break sampling. */ }
       const bucket = Math.floor(Date.now() / SAMPLE_MS);
-      const sample = plane.store.put('metric', { id: `metric_${bucket}`, at: new Date().toISOString(), cpuPercent, memory: { totalBytes: totalmem(), availableBytes: available }, ...(disk ? { disk } : {}), containers });
+      const sample = plane.store.put('metric', { id: `metric_${bucket}`, at: new Date().toISOString(), cpuPercent, memory: { totalBytes: totalmem(), availableBytes: available }, ...(disk ? { disk } : {}), containers, ...(dns ? { dns } : {}) });
       this.lastAt = Date.now();
+      if (dns) await this.deliverAlerts(this.alertsFrom([sample]));
       if (Date.now() - (this.lastDatabaseSizeAt || 0) >= 5 * SAMPLE_MS) {
         this.lastDatabaseSizeAt = Date.now();
         for (const database of plane.store.list('database').filter(item => item.state === 'ready')) {

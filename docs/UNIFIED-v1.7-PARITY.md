@@ -14,10 +14,10 @@ The product renderers/controllers still use the original imperative code. A comp
 
 - Supplied file: `Drevanta-Unified-v1.7.html`.
 - Retained copy: `public/reference/prototype-v1.7.html`.
-- SHA-256: `350302ff3eb03823b3c09742790fa9589a1a2dbaa51eac59c2780f537a221e35`.
+- SHA-256: `04e4dd35b49ff12fd1cbfb639c6bbd377d5ae6825085058fc5aace16cfb9db41`.
 - 8 scripts and 5 styles are extracted without changing their contents.
 - 15 top-level pages plus the original Stored files alias.
-- 138 original action-switch branches.
+- 134 original action-switch branches.
 - 36 fixed form handlers, plus the class-delegated `db-remote-form` service forms.
 - 6 application tabs, 6 workspace settings sections, and 7 installation screens.
 
@@ -77,9 +77,9 @@ Original sidebar grouping, collapsible navigation, drag reordering, mobile navig
 
 ## Verification evidence
 
-- 155 comparison scenarios passed against the original uploaded source and the actual exported Next.js shell.
+- 153 comparison scenarios passed against the original uploaded source and the actual exported Next.js shell.
 - All 8 behavior scripts and all 5 retained styles are byte-identical to the supplied source.
-- 54 distinct action names were exercised through source controls. Remaining action branches are retained verbatim, but not all have been individually exercised.
+- 51 distinct action names were exercised through source controls. Remaining action branches are retained verbatim, but not all have been individually exercised.
 - 36/36 fixed form handlers were submitted; dynamic service forms exercised: remote-mysql.
 - Setup validation and the claim/admin/MFA/domain/review/completion sequence were compared separately using the original embedded document.
 - TypeScript and the production export are checked, along with exported routes/assets and the token contrast/completeness checks.
@@ -119,7 +119,7 @@ Use `npm run preserve:extract` only against the retained authoritative file; ext
 | database-model.js | 11604 | `c1189dbb3dcd04f9cad65f9d4a96f1ad6638d061a5f336412efc20cacb49359e` |
 | domain-model.js | 25433 | `70371afeef59765eb9019be23cd4ddf2a393d8b7ecd0c412afa2bf1054673966` |
 | platform-model.js | 7547 | `6977351b7a8fbf236d19a0f645fe66fa8ac06d33e6c0875478328dcfb67e8fdb` |
-| workspace-runtime.js | 304406 | `c2a06e9f05c31bea1e7a27c5189ff895518197a39cd843d7286b4c51ff2a2677` |
+| workspace-runtime.js | 303747 | `5b67480a98ce86ede2d51dcf89e0cd3a94120b936ab325e6f6bb55127b25ee7d` |
 
 ## Authorized Domains & DNS presentation update
 

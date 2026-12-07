@@ -81,7 +81,10 @@ async function domainOperationsInternal(plane, actor, method, parts, input, cont
     if (method === 'PUT') {
       ensure(isIP(input.ipv4) === 4 && input.ipv4 === plane.options.serverIP, 'Use this VPS’s public IPv4 address for the local nameserver.');
       if (input.ipv6) ensure(isIP(input.ipv6) === 6 && input.ipv6 === plane.options.serverIPv6, 'Configure this VPS’s IPv6 address before using it for DNS.');
-      kernel.saveNameserverInfrastructure(state, input); plane.store.put('setting', { ...plane.store.get('setting', 'dns'), ...state.dnsInfrastructure, id: 'dns', state: 'pending' }); save(plane, state);
+      const extras = {};
+      if (input.allowAxfrTo !== undefined) { ensure(Array.isArray(input.allowAxfrTo) && input.allowAxfrTo.length <= 8 && input.allowAxfrTo.every(value => /^(?:\d{1,3}\.){3}\d{1,3}(?:\/\d{1,2})?$/.test(value)), 'Secondary nameserver transfer sources must be IPv4 addresses or CIDR ranges.'); extras.allowAxfrTo = [...new Set(input.allowAxfrTo)]; }
+      if (input.dnssec !== undefined) { ensure(input.dnssec === true || input.dnssec === false, 'Choose whether DNSSEC signing is enabled.'); extras.dnssec = input.dnssec === true; }
+      kernel.saveNameserverInfrastructure(state, input); plane.store.put('setting', { ...plane.store.get('setting', 'dns'), ...state.dnsInfrastructure, ...extras, id: 'dns', state: 'pending' }); save(plane, state);
       return result(enqueue('dns.publish'), 202);
     }
   }

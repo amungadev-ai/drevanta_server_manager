@@ -6,6 +6,7 @@ import { pipeline } from 'node:stream/promises';
 import { authenticate, ensure, Problem, digest } from './security.mjs';
 import { setupHTTP, remoteIP } from './setup-http.mjs';
 import { databaseToolHTTP } from './database-tools-http.mjs';
+import { previewHTTP } from './previews-http.mjs';
 import { cookieSession, consoleOrigin, requireCookieOrigin, writeSessionCookie } from './session-http.mjs';
 import { webmailPage } from './webmail-page.mjs';
 
@@ -33,6 +34,7 @@ export function createControlServer(plane, options = {}) {
       if (request.method === 'OPTIONS') { response.writeHead(204); response.end(); return; }
       const url = new URL(request.url, 'http://localhost'), method = request.method;
       if (url.pathname.startsWith('/tools/') && await databaseToolHTTP(plane, request, response, options, url)) return;
+      if (url.pathname.startsWith('/previews/') && await previewHTTP(plane, request, response, options, url)) return;
       if (url.pathname === '/healthz') { send(200, { status: 'ok', service: 'drevanta-control-plane' }); return; }
       if (!url.pathname.startsWith('/api/v1/')) {
         if (url.pathname === '/mail' && method === 'GET') {

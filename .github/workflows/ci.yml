@@ -1,0 +1,32 @@
+name: CI battery
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: drevanta-ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  battery:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Set up runtime
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - name: Install dependencies
+        run: npm ci
+      - name: Unit battery
+        run: npm run control:test
+      - name: Differential parity
+        run: node scripts/check-unified-parity.mjs
+      - name: Console review
+        run: node scripts/check-console-review.mjs
+      - name: Export integrity
+        run: node scripts/check-export.mjs
