@@ -196,7 +196,7 @@ export async function pitrRestore(context) {
     await this.docker(['exec', '-i', 'drevanta-mysql', 'mysql', '--defaults-extra-file=/run/drevanta/root.cnf', targetName], context, { input: dump, log: () => {}, timeout: 15 * 60_000 });
     log('The full backup was restored into the recovered copy.');
     let replayed = false;
-    const coordinates = /CHANGE (?:MASTER|REPLICATION SOURCE) TO (?:MASTER_LOG_FILE|SOURCE_BINLOG)='([^']+)', (?:MASTER_LOG_POS|SOURCE_BINLOG_POS)=(\d+)/.exec(dump.slice(0, 8000));
+    const coordinates = /CHANGE (?:MASTER|REPLICATION SOURCE) TO (?:MASTER_LOG_FILE|SOURCE_BINLOG|SOURCE_LOG_FILE)='([^']+)', (?:MASTER_LOG_POS|SOURCE_BINLOG_POS|SOURCE_LOG_POS)=(\d+)/.exec(dump.slice(0, 8000));
     if (coordinates) {
       const listing = await this.admin('mysql', 'SHOW BINARY LOGS;', context, false);
       const files = listing.split('\n').map(line => line.split('\t')[0]).filter(Boolean).filter(file => file >= coordinates[1]);

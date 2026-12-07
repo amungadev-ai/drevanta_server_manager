@@ -1,3 +1,9 @@
+# Drevanta 0.9.0 — binlog replay reads MySQL 8.4 replication coordinates
+
+MySQL 8.4's mysqldump writes `CHANGE REPLICATION SOURCE TO SOURCE_LOG_FILE=…, SOURCE_LOG_POS=…` (8.0 used `MASTER_LOG_FILE`/`MASTER_LOG_POS`). The point-in-time recovery coordinate parser accepts both spellings, so replay starts at the recorded position instead of falling back to backup-only recovery. A live end-to-end run confirms: full backup restore + binary-log replay into a recovered copy, with post-target transactions excluded.
+
+Verified with the full suite and a live PITR against the production engine.
+
 # Drevanta 0.8.9 — builds force BuildKit for cache mounts
 
 The generated Dockerfiles' npm cache mounts (`RUN --mount=type=cache`) require BuildKit, and a daemon configured for the legacy builder rejects them. The build command now sets `DOCKER_BUILDKIT=1` explicitly, so cache mounts and inline cache metadata work on every host regardless of the daemon default.
