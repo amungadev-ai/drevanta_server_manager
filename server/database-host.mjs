@@ -221,7 +221,14 @@ async function postgresPitr(context) {
     'gunzip -c /src/' + base.result.baseBackup + ' | tar -xf - -C /target',
     'chmod 700 /target',
     'touch /target/recovery.signal',
-    `printf "\\nrestore_command = 'cp /drevanta-wal/%f %p'\\nrecovery_target_time = '${new Date(target).toISOString()}'\\nrecovery_target_action = 'promote'\\nrecovery_target_timeline = 'latest'\\n" >> /target/postgresql.auto.conf`,
+    // A quoted heredoc keeps the %f/%p placeholders literal; printf would eat them as format specifiers.
+    "printf '\\n' >> /target/postgresql.auto.conf",
+    'cat >> /target/postgresql.auto.conf <<\'DREVANTA_RECOVERY\'',
+    "restore_command = 'cp /drevanta-wal/%f %p'",
+    `recovery_target_time = '${new Date(target).toISOString()}'`,
+    "recovery_target_action = 'promote'",
+    "recovery_target_timeline = 'latest'",
+    'DREVANTA_RECOVERY',
     'chown -R 70:70 /target',
     '',
   ].join('\n'), { mode: 0o644 });
