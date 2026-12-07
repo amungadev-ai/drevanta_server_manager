@@ -187,7 +187,7 @@ test('PostgreSQL point-in-time recovery boots a recovery cluster from the base b
     assert.ok(commands.some(value => value.includes('pg_switch_wal')), 'the current WAL segment is archived before recovery');
     const script = await readFile(join(f.directory, 'backups', 'operation_pitrpg00001-recovery.sh'), 'utf8');
     assert.ok(script.includes("restore_command = 'cp /drevanta-wal/%f %p'"), 'the recovery script restores WAL from the archive');
-    assert.ok(script.includes(`recovery_target_time = '${target}'`), 'the script targets the requested moment');
+    assert.ok(script.includes(`recovery_target_time = '${target.replace('T', ' ').replace(/\.\d{3}Z$/, '+00')}'`), 'the script targets the requested moment in PostgreSQL spelling');
     assert.ok(script.includes("recovery_target_action = 'promote'"), 'the copy promotes after reaching the target');
     assert.ok(script.includes('chown -R 70:70 /target'), 'the data directory is handed to the postgres user');
     const run = commands.find(value => value.includes('run --detach --name drevanta-postgres-pitr'));

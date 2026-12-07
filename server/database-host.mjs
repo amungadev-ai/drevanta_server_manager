@@ -216,6 +216,8 @@ async function postgresPitr(context) {
   try { image = (await this.docker(['inspect', '--format', '{{.Config.Image}}', 'drevanta-postgres'], context, { log: () => {} })).trim() || image; } catch { /* The default image still matches a fresh engine. */ }
   try { await this.admin('postgres', 'SELECT pg_switch_wal();', context, false); } catch { /* The archive already holds every completed segment. */ }
   const scriptPath = join(backupsDirectory, job.id + '-recovery.sh');
+  // PostgreSQL wants its own timestamp spelling (2026-12-07 17:52:00+00), not the ISO Z suffix.
+  const recoveryTarget = new Date(target).toISOString().replace('T', ' ').replace(/\.\d{3}Z$/, '+00');
   await writeFile(scriptPath, [
     '#!/bin/sh',
     'gunzip -c /src/' + base.result.baseBackup + ' | tar -xf - -C /target',
@@ -225,7 +227,7 @@ async function postgresPitr(context) {
     "printf '\\n' >> /target/postgresql.auto.conf",
     'cat >> /target/postgresql.auto.conf <<\'DREVANTA_RECOVERY\'',
     "restore_command = 'cp /drevanta-wal/%f %p'",
-    `recovery_target_time = '${new Date(target).toISOString()}'`,
+    `recovery_target_time = '${recoveryTarget}'`,
     "recovery_target_action = 'promote'",
     "recovery_target_timeline = 'latest'",
     'DREVANTA_RECOVERY',
