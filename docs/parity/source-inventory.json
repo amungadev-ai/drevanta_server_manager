@@ -2,7 +2,7 @@
   "documentTitle": "Drevanta — Infrastructure, clearly managed",
   "iconHref": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23163e35'/%3E%3Cpath d='M17 40V23l15-8 15 8v17l-15 9-15-9Zm0-17 15 9 15-9M32 32v17' fill='none' stroke='%23c9f493' stroke-width='4' stroke-linejoin='round'/%3E%3C/svg%3E",
   "source": "public/reference/prototype-v1.7.html",
-  "sourceSha256": "e3571d2a838ae1420e3a46bb2a121ee5d4f48f6cef229e55f5deca7ad979b833",
+  "sourceSha256": "04e4dd35b49ff12fd1cbfb639c6bbd377d5ae6825085058fc5aace16cfb9db41",
   "scripts": [
     {
       "path": "/unified-v1.7/first-run-bridge.js",
@@ -48,8 +48,8 @@
     },
     {
       "path": "/unified-v1.7/workspace-runtime.js",
-      "sha256": "64632de72ce8ed2345a58a5f5f17db2daf5f1338afd6d2ff9e7eedbc31ec0296",
-      "bytes": 305821,
+      "sha256": "5b67480a98ce86ede2d51dcf89e0cd3a94120b936ab325e6f6bb55127b25ee7d",
+      "bytes": 303747,
       "sourceStartLine": 1035
     }
   ],
@@ -70,19 +70,19 @@
       "path": "/unified-v1.7/source-2.css",
       "sha256": "b7a671178b20fd6869afb11518cce92d4990a587e066975cab1e11714ca3f43d",
       "bytes": 1568,
-      "sourceStartLine": 2238
+      "sourceStartLine": 2234
     },
     {
       "path": "/unified-v1.7/source-3.css",
       "sha256": "dd1b2c74bddb7a07f128e7c35dda2b7218786e207310a686c5c424001fb5fa00",
       "bytes": 1185,
-      "sourceStartLine": 2244
+      "sourceStartLine": 2240
     },
     {
       "path": "/unified-v1.7/source-4.css",
       "sha256": "9e95a7d32c27b3a898ba9ae61c4c2e1b053465221785828a4072728b964567f5",
       "bytes": 1894,
-      "sourceStartLine": 2288
+      "sourceStartLine": 2284
     }
   ],
   "pages": {
@@ -154,7 +154,6 @@
     "app-start",
     "app-stop",
     "app-restart",
-    "sample-request",
     "clear-app-logs",
     "copy-default-url",
     "app-filter",
@@ -222,7 +221,6 @@
     "ssl-details",
     "ssl-activity",
     "ssl-custom",
-    "ssl-fill-sample",
     "new-domain",
     "domain-zone-tab",
     "domain-filter",
@@ -257,9 +255,7 @@
     "maintenance-preview",
     "restore-test",
     "mfa-setup",
-    "access-management",
-    "reset-demo",
-    "confirm-reset"
+    "access-management"
   ],
   "formHandlers": [
     "fm-address-form",

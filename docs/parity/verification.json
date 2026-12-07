@@ -13,16 +13,16 @@
       "reason": "The original settings renderer overwrites its earlier MFA/member-management block. The handler is preserved but its control is not reachable in the original UI."
     }
   ],
-  "sourceSha256": "350302ff3eb03823b3c09742790fa9589a1a2dbaa51eac59c2780f537a221e35",
+  "sourceSha256": "04e4dd35b49ff12fd1cbfb639c6bbd377d5ae6825085058fc5aace16cfb9db41",
   "verbatimScripts": 8,
   "verbatimStyles": 5,
   "sourceInventory": {
     "pages": 15,
-    "actionBranches": 138,
+    "actionBranches": 134,
     "forms": 36,
     "setupScreens": 7
   },
-  "differentialScenarios": 155,
+  "differentialScenarios": 153,
   "actionsExercised": [
     "add-env",
     "ai-assistant",
@@ -32,7 +32,6 @@
     "app-stop",
     "backup-create",
     "close-modal",
-    "confirm-reset",
     "cron-assign",
     "db-assign-user",
     "db-detail-tab",
@@ -61,14 +60,12 @@
     "new-db",
     "new-domain",
     "notifications",
-    "reset-demo",
     "run-cron",
     "sample-project",
     "server-register",
     "service-plan",
     "sidebar-collapse",
     "ssl-custom",
-    "ssl-fill-sample",
     "ssl-select-all",
     "storage-api",
     "storage-revoke",
@@ -580,15 +577,15 @@
       "status": "passed"
     },
     {
-      "name": "Custom SSL sample form rejects arbitrary certificate material",
+      "name": "Custom SSL form rejects arbitrary certificate material",
       "status": "passed"
     },
     {
-      "name": "Custom SSL sample-only submission",
+      "name": "Custom SSL accepts real PEM material",
       "status": "passed"
     },
     {
-      "name": "Custom SSL modal closes and clears sample inputs",
+      "name": "Custom SSL modal closes and clears PEM inputs",
       "status": "passed"
     },
     {
@@ -673,14 +670,6 @@
     },
     {
       "name": "Sidebar collapse preference",
-      "status": "passed"
-    },
-    {
-      "name": "Reset confirmation does not reset immediately",
-      "status": "passed"
-    },
-    {
-      "name": "Reset returns original sample state",
       "status": "passed"
     },
     {

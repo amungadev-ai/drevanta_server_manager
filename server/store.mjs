@@ -25,7 +25,18 @@ export class Store {
       CREATE TABLE IF NOT EXISTS audit (sequence INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL);`);
   }
   get(kind, id) { if (typeof id !== 'string' || !id) return null; const row = this.db.prepare('SELECT data FROM records WHERE kind=? AND id=?').get(kind, id); return row ? JSON.parse(row.data) : null; }
-  list(kind) { return this.db.prepare('SELECT data FROM records WHERE kind=? ORDER BY rowid').all(kind).map(row => JSON.parse(row.data)); }
+  list(kind) {
+    // The row id is authoritative: inject it into every record so external
+    // rows (or migrations) missing the id field never produce id-less objects,
+    // and rows whose payload disagrees with their row id resolve predictably.
+    return this.db.prepare('SELECT id, data FROM records WHERE kind=? ORDER BY rowid').all(kind).map(row => {
+      let value;
+      try { value = JSON.parse(row.data); } catch (error) { console.error(`store: dropping unreadable ${kind} record ${row.id}`); return null; }
+      if (!value || typeof value !== 'object') { console.error(`store: dropping malformed ${kind} record ${row.id}`); return null; }
+      if (value.id !== row.id) { if (value.id) console.error(`store: record ${kind}/${row.id} carried foreign id ${value.id}; using the row id`); value.id = row.id; }
+      return value;
+    }).filter(Boolean);
+  }
   put(kind, record) {
     const value = { ...record, updatedAt: new Date().toISOString() };
     this.db.prepare('INSERT INTO records(kind,id,data) VALUES(?,?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data').run(kind, value.id, JSON.stringify(value));

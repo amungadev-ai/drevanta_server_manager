@@ -1,4 +1,14 @@
-# Drevanta 0.6.0 — connected database, SSH and domain workflows
+# Drevanta 0.8.3 — file-manager workspace truth, custom certificates and demo-surface removal
+
+Deploys now sync the built source tree into the application workspace, so the File manager shows the files a running application was built from, snapshots capture real content, and restore/rollback operate on meaningful data. ZIP and GitHub deployments mirror their source into `projects/<application>` at deploy time (folder deployments already live in the workspace and are left untouched); an automatic startup backfill fills empty workspaces for applications deployed by older releases. The staging-versus-runtime distinction stays documented in the File manager: containers still run from their image, and edits under the workspace feed the Existing-server-folder deployment path.
+
+Custom TLS certificates are now real: owners paste a PEM certificate chain and private key for selected addresses, the control plane validates the pair and hostname coverage, stores the material encrypted, and the host agent installs it into Nginx (with automatic ACME remaining the default and redeploys preserving the custom choice). Stored files gained real scoped API credentials (create, list, revoke — bucket-scoped media credentials authenticated as `dv_media_` tokens) and real single-use expiring access links backed by the existing grant system. DNS record changes (add, edit, remove) now publish through the managed-zone pipeline instead of stopping at a browser-local draft, and deep links to `#cron-jobs` resolve to the Cron page.
+
+The remaining prototype surface was removed or made honest: the Interactive-demo badge, design-system footer, and Reset-demo flows are gone; seed applications, example zones and demo storage statistics no longer appear; Settings copy states that authentication and cron are live; the deployments page labels rows of removed applications instead of printing a placeholder name; the File manager counts and names application folders from real state; databases report measured size (collected from the engine every five minutes); old prototype bundles are no longer served publicly; and an owner who loses their password can run `drevanta recover` on the VPS for a single-use reset link that signs out every existing session.
+
+Verified with the full suite: 70 control-plane tests, 153 differential parity scenarios, live connected-UI, platform, domains, console, onboarding, token, service and login checkers, the Python host-agent suites, and typecheck.
+
+## Previous release: Drevanta 0.6.0 — connected database, SSH and domain workflows
 
 Connects the preserved native database screens to real MySQL/PostgreSQL provisioning, account/grant reconciliation, password rotation, app bindings, guarded SQL import/export, private or SSH-tunnel access, and optional owner-gated phpMyAdmin/pgAdmin containers. Public direct database access remains unavailable. PostgreSQL manager privileges stay within logical databases; application writers do not receive server-administrator rights.
 

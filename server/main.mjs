@@ -26,6 +26,7 @@ catch (error) { console.error(error.message); plane.close(); process.exit(1); }
 delete process.env.DREVANTA_OWNER_PASSWORD;
 const installation = plane.store.get('installation', 'server');
 if (installation?.preferredURL) { plane.options.publicURL = installation.preferredURL; plane.github.publicURL = installation.preferredURL; }
+plane.backfillWorkspaces().catch(error => console.error(`workspace backfill skipped: ${error.message}`));
 const server = createControlServer(plane, { ...options, log: value => console.error(value) });
 const port = Number(process.env.PORT || 8787), host = process.env.HOST || '127.0.0.1';
 server.listen(port, host, () => console.log(`Drevanta control plane listening on ${host}:${server.address().port}. Host execution ${options.enabled ? 'enabled' : 'disabled'}.`));

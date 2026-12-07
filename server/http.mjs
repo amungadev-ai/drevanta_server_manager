@@ -46,6 +46,10 @@ export function createControlServer(plane, options = {}) {
         }
         if (!staticRoot || !['GET', 'HEAD'].includes(method)) throw new Problem(404, 'Not found.');
         let path = decodeURIComponent(url.pathname); ensure(!path.includes('\0'), 'Invalid path.');
+        /* Reference prototypes and extracted runtime sources are build inputs,
+           not product surface: keep them off the public static root. The
+           console itself only loads styles from /unified-v1.7/. */
+        ensure(!path.startsWith('/reference/') && !(path.startsWith('/unified-v1.7/') && !path.endsWith('.css')), 'Not found.', 404);
         let file = resolve(staticRoot, '.' + path); ensure(file === staticRoot || file.startsWith(staticRoot + sep), 'Not found.', 404);
         let information;
         try { information = await stat(file); if (information.isDirectory()) { file = join(file, 'index.html'); information = await stat(file); } } catch { throw new Problem(404, 'Not found.'); }
@@ -77,6 +81,13 @@ export function createControlServer(plane, options = {}) {
         ensure(attempt.count < 10 && attempts.size < 10000, 'Too many sign-in attempts. Try again after ten minutes.', 429, 'rate_limited'); attempt.count++; attempts.set(ip, attempt);
         const data = JSON.parse((await body(request, 8192)).toString('utf8')); ensure(data && typeof data === 'object' && !Array.isArray(data), 'Send a JSON sign-in object.');
         const outcome = await plane.login(data.username, data.password, data.mfaCode); attempts.delete(ip); if (consoleOrigin(plane, request, options)) writeSessionCookie(plane, response, outcome.token, options); send(200, outcome); return;
+      }
+      if (path === '/recover' && method === 'POST') {
+        const ip = remoteIP(request), timestamp = Date.now();
+        const attempt = attempts.get(ip) || { count: 0, until: timestamp + 10 * 60_000 };
+        ensure(attempt.count < 10 && attempts.size < 10000, 'Too many attempts. Try again after ten minutes.', 429, 'rate_limited'); attempt.count++; attempts.set(ip, attempt);
+        const data = JSON.parse((await body(request, 8192)).toString('utf8')); ensure(data && typeof data === 'object' && !Array.isArray(data), 'Send a JSON object.');
+        const outcome = await plane.applyOwnerRecovery(data.token, data.password); attempts.delete(ip); send(200, outcome); return;
       }
       const match = /^Bearer (\S+)$/i.exec(request.headers.authorization || '');
       const browserSession = !request.headers.authorization && cookieSession(plane, request, options), credential = match?.[1] || browserSession;

@@ -23,7 +23,7 @@ const signedIn = await w.fetch(origin + '/api/v1/login', { method: 'POST', heade
 Object.defineProperty(w, 'crypto', { value: webcrypto }); w.scrollTo = () => {}; w.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} }); w.HTMLElement.prototype.scrollIntoView = () => {};
 w.HTMLDialogElement.prototype.showModal = function () { this.open = true; }; w.HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new w.Event('close')); };
 Object.defineProperty(w.navigator, 'clipboard', { value: { writeText: async () => {} } });
-const settle = async (predicate, label = 'expected state') => { for (let i = 0; i < 500; i++) { if (predicate()) return; await new Promise(resolve => setTimeout(resolve, 10)); } throw Error('Did not reach ' + label + ': ' + (d.querySelector('.field-error')?.textContent || d.querySelector('.platform-error')?.textContent || '')); };
+const settle = async (predicate, label = 'expected state') => { for (let i = 0; i < 500; i++) { if (predicate()) return; await new Promise(resolve => setTimeout(resolve, 10)); } throw Error('Did not reach ' + label + ': ' + (d.querySelector('.field-error')?.textContent || d.querySelector('.platform-error')?.textContent || d.querySelector('.toast.error')?.textContent || d.querySelector('#toast-region')?.textContent || '')); };
 const click = selector => { const node = d.querySelector(selector); assert.ok(node, selector); node.click(); };
 const action = name => click('#modal[open] [data-action="' + name + '"]');
 const route = async hash => { w.history.replaceState(null, '', '#' + hash); w.dispatchEvent(new w.HashChangeEvent('hashchange')); await new Promise(resolve => setTimeout(resolve, 40)); };

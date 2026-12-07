@@ -185,13 +185,25 @@ export class HostDriver {
     const args = engine === 'mysql' ? ['exec', '-i', 'drevanta-mysql', 'mysql', '--defaults-extra-file=/run/drevanta/root.cnf', '--batch', '--skip-column-names'] : ['exec', '-i', '--user', 'postgres', 'drevanta-postgres', 'psql', '--no-psqlrc', '--username=postgres', '--set=ON_ERROR_STOP=1', '--tuples-only'];
     return this.docker(args, context, { input: sql, ...(logOutput ? {} : { log: () => {} }) });
   }
+  async databaseSize(db, context) {
+    try {
+      if (db.external) return null;
+      const out = db.engine === 'mysql'
+        ? await this.admin('mysql', `SELECT COALESCE(SUM(data_length+index_length),0) FROM information_schema.tables WHERE table_schema='${sqlName(db.database)}';`, context, false)
+        : await this.admin('postgres', `SELECT pg_database_size('${sqlName(db.database)}');`, context, false);
+      const value = Number(out.trim().split('\n').at(-1));
+      return Number.isFinite(value) && value >= 0 ? value : null;
+    } catch { return null; }
+  }
   async publishDNS(context) { return publishDNS.call(this, context); }
   async removeAddress(context) { const address = context.address, applicationId = address.routeId || address.destination?.appId; if (!applicationId) return { removed: true }; return this.agent({ action: 'proxy.remove', applicationId, hostname: address.name }); }
   async publishAddress(context) {
     const address = context.address;
+    const custom = address.certificate?.kind === 'custom' && address.certificate.certRef && address.certificate.keyRef
+      ? { certificate: context.store.reveal(address.certificate.certRef), privateKey: context.store.reveal(address.certificate.keyRef), ...(address.certificate.chainRef ? { chain: context.store.reveal(address.certificate.chainRef) } : {}) } : {};
     if (address.destination.kind === 'none') return this.removeAddress(context);
-    if (address.destination.kind === 'application') { const app = context.store.get('application', address.destination.appId), release = app && context.store.get('release', app.activeReleaseId); ensure(release?.privatePort && app.observedState === 'running', 'Deploy and start the application before connecting this address.', 409); return { ...await this.agent({ action: address.routeId && address.routeId !== app.id ? 'proxy.reassign' : 'proxy.publish', ...(address.routeId && address.routeId !== app.id ? { previousApplicationId: address.routeId } : {}), applicationId: app.id, hostname: address.name, port: release.privatePort, healthPath: app.healthPath || '/' }, 'https://' + address.name), routeId: app.id }; }
-    if (address.destination.kind === 'redirect') { const routeId = address.routeId || 'application_' + randomUUID(); context.store.put('domainAddress', { ...address, routeId }); const url = address.destination.url.replace(/["\\$;{}]/g, value => '%' + value.charCodeAt(0).toString(16).toUpperCase()); return { ...await this.agent({ action: 'proxy.publish', applicationId: routeId, hostname: address.name, port: 1024, healthPath: '/', redirect: { url, status: address.destination.status } }, 'https://' + address.name), routeId }; }
+    if (address.destination.kind === 'application') { const app = context.store.get('application', address.destination.appId), release = app && context.store.get('release', app.activeReleaseId); ensure(release?.privatePort && app.observedState === 'running', 'Deploy and start the application before connecting this address.', 409); return { ...await this.agent({ action: address.routeId && address.routeId !== app.id ? 'proxy.reassign' : 'proxy.publish', ...(address.routeId && address.routeId !== app.id ? { previousApplicationId: address.routeId } : {}), applicationId: app.id, hostname: address.name, port: release.privatePort, healthPath: app.healthPath || '/', ...custom }, 'https://' + address.name), routeId: app.id }; }
+    if (address.destination.kind === 'redirect') { const routeId = address.routeId || 'application_' + randomUUID(); context.store.put('domainAddress', { ...address, routeId }); const url = address.destination.url.replace(/["\\$;{}]/g, value => '%' + value.charCodeAt(0).toString(16).toUpperCase()); return { ...await this.agent({ action: 'proxy.publish', applicationId: routeId, hostname: address.name, port: 1024, healthPath: '/', redirect: { url, status: address.destination.status }, ...custom }, 'https://' + address.name), routeId }; }
     throw new Problem(409, 'This destination needs an installed host adapter.');
   }
   async database(context) { return provisionDatabase.call(this, context); }

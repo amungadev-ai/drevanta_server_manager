@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 import { resolve4, resolve6, resolveNs } from 'node:dns/promises';
 import { isIP } from 'node:net';
+import { X509Certificate, createPrivateKey } from 'node:crypto';
 import { ensure, owner, Problem } from './security.mjs';
 
 let source;
@@ -26,14 +27,49 @@ function destination(plane, value) {
   if (kind === 'application') ensure(plane.store.get('application', value.appId), 'Choose an existing application.');
   return value || { kind: 'none' };
 }
+/* Install an operator-provided certificate for selected addresses. The chain
+ * and key are stored encrypted (store.secret) and handed to the host agent on
+ * the authenticated local socket at publish time. */
+export async function installCustomCertificate(plane, state, zoneId, input, enqueue) {
+  const certificate = String(input.certificate || '').trim(), privateKey = String(input.privateKey || '').trim(), chain = String(input.chain || '').trim();
+  ensure(certificate.includes('-----BEGIN CERTIFICATE-----') && (privateKey.includes('-----BEGIN PRIVATE KEY') || privateKey.includes('-----BEGIN RSA PRIVATE KEY-----')), 'Paste the certificate and its private key in PEM format.');
+  const pems = certificate.split(/(?=-----BEGIN CERTIFICATE-----)/).map(part => part.trim()).filter(part => part.startsWith('-----BEGIN CERTIFICATE-----'));
+  ensure(pems.length >= 1, 'Paste a valid PEM certificate.');
+  let parsed; try { parsed = new X509Certificate(pems[0]); } catch { throw new Problem(409, 'The certificate could not be parsed. Check the PEM content.'); }
+  let key; try { key = createPrivateKey(privateKey); } catch { throw new Problem(409, 'The private key could not be parsed. Check the PEM content.'); }
+  ensure(parsed.checkKey(key), 'The private key does not match this certificate.');
+  const addresses = state.domains.filter(address => address.zoneId === zoneId && address.destination.kind !== 'none' && (!Array.isArray(input.addressIds) || input.addressIds.includes(address.id)));
+  ensure(addresses.length > 0, 'Choose addresses with destinations in this domain.');
+  const covered = host => {
+    const lower = String(host || '').toLowerCase();
+    const sans = (parsed.subjectAltName || '').toLowerCase();
+    const wildcard = '*.' + lower.split('.').slice(1).join('.');
+    return sans.includes('dns:' + lower) || parsed.subject.toLowerCase().includes('cn=' + lower) || (lower.includes('.') && sans.includes('dns:' + wildcard));
+  };
+  for (const address of addresses) ensure(covered(address.name) || parsed.subjectAltName?.toLowerCase().includes('*.' + address.name.split('.').slice(1).join('.')), `The certificate does not cover ${address.name}.`);
+  const expiresAt = new Date(parsed.validTo).toISOString();
+  const certRef = plane.store.secret(pems.join('\n') + (chain ? '\n' + chain.trim() : '')), keyRef = plane.store.secret(privateKey);
+  for (const address of addresses) {
+    const previous = address.certificate;
+    if (previous?.certRef && previous.certRef !== certRef) plane.store.forget(previous.certRef);
+    if (previous?.keyRef && previous.keyRef !== keyRef) plane.store.forget(previous.keyRef);
+    if (previous?.chainRef && previous.chainRef !== certRef) plane.store.forget(previous.chainRef);
+    address.certificate = { state: 'active', kind: 'custom', source: 'custom', certRef, keyRef, autoRenew: false, expiresAt, uploadedAt: new Date().toISOString() };
+    address.ssl = true;
+    plane.store.put('domainAddress', address);
+    plane.store.audit({ id: 'owner' }, 'certificate.custom', address.id);
+  }
+  return { addresses: addresses.map(address => address.name), expiresAt, operation: enqueue('domain.ssl', state.domainZones.find(zone => zone.id === zoneId), { addressIds: addresses.map(address => address.id) }) };
+}
 export function syncApplicationDomain(plane, app, release) {
   if (!app.hostname) return;
   const state = domainState(plane), kernel = model(plane); let zone = kernel.bestZone(state, app.hostname);
   if (!zone) zone = kernel.addZone(state, { name: app.hostname, dnsMode: 'external' });
   const address = kernel.attachHostname(state, app.hostname, { kind: 'application', appId: app.id });
+  const custom = address.certificate?.kind === 'custom' ? address.certificate : null;
   address.liveStatus = release?.url ? { label: 'Connected', tone: 'green', dnsReady: true, hint: 'The public HTTPS route was verified by the host agent.' } : { label: 'Needs setup', tone: 'amber', dnsReady: false, hint: 'Deploy this application and verify its public URL.' };
-  address.certificate = release?.url ? { state: 'active', source: 'automatic', issuer: "Let's Encrypt", autoRenew: true, checkedAt: release.healthVerifiedAt, expiresAt: release.certificateExpiresAt || null } : { state: 'pending' };
-  address.ssl = !!release?.url; if (release?.url) for (const alias of state.domains.filter(value => value.destination?.appId === app.id)) { alias.routeId = app.id; alias.liveStatus = { label: 'Connected', tone: 'green', dnsReady: true, hint: 'The deployed HTTPS route was verified by the host agent.' }; alias.ssl = true; alias.certificate = { ...alias.certificate, state: 'active', source: 'automatic', autoRenew: true, checkedAt: release.healthVerifiedAt }; } save(plane, state);
+  address.certificate = custom ? { ...custom, state: 'active', checkedAt: release?.healthVerifiedAt || new Date().toISOString() } : release?.url ? { state: 'active', source: 'automatic', issuer: "Let's Encrypt", autoRenew: true, checkedAt: release.healthVerifiedAt, expiresAt: release.certificateExpiresAt || null } : { state: 'pending' };
+  address.ssl = !!release?.url; if (release?.url) for (const alias of state.domains.filter(value => value.destination?.appId === app.id && value.id !== address.id)) { alias.routeId = app.id; alias.liveStatus = { label: 'Connected', tone: 'green', dnsReady: true, hint: 'The deployed HTTPS route was verified by the host agent.' }; alias.ssl = true; alias.certificate = alias.certificate?.kind === 'custom' ? { ...alias.certificate, state: 'active', checkedAt: release.healthVerifiedAt } : { ...alias.certificate, state: 'active', source: 'automatic', autoRenew: true, checkedAt: release.healthVerifiedAt }; } save(plane, state);
 }
 async function domainOperationsInternal(plane, actor, method, parts, input, context) {
   const [collection, id, action, recordId] = parts; if (!['domains', 'domain-addresses', 'dns-settings'].includes(collection)) return null;
@@ -53,7 +89,9 @@ async function domainOperationsInternal(plane, actor, method, parts, input, cont
     if (!id && method === 'GET') {
       for (const app of state.apps.filter(app => app.hostname).sort((a, b) => Number(!!plane.store.get('release', b.activeReleaseId)?.url) - Number(!!plane.store.get('release', a.activeReleaseId)?.url))) if (!plane.store.list('domainAddress').some(address => address.name === app.hostname)) syncApplicationDomain(plane, app, plane.store.get('release', app.activeReleaseId));
       for (const app of state.apps.filter(app => !state.domains.some(address => address.destination?.appId === app.id))) syncDefaultAddress(plane, app);
-      return result(domainState(plane));
+      const safeState = domainState(plane);
+      safeState.domains = safeState.domains.map(({ certificate, ...rest }) => certificate ? { ...rest, certificate: { ...certificate, certRef: undefined, keyRef: undefined, chainRef: undefined } } : rest);
+      return result(safeState);
     }
     if (!id && method === 'POST') {
       const zone = kernel.addZone(state, { name: input.name, dnsMode: input.dnsMode || 'managed', destination: destination(plane, input.destination), www: input.www === true }); save(plane, state); plane.store.audit(actor, 'domain.create', zone.id);
@@ -63,8 +101,9 @@ async function domainOperationsInternal(plane, actor, method, parts, input, cont
     }
     const zone = state.domainZones.find(zone => zone.id === id); ensure(zone, 'Domain not found.', 404);
     if (!action && method === 'PUT') { kernel.setDnsMode(state, id, input.dnsMode); save(plane, state); return result(enqueue('dns.publish', zone), 202); }
-    if (!action && method === 'DELETE') { ensure(!state.domains.some(address => address.zoneId === id && address.liveStatus?.label === 'Connected' && address.destination.kind !== 'none'), 'Detach active destinations before removing this domain.', 409); kernel.removeZone(state, id); save(plane, state); return result(enqueue('dns.publish'), 202); }
+    if (!action && method === 'DELETE') { ensure(!state.domains.some(address => address.zoneId === id && address.liveStatus?.label === 'Connected' && address.destination.kind !== 'none'), 'Detach active destinations before removing this domain.', 409); for (const address of state.domains.filter(item => item.zoneId === id)) { if (address.certificate?.certRef) plane.store.forget(address.certificate.certRef); if (address.certificate?.keyRef) plane.store.forget(address.certificate.keyRef); } kernel.removeZone(state, id); save(plane, state); return result(enqueue('dns.publish'), 202); }
     if (action === 'certificates' && method === 'POST') { ensure(Array.isArray(input.addressIds) && input.addressIds.length > 0 && input.addressIds.length <= 50 && input.addressIds.every(value => state.domains.some(address => address.id === value && address.zoneId === id && address.destination.kind !== 'none')), 'Choose addresses with destinations in this domain.'); return result(enqueue('domain.ssl', zone, { addressIds: [...new Set(input.addressIds)] }), 202); }
+    if (action === 'certificates' && recordId === 'custom' && method === 'POST') return result(await installCustomCertificate(plane, state, id, input, enqueue), 202);
     if (action === 'check' && method === 'POST') return result(enqueue('domain.check', zone, { zoneId: id }), 202);
     if (action === 'subdomains' && method === 'POST') { const address = kernel.addSubdomain(state, id, input.label, destination(plane, input.destination)); save(plane, state); return result({ address, ...(zone.dnsMode === 'managed' ? { operation: enqueue('dns.publish', zone) } : {}) }, 201); }
     if (action === 'records') {

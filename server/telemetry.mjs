@@ -53,6 +53,13 @@ export class Telemetry {
       const bucket = Math.floor(Date.now() / SAMPLE_MS);
       const sample = plane.store.put('metric', { id: `metric_${bucket}`, at: new Date().toISOString(), cpuPercent, memory: { totalBytes: totalmem(), availableBytes: available }, ...(disk ? { disk } : {}), containers });
       this.lastAt = Date.now();
+      if (Date.now() - (this.lastDatabaseSizeAt || 0) >= 5 * SAMPLE_MS) {
+        this.lastDatabaseSizeAt = Date.now();
+        for (const database of plane.store.list('database').filter(item => item.state === 'ready')) {
+          const sizeBytes = await plane.driver.databaseSize?.(database, context);
+          if (sizeBytes != null) plane.store.put('database', { ...plane.store.get('database', database.id), sizeBytes, measuredAt: new Date().toISOString() });
+        }
+      }
       const stale = plane.store.list('metric').filter(item => !item.at || Date.now() - Date.parse(item.at) > RETENTION_SAMPLES * SAMPLE_MS || item.id > sample.id);
       for (const item of stale) plane.store.remove('metric', item.id);
       if (plane.store.list('metric').length > RETENTION_SAMPLES) for (const item of plane.store.list('metric').slice(0, plane.store.list('metric').length - RETENTION_SAMPLES)) plane.store.remove('metric', item.id);

@@ -1,5 +1,5 @@
 import { randomUUID, randomBytes } from 'node:crypto';
-import { mkdir, writeFile, readFile, readdir, lstat, realpath, unlink, rm, rename } from 'node:fs/promises';
+import { mkdir, writeFile, readFile, readdir, lstat, realpath, unlink, rm, rename, cp } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { Store } from './store.mjs';
@@ -47,11 +47,64 @@ export class ControlPlane {
     const token = newSecret('dv_session'), credential = this.store.create('credential', { name: 'Owner session', owner: true, scopes: [], projectIds: [], hash: digest(token), kind: 'session', suffix: token.slice(-6), expiresAt: new Date(Date.now() + 8 * 3600_000).toISOString(), revokedAt: null });
     this.store.audit(credential, 'session.login', credential.id); return { token, expiresAt: credential.expiresAt, username: account.username };
   }
+  /* Lost-password recovery: the local CLI (root on this VPS) issues a
+     single-use token; the operator sets a fresh password through the console
+     sign-in page within 15 minutes. All existing sessions are revoked. */
+  async issueOwnerRecovery() {
+    ensure(this.store.get('owner', 'owner'), 'No administrator exists on this server yet. Complete setup first.', 409);
+    const token = newSecret('dv_recover'), record = this.store.create('recovery', { hash: digest(token), expiresAt: new Date(Date.now() + 15 * 60_000).toISOString(), usedAt: null });
+    this.store.audit({ id: 'local-cli' }, 'owner.recovery.issued', record.id);
+    return { token, expiresAt: record.expiresAt };
+  }
+  async applyOwnerRecovery(token, password) {
+    ensure(typeof token === 'string' && token.length <= 200 && typeof password === 'string' && password.length >= 1, 'This recovery link is invalid or expired.', 403, 'recovery_denied');
+    const record = this.store.list('recovery').find(item => item.hash === digest(token));
+    ensure(record && !record.usedAt && Date.parse(record.expiresAt) > Date.now(), 'This recovery link is invalid, used or expired. Run drevanta recover again.', 403, 'recovery_denied');
+    const owner = this.store.get('owner', 'owner'); ensure(owner, 'No administrator exists on this server yet.', 409);
+    ensure(password.length >= 8, 'Use a password of at least 8 characters.', 409);
+    this.store.put('owner', { ...owner, passwordHash: await passwordHash(password), mfaEnabled: false, mfaSecretRef: null, mfaRecoveryHashes: null, mfaLastCounter: null });
+    for (const credential of this.store.list('credential').filter(item => item.kind === 'session' && !item.revokedAt)) this.store.put('credential', { ...credential, revokedAt: now() });
+    this.store.put('recovery', { ...record, usedAt: now() });
+    this.store.audit({ id: record.id }, 'owner.recovery.applied', record.id);
+    return { reset: true };
+  }
   resource(actor, kind, id, scope) { const item = this.store.get(kind, id); ensure(item, 'Resource not found.', 404); allow(actor, scope, item.projectId || (kind === 'project' ? item.id : null)); return item; }
   visible(actor, kind, scope) { ensure(actor.owner || actor.scopes.includes(scope), `Permission required: ${scope}.`, 403); return this.store.list(kind).filter(item => actor.owner || actor.projectIds.includes(item.projectId || item.id)); }
   safeApplication(app) { const active = this.store.get('release', app.activeReleaseId), latest = this.store.get('source', app.lastSourceId || active?.sourceId); return { ...app, env: app.env.map(entry => ({ key: entry.key, configured: true })), workspacePath: this.workspace(app.id), latestSource: latest ? this.safeSource(latest) : null, activeRelease: active ? { id: active.id, sourceId: active.sourceId, url: active.url, serving: active.serving, healthVerifiedAt: active.healthVerifiedAt } : null }; }
   safeDatabase(db) { const { passwordRef, caRef, ...safe } = db; return safe; }
   workspace(appId) { return join(this.store.directory, 'projects', appId); }
+  /* Mirror the deployed source tree into the application workspace so the file
+     manager, snapshots and workspace reads reflect what is actually running.
+     Exclusions mirror filePath(): internals and secrets stay out of reach. */
+  async syncWorkspace(appId, sourceDirectory, rootDirectory) {
+    const from = resolve(sourceDirectory, rootDirectory || '.');
+    const info = await lstat(from).catch(() => null);
+    if (!info?.isDirectory()) return false;
+    const root = this.workspace(appId);
+    const skip = new Set(['.git', '.ssh', 'node_modules']);
+    const filter = path => {
+      const rel = resolve(path).slice(resolve(from).length);
+      if (!rel || rel === sep) return true;
+      return !rel.split(sep).filter(Boolean).some(part => skip.has(part) || /^\.env/.test(part));
+    };
+    await rm(root, { recursive: true, force: true });
+    await mkdir(root, { recursive: true, mode: 0o700 });
+    await cp(from, root, { recursive: true, filter });
+    return true;
+  }
+  async backfillWorkspaces() {
+    for (const app of this.store.list('application')) {
+      try {
+        const release = this.store.get('release', app.activeReleaseId);
+        const source = this.store.get('source', app.lastSourceId || release?.sourceId);
+        if (!source || source.kind === 'folder') continue;
+        const root = this.workspace(app.id);
+        const entries = await readdir(root).catch(() => null);
+        if (entries?.length) continue;
+        if (await this.syncWorkspace(app.id, source.directory, app.rootDirectory || source.rootDirectory)) this.store.audit({ id: 'system' }, 'workspace.backfill', app.id);
+      } catch (error) { console.error(`workspace backfill for ${app.id} skipped: ${error.message}`); }
+    }
+  }
   async filePath(appId, value) {
     const root = this.workspace(appId); await mkdir(root, { recursive: true, mode: 0o700 });
     const path = relativePath(value), target = resolve(root, path); ensure(target === root || target.startsWith(root + sep), 'Path leaves the application workspace.');
@@ -127,6 +180,7 @@ export class ControlPlane {
         if (!release.publicationCommitted) controller.signal.throwIfAborted();
         const record = this.store.create('release', { appId: app.id, projectId: app.projectId, sourceId: source.id, configRevision: app.configRevision, configuration: { env: app.env, bindings: app.bindings, port: app.port, startCommand: app.startCommand, rootDirectory: app.rootDirectory }, ...release });
         const current = this.store.get('application', app.id); this.store.put('application', { ...current, activeReleaseId: record.id, observedState: 'running', lastDeploymentAt: now() });
+        if (source.kind !== 'folder') try { if (await this.syncWorkspace(app.id, source.directory, app.rootDirectory)) log('Synced the deployed source into the application workspace.'); } catch (error) { log(`Workspace sync skipped: ${error.message}`); }
         syncApplicationDomain(this, app, record);
         if (!this.store.list('domainAddress').some(address => address.destination?.appId === app.id)) syncDefaultAddress(this, this.store.get('application', app.id) || app);
         await this.driver.retirePrevious?.({ ...context, release });
@@ -275,7 +329,7 @@ export class ControlPlane {
     if (collection === 'file-archives') return fileArchives(this, actor, method, id, input, context);
     if (collection === 'mfa') return mfaRequest(this, actor, method, id, input);
     if (collection === 'session') {
-      if (method === 'GET') return result({ owner: !!actor.owner, scopes: actor.owner ? SCOPES : actor.scopes, projectIds: actor.projectIds, expiresAt: actor.expiresAt });
+      if (method === 'GET') { const owner = actor.owner ? this.store.get('owner', 'owner') : null; return result({ owner: !!actor.owner, scopes: actor.owner ? SCOPES : actor.scopes, projectIds: actor.projectIds, expiresAt: actor.expiresAt, ...(owner ? { email: owner.email || null, username: owner.username || null } : {}) }); }
       if (method === 'DELETE') { this.store.put('credential', { ...actor, revokedAt: now() }); return result({ signedOut: true }); }
     }
     if (collection === 'projects') {
@@ -573,6 +627,15 @@ export class ControlPlane {
     if (action === 'credentials') {
       ensure(!actor.media, 'Use a project management credential to manage backend storage access.', 403);
       if (method === 'GET') return result(this.store.list('mediaCredential').filter(item => item.bucketId === bucket.id).map(({ hash, ...safe }) => safe));
+      if (method === 'POST') {
+        const permissions = Array.isArray(input.permissions) ? input.permissions.filter(value => ['read', 'write'].includes(value)) : [];
+        ensure(permissions.length > 0, 'Choose at least one permission for this credential.');
+        const token = newSecret('dv_media');
+        const credential = this.store.create('mediaCredential', { name: label(input.name || 'Stored files credential', 60), projectId: bucket.projectId, bucketId: bucket.id, hash: digest(token), suffix: token.slice(-6), permissions, expiresAt: '2099-01-01T00:00:00.000Z', revokedAt: null });
+        this.store.audit(actor, 'storage.credential.create', credential.id);
+        const { hash, ...safe } = credential;
+        return result({ credential: safe, token }, 201);
+      }
       if (method === 'DELETE') { const credential = this.store.get('mediaCredential', objectId); ensure(credential?.bucketId === bucket.id, 'Storage credential not found.', 404); this.store.put('mediaCredential', { ...credential, revokedAt: now() }); this.store.audit(actor, 'storage.credential.revoke', credential.id); return result({ revoked: true }); }
     }
     if (action === 'grants') {

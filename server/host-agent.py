@@ -24,9 +24,11 @@ SOCKET = pathlib.Path('/run/drevanta-agent/control.sock')
 NGINX = pathlib.Path('/etc/nginx/conf.d')
 ACME = pathlib.Path('/var/lib/drevanta-agent/acme')
 CERTIFICATES = pathlib.Path('/etc/letsencrypt/live')
+CUSTOM_CERTIFICATES = pathlib.Path('/var/lib/drevanta-agent/custom-certs')
 
 def validate_request(data, config):
-    if not isinstance(data, dict) or set(data) not in [{'action', 'applicationId', 'hostname', 'port', 'healthPath'}, {'action', 'applicationId', 'hostname', 'port', 'healthPath', 'redirect'}] or data['action'] != 'proxy.publish':
+    allowed = {'action', 'applicationId', 'hostname', 'port', 'healthPath', 'redirect', 'certificate', 'privateKey', 'chain'}
+    if not isinstance(data, dict) or set(data) - allowed or data['action'] != 'proxy.publish':
         raise ValueError('Unsupported host operation.')
     if not re.fullmatch(r'application_[a-f0-9-]{36}', data['applicationId']):
         raise ValueError('Invalid application ID.')
@@ -46,6 +48,12 @@ def validate_request(data, config):
         url = urllib.parse.urlsplit(redirect['url'])
         if url.scheme not in ['http', 'https'] or not url.hostname or url.username or url.password or url.hostname == hostname:
             raise ValueError('Invalid redirect hostname.')
+    for field in ['certificate', 'privateKey', 'chain']:
+        if field in data:
+            value = data[field]
+            markers = {'certificate': '-----BEGIN CERTIFICATE-----', 'chain': '-----BEGIN CERTIFICATE-----', 'privateKey': '-----BEGIN PRIVATE KEY'}
+            if not isinstance(value, str) or not 16 <= len(value) <= 200_000 or '\x00' in value or markers[field] not in value:
+                raise ValueError('Invalid certificate material.')
     return data
 
 def configuration(data, tls=False):
@@ -53,7 +61,7 @@ def configuration(data, tls=False):
     challenge = f'location ^~ /.well-known/acme-challenge/ {{ root {ACME}; }}'
     if not tls:
         return f'# Drevanta managed ACME challenge\nserver {{ listen 80; server_name {hostname}; {challenge} location / {{ return 503; }} }}\n'
-    certificate = CERTIFICATES / hostname
+    certificate = pathlib.Path(data['certificatePath']) if data.get('certificatePath') else CERTIFICATES / hostname
     redirect = data.get('redirect')
     destination = f'return {redirect["status"]} "{redirect["url"]}";' if redirect else f'''proxy_pass http://127.0.0.1:{port};
         proxy_http_version 1.1;
@@ -143,9 +151,19 @@ def publish(data, config):
             values = line.split('server_name', 1)[1].split(';', 1)[0].split()
             if data['hostname'] in values:
                 raise ValueError('This hostname belongs to an existing Nginx site. Review its configuration before connecting it.')
-    certificate = CERTIFICATES / data['hostname'] / 'fullchain.pem'
+    if data.get('certificate'):
+        custom = CUSTOM_CERTIFICATES / data['hostname']
+        custom.mkdir(parents=True, exist_ok=True)
+        os.chmod(custom, 0o700)
+        atomic(custom / 'fullchain.pem', data['certificate'] + (data['chain'] if data.get('chain') else ''))
+        atomic(custom / 'privkey.pem', data['privateKey'])
+        os.chmod(custom / 'privkey.pem', 0o600)
+        run(['/usr/bin/openssl', 'x509', '-in', str(custom / 'fullchain.pem'), '-noout'], 20)
+        run(['/usr/bin/openssl', 'pkey', '-in', str(custom / 'privkey.pem'), '-noout'], 20)
+        data['certificatePath'] = str(custom)
+    certificate = pathlib.Path(data['certificatePath']) if data.get('certificatePath') else CERTIFICATES / data['hostname'] / 'fullchain.pem'
     try:
-        if not certificate.exists():
+        if not certificate.exists() and not data.get('certificatePath'):
             challenge = path.with_name(path.stem + '-challenge.conf')
             if previous and re.search(r'\bserver_name\s+' + re.escape(data['hostname']) + r'[;\s]', previous):
                 raise ValueError('The previous route has no usable certificate. Repair it before publishing a replacement.')
@@ -157,7 +175,8 @@ def publish(data, config):
             finally:
                 challenge.unlink(missing_ok=True)
                 reload_nginx()
-        run(['/usr/bin/openssl', 'x509', '-in', str(certificate), '-noout', '-checkend', '3600'], 20)
+        if not data.get('certificatePath'):
+            run(['/usr/bin/openssl', 'x509', '-in', str(certificate), '-noout', '-checkend', '3600'], 20)
         atomic(path, configuration(data, tls=True))
         reload_nginx()
         # systemctl reload is asynchronous: the first worker generation can still
@@ -177,7 +196,7 @@ def publish(data, config):
         with response:
             if not 200 <= response.status < 400 or response.headers.get('X-Drevanta-Application') != data['applicationId']:
                 raise RuntimeError('The public HTTPS serving path did not verify this application. Check DNS and the health path.')
-        atomic(metadata / (data['applicationId'] + '-' + suffix + '.json'), json.dumps(data))
+        atomic(metadata / (data['applicationId'] + '-' + suffix + '.json'), json.dumps({key: value for key, value in data.items() if key not in ('certificate', 'privateKey', 'chain')}))
         expiry = run(['/usr/bin/openssl', 'x509', '-in', str(certificate), '-noout', '-enddate'], 20).strip()
         expires = None
         if expiry.startswith('notAfter='):
