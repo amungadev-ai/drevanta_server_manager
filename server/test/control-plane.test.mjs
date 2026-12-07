@@ -195,6 +195,12 @@ test('large backup stdout is streamed completely rather than truncated into a fa
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
+test('a command that ignores SIGTERM is force-killed shortly after the timeout, so one hung exec cannot stall the job queue', async () => {
+  const started = Date.now();
+  await assert.rejects(execute(process.execPath, ['-e', 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000); setTimeout(() => process.exit(0), 60000)'], { timeout: 400 }), error => error.status === 502);
+  assert.ok(Date.now() - started < 8000, 'the SIGKILL grace follows the timeout instead of the 60s child lifetime');
+});
+
 test('AI provider keys remain protected and observe-only runs cannot receive deployment tools', async () => {
   let requestBody;
   const fetchImpl = async (url, options) => {

@@ -18,7 +18,7 @@ export async function execute(command, args, { input, env, signal, timeout = 120
     const process = spawn(command, args, { stdio: ['pipe', 'pipe', 'pipe'], env: { ...globalThis.process.env, ...env }, signal });
     const file = stdoutFile ? createWriteStream(stdoutFile, { flags: 'wx', mode: 0o600 }) : null;
     if (file) { file.on('error', () => process.kill('SIGTERM')); process.stdout.pipe(file); }
-    const timer = setTimeout(() => process.kill('SIGTERM'), timeout);
+    const timer = setTimeout(() => { process.kill('SIGTERM'); setTimeout(() => { if (!settled) process.kill('SIGKILL'); }, 5000); }, timeout);
     const consume = bytes => { const value = bytes.toString('utf8'); text = (text + value).slice(-2 * 1024 * 1024); pendingLine += value; const lines = pendingLine.split(/\r?\n/); pendingLine = lines.pop(); for (const line of lines) log(line); if (pendingLine.length > 1000000) { process.kill('SIGTERM'); } };
     if (!file) process.stdout.on('data', consume); process.stderr.on('data', consume);
     process.on('error', error => { if (!settled) { settled = true; clearTimeout(timer); reject(error); } });
@@ -209,9 +209,11 @@ export class HostDriver {
   async service(engine, context) {
     this.requireHost(); ensure(!this.options.volumeNamespace || /^[a-f0-9]{16}$/.test(this.options.volumeNamespace), 'Invalid database volume namespace.'); await this.network(context);
     const volume = `drevanta-${this.options.volumeNamespace ? this.options.volumeNamespace + '-' : ''}${engine}-data`;
+    const walVolume = `drevanta-${this.options.volumeNamespace ? this.options.volumeNamespace + '-' : ''}postgres-wal`;
     const name = `drevanta-${engine}`, secretDirectory = join(context.store.directory, 'database-secrets', engine);
     await mkdir(secretDirectory, { recursive: true, mode: 0o700 });
     const saved = context.store.get('engine', engine);
+    if (engine === 'postgres') await this.prepareWalArchive(walVolume, saved, context);
     let rootRef = saved?.passwordRef;
     if (!rootRef) rootRef = context.store.secret(randomBytes(32).toString('base64url'));
     const rootPassword = context.store.reveal(rootRef);
@@ -223,7 +225,6 @@ export class HostDriver {
       const image = context.databaseImage || (engine === 'mysql' ? this.options.mysqlImage || 'mysql:8.4' : this.options.postgresImage || 'postgres:17-alpine');
       const environment = engine === 'mysql' ? ['--env', 'MYSQL_ROOT_PASSWORD_FILE=/run/drevanta/root-password'] : ['--env', 'POSTGRES_PASSWORD_FILE=/run/drevanta/root-password'];
       // PostgreSQL keeps continuous WAL archiving in a dedicated volume so point-in-time recovery can replay up to any recent moment.
-      const walVolume = `drevanta-${this.options.volumeNamespace ? this.options.volumeNamespace + '-' : ''}postgres-wal`;
       const runArgs = ['run', '--detach', '--name', name, '--label', `drevanta.database=${engine}`, '--network', 'drevanta-private', ...(saved?.remote?.mode === 'ssh' ? ['--publish', '127.0.0.1::' + (engine === 'mysql' ? 3306 : 5432)] : []), '--restart', 'unless-stopped', '--mount', `type=bind,src=${secretDirectory},dst=/run/drevanta,readonly`, '--mount', `type=volume,src=${volume},dst=${engine === 'mysql' ? '/var/lib/mysql' : '/var/lib/postgresql/data'}`, ...(engine === 'postgres' ? ['--mount', `type=volume,src=${walVolume},dst=/drevanta-wal`] : []), ...environment, image, ...(engine === 'mysql' ? ['--performance-schema=OFF', '--mysqlx=OFF'] : engine === 'postgres' ? ['-c', 'wal_level=replica', '-c', 'archive_mode=on', '-c', 'archive_command=test ! -f /drevanta-wal/%f && cp %p /drevanta-wal/%f', '-c', 'archive_timeout=60s'] : [])];
       try { await this.docker(runArgs, context, { timeout: 5 * 60_000 }); }
       catch (error) {
@@ -242,7 +243,18 @@ export class HostDriver {
         else await this.docker(['exec', name, 'mysqladmin', '--defaults-extra-file=/run/drevanta/root.cnf', '--host=127.0.0.1', '--protocol=TCP', 'ping'], context, { log: () => {} });
         await this.admin(engine, 'SELECT 1;', context, false); ready = true; break; } catch { await wait(context.signal); }
     }
-    ensure(ready, 'The database service did not become ready.', 502); return name;
+    ensure(ready, 'The database service did not become ready.', 502);
+    if (engine === 'postgres') context.store.put('engine', { ...context.store.get('engine', engine), id: engine, walReady: true });
+    return name;
+  }
+  async prepareWalArchive(volume, saved, context) {
+    // The WAL archive volume starts root-owned; the postgres user (uid 70 in the alpine image)
+    // must be able to write archived segments or archiving stalls and point-in-time recovery
+    // waits forever. One prepared marker per engine keeps the helper off the hot path.
+    if (saved?.walReady) return;
+    const image = this.options.postgresImage || 'postgres:17-alpine';
+    await this.docker(['run', '--rm', '--entrypoint', 'sh', '--mount', `type=volume,src=${volume},dst=/drevanta-wal`, image, '-c', 'chown -R 70:70 /drevanta-wal'], context, { timeout: 180_000 });
+    context.log('The WAL archive volume was prepared for continuous archiving.');
   }
   async admin(engine, sql, context, logOutput = true) {
     const args = engine === 'mysql' ? ['exec', '-i', 'drevanta-mysql', 'mysql', '--defaults-extra-file=/run/drevanta/root.cnf', '--batch', '--skip-column-names'] : ['exec', '-i', '--user', 'postgres', 'drevanta-postgres', 'psql', '--no-psqlrc', '--username=postgres', '--set=ON_ERROR_STOP=1', '--tuples-only'];

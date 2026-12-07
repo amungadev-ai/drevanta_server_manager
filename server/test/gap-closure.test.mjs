@@ -274,17 +274,21 @@ test('the managed PostgreSQL engine archives WAL from creation', async () => {
       options: { volumeNamespace: 'abc123def4567890' },
       requireHost: () => {},
       network: async () => {},
+      prepareWalArchive: HostDriver.prototype.prepareWalArchive,
       admin: async () => '',
       docker: async args => { created.push(args); if (args[0] === 'inspect') { const error = new Error('No such container'); error.code = 'host_operation_failed'; throw error; } return ''; },
     };
     await HostDriver.prototype.service.call(host, 'postgres', { store: f.plane.store, signal: undefined, log: () => {} });
-    const runArgs = created.find(args => args[0] === 'run');
+    const runArgs = created.find(args => args[0] === 'run' && args.includes('--detach'));
     assert.ok(runArgs, 'the engine container is created');
     assert.ok(runArgs.some(arg => String(arg).includes('postgres-wal')), 'a dedicated WAL archive volume is mounted');
     assert.ok(runArgs.includes('archive_mode=on'), 'WAL archiving is enabled from creation');
     assert.ok(runArgs.includes('wal_level=replica'), 'the WAL level keeps recovery information');
     assert.ok(runArgs.includes('archive_command=test ! -f /drevanta-wal/%f && cp %p /drevanta-wal/%f'), 'archived segments are kept once');
     assert.ok(runArgs.includes('archive_timeout=60s'), 'low-traffic engines still archive every minute');
+    const prepare = created.find(args => args[0] === 'run' && args.some(arg => String(arg).includes('chown -R 70:70 /drevanta-wal')));
+    assert.ok(prepare, 'the WAL archive volume is made writable for the postgres user before first use');
+    assert.equal(f.plane.store.get('engine', 'postgres').walReady, true, 'the prepared volume is remembered so the helper stays off the hot path');
   } finally { await f.close(); }
 });
 
