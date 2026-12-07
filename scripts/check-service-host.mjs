@@ -123,7 +123,7 @@ try {
   for (const release of plane.store.list('release')) { try { await execute('docker', ['rm', '--force', release.container], { log() {} }); } catch {} try { await execute('docker', ['image', 'rm', release.image], { log() {} }); } catch {} }
   plane.close();
   for (const name of names) try { await execute('docker', ['rm', '--force', name], { log() {} }); } catch {}
-  const volumeNames = ['mysql-data', 'postgres-data', 'pgadmin-data'].map(value => 'drevanta-' + namespace + '-' + value);
+  const volumeNames = ['mysql-data', 'postgres-data', 'postgres-wal', 'pgadmin-data'].map(value => 'drevanta-' + namespace + '-' + value);
   for (const name of volumeNames) try { await execute('docker', ['volume', 'rm', name], { log() {} }); } catch {}
   await rm(directory, { recursive: true, force: true });
 }
