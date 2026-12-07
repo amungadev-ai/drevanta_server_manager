@@ -1,3 +1,9 @@
+# Drevanta 0.8.6 — DNS publishing fix for the hardened listener
+
+The CoreDNS container drops every Linux capability except `NET_BIND_SERVICE`, which also drops `CAP_DAC_OVERRIDE`: uid 0 inside the container could not traverse the service user's 0700 control directories, and every publish crashed the listener on `/zones/Corefile: permission denied`. The DNS publishing directory (itself gated by the 0700 control-plane parent) and its zone files, DNSSEC keys and private key material are now written group/world-readable, and the container reads them as intended. No other behavior changes.
+
+Verified with the full suite and a live end-to-end publish: SOA, DNSSEC (RRSIG in answers), AXFR from a permitted secondary address, and external reachability on UDP/TCP 53.
+
 # Drevanta 0.8.5 — preview environments, point-in-time recovery and DNS to the finish line
 
 Applications can now run preview environments: a source snapshot is built through the same hardened pipeline as a release and published as a loopback-only container, streamed through the authenticated console route `/previews/<id>/` (browser session or scoped token, same-project scope only). Previews never touch the running release or any public hostname; each lives for two hours, is capped at three per application, and its source can be promoted to a full deployment with one call. The build pipeline gained real caching: generated Node Dockerfiles mount a per-application npm cache volume (`--mount=type=cache`), builds keep inline cache metadata, and preview rebuilds of an unchanged source revision reuse the built image outright, so second previews start in seconds.

@@ -1,4 +1,4 @@
-import { mkdir, writeFile, readFile, rename, rm } from 'node:fs/promises';
+import { mkdir, writeFile, readFile, rename, rm, chmod } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Resolver } from 'node:dns/promises';
 import { isIP } from 'node:net';
@@ -66,6 +66,7 @@ export async function publishDNS(context) {
   if (!zones.length) { if (exists) await this.docker(['stop', container], context); store.put('setting', { ...infrastructure, id: 'dns', state: 'configured', servedZones: 0 }); return { servedZones: 0, serviceStarted: false }; }
   ensure(infrastructure?.nameservers?.length >= 2 && isIP(infrastructure.ipv4) === 4, 'Configure the authoritative nameservers and their VPS address in the Nameservers tab first.', 409);
   const directory = join(store.directory, 'dns'); await mkdir(directory, { recursive: true, mode: 0o755 });
+  await chmod(directory, 0o755).catch(() => {});
   const serial = Math.max(Math.floor(Date.now() / 1000), (infrastructure.serial || 0) + 1), staged = [], previous = new Map();
   const axfr = (infrastructure.allowAxfrTo || []).filter(address => /^(?:\d{1,3}\.){3}\d{1,3}(?:\/\d{1,2})?$/.test(address)).slice(0, 8);
   const keysDirectory = join(directory, 'keys');
@@ -76,12 +77,19 @@ export async function publishDNS(context) {
     let block = `${zone.name}:53 {\n errors\n file /zones/${file} ${zone.name} {\n  reload 1s\n }\n reload 2s 1s\n`;
     if (axfr.length) block += ` transfer {\n  to ${axfr.join(' ')}\n }\n`;
     if (infrastructure.dnssec === true) {
-      const zoneKeys = join(keysDirectory, zone.id); await mkdir(zoneKeys, { recursive: true, mode: 0o700 });
+      // The hardened CoreDNS container drops CAP_DAC_OVERRIDE, so the service
+      // user's files must be group/world readable inside this directory; the
+      // parent control-plane directory (0700) is what actually gates access.
+      const zoneKeys = join(keysDirectory, zone.id); await mkdir(zoneKeys, { recursive: true, mode: 0o755 });
+      await chmod(zoneKeys, 0o755).catch(() => {});
       let key;
       try { const existing = await readFile(join(zoneKeys, 'key.txt'), 'utf8'); const parsed = JSON.parse(existing); ensure(parsed.keyLine && parsed.keyFile && parsed.identifier, 'The stored DNSSEC key is incomplete.'); key = parsed; }
-      catch (error) { if (error.code !== 'ENOENT') throw error; key = dnssecKey(zone.name); await writeFile(join(zoneKeys, 'key.txt'), JSON.stringify(key), { mode: 0o600 }); }
+      catch (error) { if (error.code !== 'ENOENT') throw error; key = dnssecKey(zone.name); await writeFile(join(zoneKeys, 'key.txt'), JSON.stringify(key), { mode: 0o644 }); }
+      await chmod(join(zoneKeys, 'key.txt'), 0o644).catch(() => {});
       await atomic(join(zoneKeys, key.keyFile + '.key'), key.keyLine + '\n');
       await atomic(join(zoneKeys, key.keyFile + '.private'), key.privateFile);
+      await chmod(join(zoneKeys, key.keyFile + '.key'), 0o644).catch(() => {});
+      await chmod(join(zoneKeys, key.keyFile + '.private'), 0o644).catch(() => {});
       block += ` dnssec {\n  key file /zones/keys/${zone.id}/${key.keyFile}\n }\n`;
     }
     corefile += block + '}\n';
