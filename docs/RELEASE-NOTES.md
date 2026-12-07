@@ -1,3 +1,9 @@
+# Drevanta 0.8.7 — DNS zone files survive the service umask
+
+The service umask (0077) silently turned every explicit 0644 write in the DNS publishing directory into 0600, and the coredns/coredns image runs as uid 65532 — so the listener still could not read its own Corefile after the 0.8.6 directory fix. Every published zone file, Corefile and DNSSEC key now gets an explicit chmod after writing (chmod is not umask-filtered). Directory modes were already correct.
+
+Verified with a live end-to-end publish: SOA, DNSSEC RRSIG/DNSKEY answers, AXFR from a permitted address, and external UDP/TCP reachability.
+
 # Drevanta 0.8.6 — DNS publishing fix for the hardened listener
 
 The CoreDNS container drops every Linux capability except `NET_BIND_SERVICE`, which also drops `CAP_DAC_OVERRIDE`: uid 0 inside the container could not traverse the service user's 0700 control directories, and every publish crashed the listener on `/zones/Corefile: permission denied`. The DNS publishing directory (itself gated by the 0700 control-plane parent) and its zone files, DNSSEC keys and private key material are now written group/world-readable, and the container reads them as intended. No other behavior changes.

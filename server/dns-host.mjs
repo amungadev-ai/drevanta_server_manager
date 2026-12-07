@@ -56,7 +56,7 @@ export function zoneFile(zone, records, infrastructure, serial) {
   }
   return output;
 }
-async function atomic(path, content) { const temporary = path + '.next'; await writeFile(temporary, content, { mode: 0o644 }); await rename(temporary, path); }
+async function atomic(path, content) { const temporary = path + '.next'; await writeFile(temporary, content, { mode: 0o644 }); await rename(temporary, path); await chmod(path, 0o644).catch(() => {}); }
 export async function publishDNS(context) {
   this.requireHost(); const { store } = context, zones = store.list('domainZone').filter(zone => zone.dnsMode === 'managed'), infrastructure = store.get('setting', 'dns');
   const container = 'drevanta-dns', address = this.options.dnsListenAddress || this.options.serverIP, port = this.options.dnsPort || 53;
