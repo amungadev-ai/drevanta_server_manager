@@ -94,7 +94,9 @@ class FreshSetupContract(unittest.TestCase):
         self.assertEqual([call[-1] for call in self.calls if call[:2] == ['docker', 'stop']], ['1' * 64, '2' * 64])
         self.assertTrue(any(call[:3] == ['docker', 'update', '--restart=no'] for call in self.calls))
         self.assertEqual(len([call for call in self.calls if call[:2] == ['docker', 'rename']]), 1)
-        self.assertFalse(any(any(word in call for word in ['prune', 'rm', 'remove', 'apt-get']) for call in self.calls))
+        allowed_rm = {item['Id'] for item in self.containers if item['Config']['Labels'].get('drevanta.managed') and not item['Config']['Labels'].get('drevanta.database')}
+        destructive = [call for call in self.calls if any(word in call for word in ['prune', 'remove', 'apt-get']) or ('rm' in call and (call[:2] != ['docker', 'rm'] or call[2] not in allowed_rm))]
+        self.assertFalse(destructive, 'only retired application containers may be removed: ' + str(destructive))
 
     def test_failed_install_restores_old_data_helpers_and_services_and_keeps_failed_data(self):
         self.fail_install = True

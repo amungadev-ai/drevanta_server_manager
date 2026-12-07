@@ -13,6 +13,10 @@ import sys
 import time
 import urllib.request
 from install import atomic, BACKUP_SERVICE, BACKUP_TIMER
+# The migration window this release accepts: every version that may update
+# directly to UPGRADE_TO. Each release reviews and re-declares both lines.
+UPGRADE_FROM=['0.3.0','0.3.1','0.4.0','0.5.0','0.6.0','0.7.0','0.7.1','0.7.2','0.7.3','0.8.0','0.8.1','0.8.2','0.8.3','0.8.4','0.8.5','0.8.6','0.8.7','0.8.8','0.8.9','0.9.0']
+UPGRADE_TO='0.9.1'
 
 class Updater:
     def __init__(self,package,digest,root='/',command=None,probe=None):
@@ -59,7 +63,7 @@ class Updater:
         if installation.get('format')!=1 or installation.get('phase')!='installed':raise RuntimeError('Resume the unfinished installer before using update.')
         if not previous.is_relative_to(self.path('/opt/drevanta/releases')):raise RuntimeError('The selected release is outside the managed release directory.')
         if old_version==self.meta['version']:print('Drevanta '+old_version+' is already installed.');return
-        if old_version not in ['0.3.0','0.3.1','0.4.0','0.5.0','0.6.0','0.7.0','0.7.1','0.7.2','0.7.3','0.8.0','0.8.1','0.8.2','0.8.3','0.8.4','0.8.5','0.8.6','0.8.7','0.8.8','0.8.9']or self.meta['version']!='0.9.0':raise RuntimeError('This release supports updates from 0.3.0 through 0.8.9 to 0.9.0. Other migrations need a reviewed updater.')
+        if old_version not in UPGRADE_FROM or self.meta['version']!=UPGRADE_TO:raise RuntimeError('This release supports updates from 0.3.0 through '+UPGRADE_FROM[-1]+' to '+UPGRADE_TO+'. Other migrations need a reviewed updater.')
         self.check_idle();target=self.path('/opt/drevanta/releases')/(self.meta['version']+'-linux-x64')
         if target.exists():
             if(target/'release.json').read_bytes()!=(self.package/'release.json').read_bytes():raise RuntimeError('A different package already uses this version.')
