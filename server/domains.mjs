@@ -82,7 +82,7 @@ async function domainOperationsInternal(plane, actor, method, parts, input, cont
   if (collection === 'dns-settings') {
     if (method === 'GET') return result(state.dnsInfrastructure);
     if (method === 'PUT') {
-      const reserved = /\.(example|invalid|localhost|test|local)$/i;
+      const reserved = /\.(example|invalid|localhost|local)$/i;
       for (const value of [input.ns1, input.ns2]) ensure(typeof value === 'string' && /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/i.test(value.trim()) && !reserved.test(value.trim()), 'Use real, registrable nameserver hostnames — reserved TLDs such as .example cannot be delegated.', 422);
       ensure(isIP(input.ipv4) === 4 && input.ipv4 === plane.options.serverIP, 'Use this VPS’s public IPv4 address for the local nameserver.');
       if (input.ipv6) ensure(isIP(input.ipv6) === 6 && input.ipv6 === plane.options.serverIPv6, 'Configure this VPS’s IPv6 address before using it for DNS.');

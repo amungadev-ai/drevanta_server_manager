@@ -2,7 +2,7 @@
   "documentTitle": "Drevanta — Infrastructure, clearly managed",
   "iconHref": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23163e35'/%3E%3Cpath d='M17 40V23l15-8 15 8v17l-15 9-15-9Zm0-17 15 9 15-9M32 32v17' fill='none' stroke='%23c9f493' stroke-width='4' stroke-linejoin='round'/%3E%3C/svg%3E",
   "source": "public/reference/prototype-v1.7.html",
-  "sourceSha256": "a8c8f0385ca12f3b5b95219123796a733d13a9a62982ec2a31a73db96948bc17",
+  "sourceSha256": "c4620a22236bac297d371530435b6468d400955f78f4b5bc8790de96e36f5727",
   "scripts": [
     {
       "path": "/unified-v1.7/first-run-bridge.js",
@@ -36,8 +36,8 @@
     },
     {
       "path": "/unified-v1.7/domain-model.js",
-      "sha256": "e0391d527bc633220df282475171bd80d0bff779e09e04010603fa651692d8da",
-      "bytes": 26756,
+      "sha256": "ee9c6a9298ad57295f22c42d7ec8991c2beffd6a52c9c3dc5b66de167769dc57",
+      "bytes": 26746,
       "sourceStartLine": 770
     },
     {

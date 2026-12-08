@@ -776,7 +776,7 @@ window.DrevantaSampleZip = "UEsDBBQAAAAAAKmle10lXAqyuwAAALsAAAAeAAAAZGVtby1ub2Rl
   function saveNameserverInfrastructure(state,values){
     const first=hostname(values.ns1),second=hostname(values.ns2);
     if(first===second)fail('Use two different nameserver hostnames.');
-    if(/\.(example|invalid|localhost|test|local)$/i.test(first)||/\.(example|invalid|localhost|test|local)$/i.test(second))fail('Use real, registrable nameserver hostnames. Reserved TLDs such as .example cannot be delegated by registries.');
+    if(/\.(example|invalid|localhost|local)$/i.test(first)||/\.(example|invalid|localhost|local)$/i.test(second))fail('Use real, registrable nameserver hostnames. Reserved TLDs such as .example cannot be delegated by registries.');
     const ipv4=String(values.ipv4||'').trim(),ipv6=String(values.ipv6||'').trim();
     const valid4=value=>!value||/^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)$/.test(value);
     const valid6=value=>!value||/^[0-9a-f:]+$/i.test(value)&&value.includes(':');
