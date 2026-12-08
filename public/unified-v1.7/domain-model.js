@@ -7,6 +7,7 @@
   function saveNameserverInfrastructure(state,values){
     const first=hostname(values.ns1),second=hostname(values.ns2);
     if(first===second)fail('Use two different nameserver hostnames.');
+    if(/\.(example|invalid|localhost|test|local)$/i.test(first)||/\.(example|invalid|localhost|test|local)$/i.test(second))fail('Use real, registrable nameserver hostnames. Reserved TLDs such as .example cannot be delegated by registries.');
     const ipv4=String(values.ipv4||'').trim(),ipv6=String(values.ipv6||'').trim();
     const valid4=value=>!value||/^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)$/.test(value);
     const valid6=value=>!value||/^[0-9a-f:]+$/i.test(value)&&value.includes(':');
@@ -76,16 +77,17 @@
   function destination(state,values={kind:'none'}){
     const kind=values.kind||'none';if(kind==='application'){const app=state.apps.find(item=>item.id===values.appId);if(!app)fail('Choose an existing application.');return {kind,appId:app.id};}
     if(kind==='storage'||kind==='none')return {kind};
+    if(kind==='dns')return {kind};
     if(kind==='redirect'){let url;try{url=new URL(values.url);}catch{fail('Enter a full redirect URL, such as https://example.com.');}if(!['http:','https:'].includes(url.protocol)||url.username||url.password)fail('Use an HTTP or HTTPS redirect URL.');return {kind,url:url.href,status:Number(values.status)===302?302:301};}
-    fail('Choose an application, stored files, redirect or configure later.');
+    fail('Choose an application, stored files, redirect, DNS-only or configure later.');
   }
-  function destinationLabel(state,route){return route.destination?.kind==='application'?state.apps.find(app=>app.id===route.destination.appId)?.name||'Application unavailable':route.destination?.kind==='storage'?'Stored files':route.destination?.kind==='redirect'?route.destination.url:'Choose a destination';}
+  function destinationLabel(state,route){return route.destination?.kind==='application'?state.apps.find(app=>app.id===route.destination.appId)?.name||'Application unavailable':route.destination?.kind==='storage'?'Stored files':route.destination?.kind==='redirect'?route.destination.url:route.destination?.kind==='dns'?'DNS records only':'Choose a destination';}
   function sslActive(route){const cert=route.certificate;return cert?.state==='active'&&(!cert.expiresAt||new Date(cert.expiresAt).getTime()>Date.now());}
   function sync(state){
     for(const route of state.domains){
       const zone=bestZone(state,route.name);route.zoneId=zone?.id||null;route.forceHTTPS??=true;
       if(!route.destination){const app=state.apps.find(item=>item.name===route.app);route.destination=app?{kind:'application',appId:app.id}:route.app==='Stored files'?{kind:'storage'}:{kind:'none'};}
-      route.app=route.destination.kind==='application'?state.apps.find(app=>app.id===route.destination.appId)?.name||'':route.destination.kind==='storage'?'Stored files':route.destination.kind==='redirect'?'Redirect':'';
+      route.app=route.destination.kind==='application'?state.apps.find(app=>app.id===route.destination.appId)?.name||'':route.destination.kind==='storage'?'Stored files':route.destination.kind==='redirect'?'Redirect':route.destination.kind==='dns'?'DNS only':'';
       route.certificate ||= {state:route.ssl?'active':'pending',expiresAt:route.ssl?new Date(Date.now()+60*86400000).toISOString():null};route.ssl=sslActive(route);
     }
   }
@@ -120,6 +122,10 @@
     const zone=zoneFor(state,route.zoneId);if(!zone)return {label:'Needs setup',tone:'amber',dnsReady:false,hint:'Add the parent domain to manage this address.'};
     const delegated=zone.dnsMode==='managed'?zone.delegationConfirmed:zone.externalMatches;
     if(!delegated)return {label:'Needs DNS',tone:'amber',dnsReady:false,hint:zone.dnsMode==='managed'?'Set the domain’s nameservers at your registrar.':'Add the suggested records at your existing DNS host.'};
+    if(route.destination.kind==='dns'){
+      const served=zone.dnsMode==='managed'?state.dns.some(record=>record.zoneId===zone.id&&record.name===relative(zone,route.name)&&['A','AAAA','CNAME'].includes(record.type)):zone.externalMatches;
+      return served?{label:'DNS only',tone:'green',dnsReady:true,hint:'DNS records are served for this address; no application is connected.'}:{label:'Needs DNS',tone:'amber',dnsReady:false,hint:zone.dnsMode==='managed'?'Add a DNS record for this address.':'Add the record for this address at your DNS host.'};
+    }
     const ready=zone.dnsMode==='external'?zone.externalMatches:addressReady(state,zone,relative(zone,route.name));
     if(!ready)return {label:'Needs DNS',tone:'amber',dnsReady:false,hint:'The address record does not point to the example VPS. Review A, AAAA or CNAME records.'};
     if(route.destination.kind==='none')return {label:'Choose destination',tone:'gray',dnsReady:true,hint:'Choose the application, stored files or redirect this address should open.'};
@@ -128,11 +134,11 @@
   }
   function zoneStatus(state,zone){
     if(!(zone.dnsMode==='managed'?zone.delegationConfirmed:zone.externalMatches))return {label:'Needs DNS',tone:'amber'};
-    const routes=state.domains.filter(route=>route.zoneId===zone.id&&!route.automatic);const problem=routes.map(route=>routeStatus(state,route)).find(status=>status.label!=='Connected');return problem||{label:'Connected',tone:'green'};
+    const routes=state.domains.filter(route=>route.zoneId===zone.id&&!route.automatic);const problem=routes.map(route=>routeStatus(state,route)).find(status=>status.label!=='Connected'&&status.label!=='DNS only');return problem||{label:'Connected',tone:'green'};
   }
   function simulateCheck(state,zoneId){const zone=zoneFor(state,zoneId);if(!zone)fail('Domain not found.');if(zone.dnsMode==='managed')zone.delegationConfirmed=true;else zone.externalMatches=true;zone.checkedAt=now();
-    for(const route of state.domains.filter(item=>item.zoneId===zone.id)){if(routeStatus(state,route).dnsReady&&route.destination.kind!=='none'&&!sslActive(route)&&route.certificate.source!=='custom'&&route.certificate.autoRenew!==false){route.certificate={state:'active',source:'automatic',issuer:"Let's Encrypt (demo)",autoRenew:true,issuedAt:now(),expiresAt:new Date(Date.now()+90*86400000).toISOString()};route.ssl=true;}}
-    const routes=state.domains.filter(route=>route.zoneId===zone.id&&!route.automatic);return {connected:routes.filter(route=>routeStatus(state,route).label==='Connected').length,attention:routes.filter(route=>routeStatus(state,route).label!=='Connected').length};
+    for(const route of state.domains.filter(item=>item.zoneId===zone.id)){if(routeStatus(state,route).dnsReady&&!['none','dns'].includes(route.destination.kind)&&!sslActive(route)&&route.certificate.source!=='custom'&&route.certificate.autoRenew!==false){route.certificate={state:'active',source:'automatic',issuer:"Let's Encrypt (demo)",autoRenew:true,issuedAt:now(),expiresAt:new Date(Date.now()+90*86400000).toISOString()};route.ssl=true;}}
+    const routes=state.domains.filter(route=>route.zoneId===zone.id&&!route.automatic);return {connected:routes.filter(route=>routeStatus(state,route).label==='Connected').length,dnsOnly:routes.filter(route=>routeStatus(state,route).label==='DNS only').length,attention:routes.filter(route=>{const label=routeStatus(state,route).label;return label!=='Connected'&&label!=='DNS only';}).length};
   }
   function setDnsMode(state,zoneId,mode){const zone=zoneFor(state,zoneId);if(!zone||!['managed','external'].includes(mode))fail('Choose a valid DNS hosting mode.');if(zone.dnsMode!==mode){zone.dnsMode=mode;zone.delegationConfirmed=false;zone.externalMatches=false;zone.checkedAt=null;if(mode==='managed'){state.dns=state.dns.filter(record=>!(record.zoneId===zone.id&&record.type==='NS'&&record.name==='@'&&record.origin==='system'));for(const ns of nameserversFor(state))state.dns.push({id:id('dns'),zoneId:zone.id,type:'NS',name:'@',value:ns,ttl:3600,origin:'system'});}}return zone;}
   function repairAddress(state,routeId){const route=routeFor(state,routeId),zone=zoneFor(state,route?.zoneId);if(!route||!zone||zone.dnsMode!=='managed')fail('Manage DNS on Drevanta to update this record.');const name=relative(zone,route.name);state.dns=state.dns.filter(record=>!(record.zoneId===zone.id&&record.name===name&&['A','AAAA','CNAME'].includes(record.type)));defaultAddress(state,route);return route;}
@@ -140,7 +146,7 @@
   function removeZone(state,zoneId){const zone=zoneFor(state,zoneId);if(!zone)fail('Domain not found.');for(const route of [...state.domains.filter(item=>item.zoneId===zoneId&&!item.automatic)])removeRoute(state,route.id);state.domainZones=state.domainZones.filter(item=>item.id!==zoneId);state.dns=state.dns.filter(record=>record.zoneId!==zoneId);sync(state);return zone;}
   function sslConfig(state,zoneId){
     const zone=zoneFor(state,zoneId);if(!zone)fail('Domain not found.');const routes=state.domains.filter(route=>route.zoneId===zoneId&&!route.automatic),stored=zone.sslConfig||{};
-    const defaults=routes.filter(route=>route.destination.kind!=='none').map(route=>route.id);if(!defaults.length&&routes[0])defaults.push(routes[0].id);
+    const defaults=routes.filter(route=>!['none','dns'].includes(route.destination.kind)).map(route=>route.id);if(!defaults.length){const fallback=routes.find(route=>route.destination.kind!=='dns');if(fallback)defaults.push(fallback.id);}
     return {selectedIds:(stored.selectedIds||defaults).filter(routeId=>routes.some(route=>route.id===routeId)),autoRenew:stored.autoRenew!==false,forceHTTPS:stored.forceHTTPS??routes.every(route=>route.forceHTTPS)};
   }
   function sslTargets(state,zoneId,selectedIds){
@@ -154,7 +160,7 @@
   }
   function requestSSL(state,zoneId,values){
     const targets=sslTargets(state,zoneId,values.selectedIds),zone=zoneFor(state,zoneId);const autoRenew=!!values.autoRenew,forceHTTPS=!!values.forceHTTPS;
-    const problems=targets.flatMap(route=>{const status=routeStatus(state,route);return !status.dnsReady?[{name:route.name,reason:'Connect DNS before requesting SSL.'}]:route.destination.kind==='none'?[{name:route.name,reason:'Connect an application or destination first.'}]:[];});
+    const problems=targets.flatMap(route=>{const status=routeStatus(state,route);return !status.dnsReady?[{name:route.name,reason:'Connect DNS before requesting SSL.'}]:route.destination.kind==='none'?[{name:route.name,reason:'Connect an application or destination first.'}]:route.destination.kind==='dns'?[{name:route.name,reason:'DNS-only addresses serve records only and cannot hold a certificate.'}]:[];});
     zone.sslConfig={selectedIds:targets.map(route=>route.id),autoRenew,forceHTTPS};
     if(problems.length){const event=sslEvent(state,zoneId,'Automatic SSL','blocked',targets,problems);sync(state);return {ok:false,event};}
     const certificate=installDemoSSL(targets,'automatic',autoRenew,forceHTTPS),event=sslEvent(state,zoneId,'Automatic SSL','success',targets,[{message:'Example certificate installed. No certificate authority was contacted.'}]);return {ok:true,event,certificate};

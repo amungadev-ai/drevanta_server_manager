@@ -19,11 +19,14 @@ export function builtinZoneName(serverIP) { return String(serverIP || '').trim()
 export function domainState(plane) {
   return { apps: plane.store.list('application'), domainZones: plane.store.list('domainZone'), domains: plane.store.list('domainAddress'), dns: plane.store.list('dnsRecord'), dnsInfrastructure: plane.store.get('setting', 'dns') || { nameservers: [], ipv4: plane.options.serverIP || '', ipv6: '' } };
 }
+/* Zone fields computed by server jobs (domain.check, dns.publish); a state
+ * round-tripped through the browser kernel must not wipe them. */
+const SERVER_ZONE_FIELDS = ['delegationConfirmed', 'externalMatches', 'checkedAt', 'appliedSerial', 'dnsAppliedAt', 'liveStatus'];
 export function save(plane, state) {
-  plane.store.transaction(() => { for (const [kind, values] of [['domainZone', state.domainZones], ['domainAddress', state.domains], ['dnsRecord', state.dns]]) { const present = new Set(values.map(item => item.id)); for (const item of plane.store.list(kind)) if (!present.has(item.id)) plane.store.remove(kind, item.id); for (const item of values) plane.store.put(kind, item); } });
+  plane.store.transaction(() => { for (const [kind, values] of [['domainZone', state.domainZones], ['domainAddress', state.domains], ['dnsRecord', state.dns]]) { const present = new Set(values.map(item => item.id)); for (const item of plane.store.list(kind)) if (!present.has(item.id)) plane.store.remove(kind, item.id); for (const item of values) { let merged = item; if (kind === 'domainZone') { const current = plane.store.get(kind, item.id); if (current) for (const field of SERVER_ZONE_FIELDS) if (merged[field] === undefined) merged = { ...merged, [field]: current[field] }; } plane.store.put(kind, merged); } } });
 }
 function destination(plane, value) {
-  const kind = value?.kind || 'none'; ensure(['application', 'redirect', 'none'].includes(kind), 'Private stored files retain their scoped storage API. A public storage-hostname adapter is not enabled.', 409, 'destination_unavailable');
+  const kind = value?.kind || 'none'; ensure(['application', 'redirect', 'none', 'dns'].includes(kind), 'Private stored files retain their scoped storage API. A public storage-hostname adapter is not enabled.', 409, 'destination_unavailable');
   if (kind === 'application') ensure(plane.store.get('application', value.appId), 'Choose an existing application.');
   return value || { kind: 'none' };
 }
@@ -38,7 +41,7 @@ export async function installCustomCertificate(plane, state, zoneId, input, enqu
   let parsed; try { parsed = new X509Certificate(pems[0]); } catch { throw new Problem(409, 'The certificate could not be parsed. Check the PEM content.'); }
   let key; try { key = createPrivateKey(privateKey); } catch { throw new Problem(409, 'The private key could not be parsed. Check the PEM content.'); }
   ensure(parsed.checkKey(key), 'The private key does not match this certificate.');
-  const addresses = state.domains.filter(address => address.zoneId === zoneId && address.destination.kind !== 'none' && (!Array.isArray(input.addressIds) || input.addressIds.includes(address.id)));
+  const addresses = state.domains.filter(address => address.zoneId === zoneId && ['application', 'redirect'].includes(address.destination.kind) && (!Array.isArray(input.addressIds) || input.addressIds.includes(address.id)));
   ensure(addresses.length > 0, 'Choose addresses with destinations in this domain.');
   const covered = host => {
     const lower = String(host || '').toLowerCase();
@@ -79,6 +82,8 @@ async function domainOperationsInternal(plane, actor, method, parts, input, cont
   if (collection === 'dns-settings') {
     if (method === 'GET') return result(state.dnsInfrastructure);
     if (method === 'PUT') {
+      const reserved = /\.(example|invalid|localhost|test|local)$/i;
+      for (const value of [input.ns1, input.ns2]) ensure(typeof value === 'string' && /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/i.test(value.trim()) && !reserved.test(value.trim()), 'Use real, registrable nameserver hostnames — reserved TLDs such as .example cannot be delegated.', 422);
       ensure(isIP(input.ipv4) === 4 && input.ipv4 === plane.options.serverIP, 'Use this VPS’s public IPv4 address for the local nameserver.');
       if (input.ipv6) ensure(isIP(input.ipv6) === 6 && input.ipv6 === plane.options.serverIPv6, 'Configure this VPS’s IPv6 address before using it for DNS.');
       const extras = {};
@@ -105,7 +110,7 @@ async function domainOperationsInternal(plane, actor, method, parts, input, cont
     const zone = state.domainZones.find(zone => zone.id === id); ensure(zone, 'Domain not found.', 404);
     if (!action && method === 'PUT') { kernel.setDnsMode(state, id, input.dnsMode); save(plane, state); return result(enqueue('dns.publish', zone), 202); }
     if (!action && method === 'DELETE') { ensure(!plane.store.list('mailbox').some(mailbox => mailbox.zoneId === id) && !plane.store.list('mailAlias').some(alias => alias.zoneId === id && !alias.disabled), 'This domain has retained mailboxes or active forwarders. Mail migration or permanent deletion requires administrator review; the domain was preserved.', 409); ensure(!state.domains.some(address => address.zoneId === id && address.liveStatus?.label === 'Connected' && address.destination.kind !== 'none'), 'Detach active destinations before removing this domain.', 409); for (const address of state.domains.filter(item => item.zoneId === id)) { if (address.certificate?.certRef) plane.store.forget(address.certificate.certRef); if (address.certificate?.keyRef) plane.store.forget(address.certificate.keyRef); } kernel.removeZone(state, id); save(plane, state); return result(enqueue('dns.publish'), 202); }
-    if (action === 'certificates' && method === 'POST') { ensure(Array.isArray(input.addressIds) && input.addressIds.length > 0 && input.addressIds.length <= 50 && input.addressIds.every(value => state.domains.some(address => address.id === value && address.zoneId === id && address.destination.kind !== 'none')), 'Choose addresses with destinations in this domain.'); return result(enqueue('domain.ssl', zone, { addressIds: [...new Set(input.addressIds)] }), 202); }
+    if (action === 'certificates' && method === 'POST') { ensure(Array.isArray(input.addressIds) && input.addressIds.length > 0 && input.addressIds.length <= 50 && input.addressIds.every(value => state.domains.some(address => address.id === value && address.zoneId === id && ['application', 'redirect'].includes(address.destination.kind))), 'Choose addresses with destinations in this domain.'); return result(enqueue('domain.ssl', zone, { addressIds: [...new Set(input.addressIds)] }), 202); }
     if (action === 'certificates' && recordId === 'custom' && method === 'POST') return result(await installCustomCertificate(plane, state, id, input, enqueue), 202);
     if (action === 'check' && method === 'POST') return result(enqueue('domain.check', zone, { zoneId: id }), 202);
     if (action === 'subdomains' && method === 'POST') { const address = kernel.addSubdomain(state, id, input.label, destination(plane, input.destination)); save(plane, state); return result({ address, ...(zone.dnsMode === 'managed' ? { operation: enqueue('dns.publish', zone) } : {}) }, 201); }
@@ -122,7 +127,7 @@ async function domainOperationsInternal(plane, actor, method, parts, input, cont
       const hostname = kernel.hostname(input.name); let zone = kernel.bestZone(state, hostname); if (!zone) zone = kernel.addZone(state, { name: hostname, dnsMode: 'external' });
       ensure(!state.domains.some(address => address.name === hostname && address.destination.kind !== 'none'), 'This hostname already has a destination.', 409);
       const address = kernel.attachHostname(state, hostname, destination(plane, input.destination)); primaryAddress(address); save(plane, state);
-      return result({ address, ...(address.destination.kind !== 'none' ? { operation: enqueue('domain.publish', address, { addressId: address.id, primary: input.primary === true }) } : {}) }, 201);
+      return result({ address, ...(!['none', 'dns'].includes(address.destination.kind) ? { operation: enqueue('domain.publish', address, { addressId: address.id, primary: input.primary === true }) } : {}) }, 201);
     }
     const address = state.domains.find(address => address.id === id); ensure(address, 'Domain address not found.', 404);
     if (method === 'PUT') {
@@ -130,7 +135,9 @@ async function domainOperationsInternal(plane, actor, method, parts, input, cont
       // until the owner assigns them, then they behave like ordinary addresses.
       const reserved = state.domains.find(address => address.id === id);
       if (reserved?.automatic && reserved.destination?.kind === 'none') reserved.automatic = false;
-      const next = destination(plane, input.destination); kernel.assign(state, id, next); primaryAddress(address); address.liveStatus = { label: 'Pending', tone: 'amber', dnsReady: false, hint: 'Waiting for the server to verify this destination.' }; address.certificate = { state: 'pending' }; save(plane, state);
+      const next = destination(plane, input.destination); kernel.assign(state, id, next); primaryAddress(address);
+      if (next.kind === 'dns') { address.liveStatus = { label: 'DNS only', tone: 'green', dnsReady: true, hint: 'This address serves DNS records only. Run a check to verify its records.' }; address.certificate = { state: 'pending' }; address.ssl = false; save(plane, state); return result({ address, note: 'DNS-only address: no HTTPS route is published.' }, 202); }
+      address.liveStatus = { label: 'Pending', tone: 'amber', dnsReady: false, hint: 'Waiting for the server to verify this destination.' }; address.certificate = { state: 'pending' }; save(plane, state);
       return result(enqueue('domain.publish', address, { addressId: id, primary: input.primary === true }), 202);
     }
     if (action === 'repair' && method === 'POST') { kernel.repairAddress(state, id); save(plane, state); return result(enqueue('dns.publish', address), 202); }
@@ -150,12 +157,13 @@ export async function checkDomain(plane, zoneId) {
     let ipv4 = [], ipv6 = [];
     try { ipv4 = await (plane.options.resolve4 || resolve4)(address.name); } catch {}
     try { ipv6 = await (plane.options.resolve6 || resolve6)(address.name); } catch {}
-    const dnsReady = ipv4.length + ipv6.length > 0 && ipv4.every(value => value === plane.options.serverIP) && ipv6.every(value => value === plane.options.serverIPv6);
+    const dnsOnly = address.destination.kind === 'dns';
+    const dnsReady = ipv4.length + ipv6.length > 0 && (dnsOnly || (ipv4.every(value => value === plane.options.serverIP) && ipv6.every(value => value === plane.options.serverIPv6)));
     let serving = false;
-    if (dnsReady && address.destination.kind !== 'none') {
+    if (dnsReady && ['application', 'redirect'].includes(address.destination.kind)) {
       try { const app = plane.store.get('application', address.destination.appId), response = await (plane.options.fetch || fetch)('https://' + address.name + (app?.healthPath || '/'), { redirect: 'manual', signal: AbortSignal.timeout(10000) }); serving = response.status >= 200 && response.status < 400 && response.headers.get('x-drevanta-application') === (app?.id || address.routeId); await response.body?.cancel(); } catch {}
     }
-    address.liveStatus = { label: !dnsReady ? 'Needs DNS' : address.destination.kind === 'none' ? 'Choose destination' : serving ? 'Connected' : 'Needs setup', tone: serving ? 'green' : 'amber', dnsReady, hint: serving ? 'Public DNS and the HTTPS serving path were verified.' : !dnsReady ? 'Public DNS does not point only to this VPS.' : 'Choose a destination and publish its HTTPS route.' };
+    address.liveStatus = { label: !dnsReady ? 'Needs DNS' : dnsOnly ? 'DNS only' : address.destination.kind === 'none' ? 'Choose destination' : serving ? 'Connected' : 'Needs setup', tone: serving || (dnsOnly && dnsReady) ? 'green' : 'amber', dnsReady, hint: serving ? 'Public DNS and the HTTPS serving path were verified.' : !dnsReady ? dnsOnly ? 'No public record answers for this address yet.' : 'Public DNS does not point only to this VPS.' : dnsOnly ? 'Public DNS serves this address; its records may point anywhere.' : 'Choose a destination and publish its HTTPS route.' };
     if (!serving) { address.ssl = false; address.certificate = { ...address.certificate, state: 'pending' }; }
     else { address.ssl = true; address.certificate = { ...address.certificate, state: 'active', checkedAt: new Date().toISOString() }; }
     all &&= dnsReady;
@@ -165,6 +173,7 @@ export async function checkDomain(plane, zoneId) {
 }
 export async function publishAddress(plane, context) {
   const address = plane.store.get('domainAddress', context.job.input.addressId); ensure(address, 'Address not found.', 404);
+  if (address.destination.kind === 'dns') return { skipped: true, addressId: address.id, note: 'DNS-only address: no HTTPS route to publish.' };
   ensure(plane.driver?.publishAddress, 'The domain HTTPS adapter is not enabled.', 503, 'host_not_configured');
   const observed = await plane.driver.publishAddress({ ...context, address });
   if (address.destination.kind === 'none') { detachPrimary(plane, address); plane.store.put('domainAddress', { ...address, ssl: false, certificate: { state: 'pending' }, liveStatus: { label: 'Choose destination', tone: 'gray', dnsReady: false, hint: 'The previous public route was detached.' } }); return { detached: true }; }

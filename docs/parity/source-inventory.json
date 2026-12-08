@@ -2,7 +2,7 @@
   "documentTitle": "Drevanta — Infrastructure, clearly managed",
   "iconHref": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23163e35'/%3E%3Cpath d='M17 40V23l15-8 15 8v17l-15 9-15-9Zm0-17 15 9 15-9M32 32v17' fill='none' stroke='%23c9f493' stroke-width='4' stroke-linejoin='round'/%3E%3C/svg%3E",
   "source": "public/reference/prototype-v1.7.html",
-  "sourceSha256": "04e4dd35b49ff12fd1cbfb639c6bbd377d5ae6825085058fc5aace16cfb9db41",
+  "sourceSha256": "a8c8f0385ca12f3b5b95219123796a733d13a9a62982ec2a31a73db96948bc17",
   "scripts": [
     {
       "path": "/unified-v1.7/first-run-bridge.js",
@@ -36,21 +36,21 @@
     },
     {
       "path": "/unified-v1.7/domain-model.js",
-      "sha256": "70371afeef59765eb9019be23cd4ddf2a393d8b7ecd0c412afa2bf1054673966",
-      "bytes": 25433,
+      "sha256": "e0391d527bc633220df282475171bd80d0bff779e09e04010603fa651692d8da",
+      "bytes": 26756,
       "sourceStartLine": 770
     },
     {
       "path": "/unified-v1.7/platform-model.js",
       "sha256": "6977351b7a8fbf236d19a0f645fe66fa8ac06d33e6c0875478328dcfb67e8fdb",
       "bytes": 7547,
-      "sourceStartLine": 956
+      "sourceStartLine": 962
     },
     {
       "path": "/unified-v1.7/workspace-runtime.js",
-      "sha256": "5b67480a98ce86ede2d51dcf89e0cd3a94120b936ab325e6f6bb55127b25ee7d",
-      "bytes": 303747,
-      "sourceStartLine": 1035
+      "sha256": "591cc7fe09c84b366b638aab6280c1c767e42f3be3c7bf268448c94c4bc79224",
+      "bytes": 303938,
+      "sourceStartLine": 1041
     }
   ],
   "styles": [
@@ -70,19 +70,19 @@
       "path": "/unified-v1.7/source-2.css",
       "sha256": "b7a671178b20fd6869afb11518cce92d4990a587e066975cab1e11714ca3f43d",
       "bytes": 1568,
-      "sourceStartLine": 2234
+      "sourceStartLine": 2240
     },
     {
       "path": "/unified-v1.7/source-3.css",
       "sha256": "dd1b2c74bddb7a07f128e7c35dda2b7218786e207310a686c5c424001fb5fa00",
       "bytes": 1185,
-      "sourceStartLine": 2240
+      "sourceStartLine": 2246
     },
     {
       "path": "/unified-v1.7/source-4.css",
       "sha256": "9e95a7d32c27b3a898ba9ae61c4c2e1b053465221785828a4072728b964567f5",
       "bytes": 1894,
-      "sourceStartLine": 2284
+      "sourceStartLine": 2290
     }
   ],
   "pages": {

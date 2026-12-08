@@ -13,7 +13,7 @@
       "reason": "The original settings renderer overwrites its earlier MFA/member-management block. The handler is preserved but its control is not reachable in the original UI."
     }
   ],
-  "sourceSha256": "04e4dd35b49ff12fd1cbfb639c6bbd377d5ae6825085058fc5aace16cfb9db41",
+  "sourceSha256": "a8c8f0385ca12f3b5b95219123796a733d13a9a62982ec2a31a73db96948bc17",
   "verbatimScripts": 8,
   "verbatimStyles": 5,
   "sourceInventory": {
