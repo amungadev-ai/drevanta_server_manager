@@ -39,6 +39,29 @@ async function countFiles(directory) {
   return count;
 }
 
+/* Archive the application's current workspace into a restorable snapshot record.
+   Shared by the console endpoint, the automatic safety snapshot taken before a
+   restore, and the automatic safety snapshot taken before a deployment replaces
+   the workspace, so file-manager edits are never silently lost. */
+export async function createSnapshotRecord(plane, app, workspace, note) {
+  const directory = snapshotsDirectory(plane, app.id);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const archive = join(directory, `snapshot-${stamp}.tar.gz`);
+  const files = await countFiles(workspace).catch(() => null);
+  await shell('tar', ['--exclude=./node_modules', '--exclude=./.git', '-czf', archive, '-C', workspace, '.']);
+  const information = await stat(archive), bytes = await readFile(archive);
+  const record = plane.store.create('appSnapshot', {
+    id: `snapshot_${stamp}`, applicationId: app.id, projectId: app.projectId, createdAt: new Date().toISOString(),
+    bytes: information.size, sha256: createHash('sha256').update(bytes).digest('hex'),
+    configRevision: app.configRevision, activeReleaseId: app.activeReleaseId || null, files, note: note ? String(note).slice(0, 200) : null,
+    path: archive,
+  });
+  const stale = plane.store.list('appSnapshot').filter(item => item.applicationId === app.id && item.id !== record.id).sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
+  for (const old of stale.slice(0, Math.max(0, stale.length - RETAIN + 1))) { await rm(old.path, { force: true }); plane.store.remove('appSnapshot', old.id); }
+  return record;
+}
+
 export async function snapshotOperations(plane, actor, method, id, action, input, context) {
   owner(actor);
   if (method === 'GET' && !id) {
@@ -51,21 +74,7 @@ export async function snapshotOperations(plane, actor, method, id, action, input
     const app = plane.store.get('application', applicationId); ensure(app, 'Application not found.', 404);
     ensure(!plane.store.list('operation').some(item => item.resourceId === applicationId && !terminal.has(item.state)), 'Wait for queued or running operations before snapshotting.', 409);
     const workspace = plane.workspace(applicationId);
-    const directory = snapshotsDirectory(plane, applicationId);
-    await mkdir(directory, { recursive: true, mode: 0o700 });
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-    const archive = join(directory, `snapshot-${stamp}.tar.gz`);
-    const files = await countFiles(workspace).catch(() => null);
-    await shell('tar', ['--exclude=./node_modules', '--exclude=./.git', '-czf', archive, '-C', workspace, '.']);
-    const information = await stat(archive), bytes = await readFile(archive);
-    const record = plane.store.create('appSnapshot', {
-      id: `snapshot_${stamp}`, applicationId, projectId: app.projectId, createdAt: new Date().toISOString(),
-      bytes: information.size, sha256: createHash('sha256').update(bytes).digest('hex'),
-      configRevision: app.configRevision, activeReleaseId: app.activeReleaseId || null, files, note: String(input?.note || '').slice(0, 200) || null,
-      path: archive,
-    });
-    const stale = plane.store.list('appSnapshot').filter(item => item.applicationId === applicationId && item.id !== record.id).sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
-    for (const old of stale.slice(0, Math.max(0, stale.length - RETAIN + 1))) { await rm(old.path, { force: true }); plane.store.remove('appSnapshot', old.id); }
+    const record = await createSnapshotRecord(plane, app, workspace, input?.note);
     plane.store.audit(actor, 'application.snapshot', applicationId);
     return { body: snapshotRecord(plane, record), status: 201 };
   }
@@ -82,14 +91,7 @@ export async function snapshotOperations(plane, actor, method, id, action, input
     await mkdir(staging, { recursive: true, mode: 0o700 });
     try {
       await shell('tar', ['-xzf', snapshot.path, '-C', staging]);
-      const backup = join(directory, `snapshot-auto-${Date.now()}.tar.gz`);
-      await shell('tar', ['--exclude=./node_modules', '--exclude=./.git', '-czf', backup, '-C', workspace, '.']);
-      const previous = plane.store.create('appSnapshot', {
-        id: `snapshot_${new Date().toISOString().replace(/[:.]/g, '-')}`, applicationId, projectId: app.projectId, createdAt: new Date().toISOString(),
-        bytes: (await stat(backup)).size, sha256: createHash('sha256').update(await readFile(backup)).digest('hex'),
-        configRevision: app.configRevision, activeReleaseId: app.activeReleaseId || null, files: await countFiles(workspace).catch(() => null),
-        note: 'Automatic safety snapshot before restore of ' + snapshot.id, path: backup,
-      });
+      const previous = await createSnapshotRecord(plane, app, workspace, 'Automatic safety snapshot before restore of ' + snapshot.id);
       for (const entry of await readdir(workspace, { withFileTypes: true })) await rm(join(workspace, entry.name), { recursive: true, force: true });
       await cp(staging, workspace, { recursive: true });
       plane.store.put('application', { ...plane.store.get('application', applicationId), configRevision: app.configRevision + 1 });

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile, writeFile, symlink, mkdir } from 'node:fs/promises';
+import { mkdtemp, rm, readFile, writeFile, symlink, mkdir, chmod } from 'node:fs/promises';
 import { join } from 'node:path';
 import { generateKeyPairSync, createHmac, verify } from 'node:crypto';
 import { ControlPlane } from '../control-plane.mjs';
@@ -101,6 +101,44 @@ test('File Manager rejects symlink escapes and snapshots remain unchanged after 
     await symlink(f.directory, join(f.plane.workspace(app.id), 'escape'));
     await assert.rejects(f.client.request('GET', `/applications/${app.id}/files?path=escape/master.key`), error => error.status === 400);
     await assert.rejects(f.client.request('PUT', `/applications/${app.id}/files`, { path: '.env', content: 'secret' }), error => error.status === 400);
+  } finally { await f.close(); }
+});
+
+test('a deployment replaces the workspace but preserves file-manager edits as an automatic restorable snapshot', async () => {
+  const f = await fixture({ driver: { async deploy() { return { container: 'fixture', privatePort: 12345, url: null }; } } });
+  try {
+    const p = await project(f), app = await application(f, p.id), source = await f.client.request('POST', `/applications/${app.id}/sources`, zip());
+    const first = await f.client.request('POST', `/applications/${app.id}/deployments`, { sourceId: source.id, expectedRevision: f.plane.store.get('application', app.id).configRevision }); await f.plane.runNext();
+    assert.equal(f.plane.store.get('operation', first.id).state, 'succeeded');
+    await f.client.request('PUT', `/applications/${app.id}/files`, { path: 'notes/idea.md', content: 'workspace only' });
+    await f.client.request('PUT', `/applications/${app.id}/files`, { path: 'server.js', content: 'edited in the file manager' });
+    const next = await f.client.request('POST', `/applications/${app.id}/deployments`, { sourceId: source.id, expectedRevision: f.plane.store.get('application', app.id).configRevision }); await f.plane.runNext();
+    assert.equal(f.plane.store.get('operation', next.id).state, 'succeeded');
+    const workspace = f.plane.workspace(app.id);
+    assert.equal(await readFile(join(workspace, 'server.js'), 'utf8'), 'console.log("fixture")');
+    await assert.rejects(readFile(join(workspace, 'notes/idea.md'), 'utf8'));
+    const snapshots = f.plane.store.list('appSnapshot').filter(item => item.applicationId === app.id);
+    assert.equal(snapshots.length, 1);
+    assert.match(snapshots[0].note, /deployment replaced the workspace/);
+    const restored = await f.client.request('POST', `/snapshots/${snapshots[0].id}/restore`, {});
+    assert.ok(restored.safetySnapshot);
+    assert.equal(await readFile(join(workspace, 'notes/idea.md'), 'utf8'), 'workspace only');
+    assert.equal(await readFile(join(workspace, 'server.js'), 'utf8'), 'edited in the file manager');
+  } finally { await f.close(); }
+});
+
+test('a failed workspace sync never leaves the live workspace half-populated', async () => {
+  const f = await fixture(); try {
+    const p = await project(f), app = await application(f, p.id);
+    await f.client.request('PUT', `/applications/${app.id}/files`, { path: 'keep.txt', content: 'precious' });
+    const hostile = join(f.directory, 'hostile-source'); await mkdir(join(hostile, 'locked'), { recursive: true });
+    await writeFile(join(hostile, 'readable.txt'), 'new tree');
+    await writeFile(join(hostile, 'locked', 'secret.txt'), 'no access');
+    await chmod(join(hostile, 'locked'), 0o000); // unreadable directory: the staged copy fails, the swap never starts
+    try { await assert.rejects(f.plane.syncWorkspace(app.id, hostile, '.')); } finally { await chmod(join(hostile, 'locked'), 0o700); }
+    const workspace = f.plane.workspace(app.id);
+    assert.equal(await readFile(join(workspace, 'keep.txt'), 'utf8'), 'precious');
+    await assert.rejects(readFile(join(workspace, 'readable.txt'), 'utf8'));
   } finally { await f.close(); }
 });
 

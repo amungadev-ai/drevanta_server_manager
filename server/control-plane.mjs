@@ -16,7 +16,7 @@ import { fileArchives, archiveBytes } from './file-archives.mjs';
 import { Telemetry } from './telemetry.mjs';
 import { CronJobs, runCronJob, parseCron } from './cron.mjs';
 import { mailOperations, mailEnvironment, bindingVariableKeys } from './mail.mjs';
-import { snapshotOperations } from './snapshots.mjs';
+import { snapshotOperations, createSnapshotRecord } from './snapshots.mjs';
 import { websiteOperations, runWebsiteOperation } from './websites.mjs';
 import { serviceOperations, runServiceOperation } from './service-catalog.mjs';
 
@@ -77,7 +77,11 @@ export class ControlPlane {
   workspace(appId) { return join(this.store.directory, 'projects', appId); }
   /* Mirror the deployed source tree into the application workspace so the file
      manager, snapshots and workspace reads reflect what is actually running.
-     Exclusions mirror filePath(): internals and secrets stay out of reach. */
+     Exclusions mirror filePath(): internals and secrets stay out of reach.
+     The incoming tree is staged in full before anything is replaced, and the
+     previous workspace is kept as an automatic restorable snapshot, so
+     file-manager edits survive a ZIP or GitHub deployment and a failed copy
+     never leaves a half-populated workspace behind. */
   async syncWorkspace(appId, sourceDirectory, rootDirectory) {
     const from = resolve(sourceDirectory, rootDirectory || '.');
     const info = await lstat(from).catch(() => null);
@@ -89,10 +93,22 @@ export class ControlPlane {
       if (!rel || rel === sep) return true;
       return !rel.split(sep).filter(Boolean).some(part => skip.has(part) || /^\.env/.test(part));
     };
-    await rm(root, { recursive: true, force: true });
-    await mkdir(root, { recursive: true, mode: 0o700 });
-    await cp(from, root, { recursive: true, filter });
-    return true;
+    const holding = join(this.store.directory, 'projects', '.snapshots', appId);
+    const staging = join(holding, `sync-${process.pid}-${randomBytes(4).toString('hex')}`);
+    const displaced = join(holding, `replaced-${process.pid}-${randomBytes(4).toString('hex')}`);
+    let replaced = false;
+    try {
+      await mkdir(staging, { recursive: true, mode: 0o700 });
+      await cp(from, staging, { recursive: true, filter });
+      const current = await readdir(root).catch(() => null);
+      if (current?.length) {
+        const app = this.store.get('application', appId);
+        if (app) await createSnapshotRecord(this, app, root, 'Automatic safety snapshot taken before a deployment replaced the workspace');
+      }
+      try { await rename(root, displaced); replaced = true; } catch (error) { if (error.code !== 'ENOENT') throw error; }
+      try { await rename(staging, root); } catch (error) { if (replaced) await rename(displaced, root); throw error; }
+      return true;
+    } finally { await rm(staging, { recursive: true, force: true }); await rm(displaced, { recursive: true, force: true }); }
   }
   async backfillWorkspaces() {
     for (const app of this.store.list('application')) {
