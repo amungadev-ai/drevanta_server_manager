@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Root-owned HTTPS adapter; accepts validated console addresses, never shell text."""
+import datetime
 import ipaddress
 import json
 import os
@@ -130,7 +131,8 @@ def configure(identifier,is_ip=False):
             time.sleep(2)
         if problem is not None:raise problem
         config['reservedHostnames']=sorted(set(config.get('reservedHostnames',[])+[identifier]));active=[item for item in config.get('consoleCertificates',[])if item.startswith('drevanta-console-ip-')!=is_ip];config['consoleCertificates']=sorted(set(active+[name]));atomic(CONFIG,json.dumps(config))
-        return {'ok':True,'tls':True,'url':'https://'+identifier,'certificate':name}
+        expires=datetime.datetime.strptime(run(['/usr/bin/openssl','x509','-in',str(certificate),'-noout','-enddate'],20).strip().removeprefix('notAfter='),'%b %d %H:%M:%S %Y %Z').replace(tzinfo=datetime.timezone.utc).isoformat()
+        return {'ok':True,'tls':True,'url':'https://'+identifier,'certificate':name,'expiresAt':expires}
     except Exception as original:
         try:
             if previous is None:path.unlink(missing_ok=True)

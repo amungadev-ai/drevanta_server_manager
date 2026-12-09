@@ -11,6 +11,7 @@ import { verifyOwnerMfa } from './totp.mjs';
 import { mfaRequest } from './mfa.mjs';
 import { overview } from './overview.mjs';
 import { domainOperations, checkDomain, publishAddress, removeAddress, syncApplicationDomain, syncDefaultAddress } from './domains.mjs';
+import { platformDomainState, connectPlatformDomain, revertPlatformDomain } from './platform-domain.mjs';
 import { databaseOperations, initialUser, assignInitial, migrateDatabaseUsers, permission } from './databases.mjs';
 import { fileArchives, archiveBytes } from './file-archives.mjs';
 import { Telemetry } from './telemetry.mjs';
@@ -228,6 +229,7 @@ export class ControlPlane {
       } else if (job.type === 'domain.publish') { this.finish(job, 'succeeded', await publishAddress(this, context));
       } else if (job.type === 'domain.ssl') { const addresses = []; try { for (const addressId of job.input.addressIds) addresses.push(await publishAddress(this, { ...context, job: { ...job, input: { addressId } } })); } catch (error) { if (addresses.length) error.partial = true; throw error; } this.finish(job, 'succeeded', { addresses });
       } else if (job.type === 'domain.remove') { this.finish(job, 'succeeded', await removeAddress(this, context));
+      } else if (job.type === 'platform.domain') { this.finish(job, 'succeeded', await connectPlatformDomain(this, context));
       } else if (job.type === 'database.provision') {
         ensure(this.driver?.database, 'The database host adapter is not enabled.', 503, 'host_not_configured');
         let observed;
@@ -643,6 +645,17 @@ export class ControlPlane {
         ensure(app.observedState === 'running', 'The application is not running. Start it, then run the job.', 409);
         return result(this.enqueue(actor, 'cron.run', app, { cronJobId: cronJob.id, source: 'manual' }, context.idempotencyKey, null), 202);
       }
+    }
+    if (collection === 'platform-domain') {
+      owner(actor);
+      if (method === 'GET' && !id) return result(platformDomainState(this));
+      if (method === 'POST' && id === 'revert') return result(revertPlatformDomain(this, actor));
+      if (method === 'POST' && !id) {
+        ensure(this.store.get('installation', 'server')?.completedAt, 'Finish onboarding before changing the platform address.', 409);
+        const job = this.enqueue(actor, 'platform.domain', { id: 'server' }, { hostname: String(input.hostname || '').trim().toLowerCase() }, key, null);
+        return result({ operation: job, state: platformDomainState(this) }, 202);
+      }
+      throw new Problem(405, 'Use POST to connect a platform domain or POST /platform-domain/revert to use the server IP.');
     }
     if (collection === 'infrastructure') {
       owner(actor);

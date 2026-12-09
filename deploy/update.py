@@ -15,8 +15,8 @@ import urllib.request
 from install import atomic, BACKUP_SERVICE, BACKUP_TIMER
 # The migration window this release accepts: every version that may update
 # directly to UPGRADE_TO. Each release reviews and re-declares both lines.
-UPGRADE_FROM=['0.3.0','0.3.1','0.4.0','0.5.0','0.6.0','0.7.0','0.7.1','0.7.2','0.7.3','0.8.0','0.8.1','0.8.2','0.8.3','0.8.4','0.8.5','0.8.6','0.8.7','0.8.8','0.8.9','0.9.0','0.9.1','0.9.2','0.9.3','0.9.4','0.9.5','0.9.6','0.9.7']
-UPGRADE_TO='0.9.8'
+UPGRADE_FROM=['0.3.0','0.3.1','0.4.0','0.5.0','0.6.0','0.7.0','0.7.1','0.7.2','0.7.3','0.8.0','0.8.1','0.8.2','0.8.3','0.8.4','0.8.5','0.8.6','0.8.7','0.8.8','0.8.9','0.9.0','0.9.1','0.9.2','0.9.3','0.9.4','0.9.5','0.9.6','0.9.7','0.9.8']
+UPGRADE_TO='0.9.9'
 
 class Updater:
     def __init__(self,package,digest,root='/',command=None,probe=None):

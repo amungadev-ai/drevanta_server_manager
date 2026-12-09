@@ -4,7 +4,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { ensure, Problem, digest, newSecret, label, passwordHash } from './security.mjs';
 import { newTotpSecret, verifyTotp, recoveryCodes, recoveryHash } from './totp.mjs';
 const now = () => new Date().toISOString();
-const hostname = value => { ensure(typeof value === 'string' && /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(value), 'Enter a domain such as panel.example.com.'); return value; };
+export const hostname = value => { ensure(typeof value === 'string' && /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(value), 'Enter a domain such as panel.example.com.'); return value; };
 export class Bootstrap {
   constructor(plane, options = {}) {
     this.plane = plane; this.store = plane.store; this.options = options; this.running = false;

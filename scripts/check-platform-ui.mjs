@@ -33,7 +33,7 @@ try {
   await settle(() => document.getElementById('drevantaFirstRun').classList.contains('is-complete'));
   assert.ok(document.querySelector('[data-platform-form=connect] input[name=password]'));
   submit('connect', { endpoint: address, username: 'owner', password: 'Platform-UI-test-password-123' });
-  await settle(() => w.DrevantaConnectedPlatform.connected() && !!document.querySelector('.workspace-settings-tabs .tab.active'));
+  await settle(() => w.DrevantaConnectedPlatform.connected() && !!document.querySelector('.tabs[role=tablist] .tab.active'));
   assert.equal(document.querySelector('[data-platform-form=connect]'), null);
   assert.equal(document.querySelector('.platform-project-filter'), null, 'settings pages carry no project filter');
   assert.equal([...Array(w.localStorage.length)].map((_, index) => w.localStorage.getItem(w.localStorage.key(index))).join('').includes('dv_session_'), false);
