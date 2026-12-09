@@ -163,3 +163,53 @@
 .dev-callout{display:flex;gap:10px;padding:12px 16px;border-top:1px solid var(--line,#e6eae5);background:var(--paper,#f7f8f5);font-size:12.5px;color:var(--text,#344b42);line-height:1.55}
 .dev-callout svg{flex:none;color:var(--muted,#7b8882);margin-top:2px}
 .dev-modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:18px;flex-wrap:wrap}
+
+/* ---------- Settings realignment ----------
+ * The agreed whole-Settings prototype: two-column card grids with sticky
+ * side columns, section intros, inline callouts and card anatomy — recast in
+ * the workspace design tokens. Scope: pages realigned by live-workspace. */
+
+.set-grid{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:20px;align-items:start;margin-bottom:16px}
+.set-grid.has-sticky .set-side{position:sticky;top:24px}
+@media(max-width:900px){.set-grid{grid-template-columns:1fr}.set-grid.has-sticky .set-side{position:static}}
+.set-main,.set-side{min-width:0}
+.set-intro{margin:0 0 16px;padding:0 2px}
+.set-intro h2{font-size:17px;font-weight:600;margin:0 0 4px;letter-spacing:-.01em;color:var(--ink,#203b33)}
+.set-intro p{font-size:13px;color:var(--text,#344b42);margin:0;max-width:68ch}
+.set-callout{background:var(--paper,#f7f8f5);border:1px solid var(--line,#e6eae5);border-radius:8px;padding:10px 14px;font-size:12.5px;color:var(--text,#344b42);margin-bottom:16px;line-height:1.55}
+.set-callout strong{color:var(--ink,#203b33);font-weight:600}
+.set-callout a{color:var(--green,#24855f);text-decoration:underline;text-underline-offset:2px}
+.set-divider{border:0;border-top:1px solid var(--line,#e6eae5);margin:14px 0}
+.set-foot{padding:12px 16px;border-top:1px solid var(--line,#e6eae5);display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:var(--paper,#f7f8f5)}
+
+/* Card anatomy for the existing settings panels (moved, not rebuilt). */
+.set-grid .panel{background:var(--white,#fff);border:1px solid var(--line,#e6eae5);border-radius:12px;box-shadow:var(--shadow);overflow:hidden;margin:0 0 16px}
+.set-grid .panel:last-child{margin-bottom:0}
+.set-grid .panel.pad{padding:16px}
+.set-grid .settings-section{padding:0;background:transparent;border:0;box-shadow:none;margin:0}
+.set-grid .settings-section h3,.set-grid .section-heading h3{padding:16px 16px 0;margin:0 0 3px;font-size:14px;font-weight:600;color:var(--ink,#203b33)}
+.set-grid .settings-section h3 + p,.set-grid .section-heading p{padding:0 16px;margin:0;font-size:12.5px;color:var(--text,#344b42);max-width:64ch}
+.set-grid .settings-section > .field,.set-grid .settings-section > .field-row,.set-grid .settings-section > .setting-line,.set-grid .settings-section > .mini-note,.set-grid .settings-section > .live-sessions,.set-grid .settings-section > div > .field{padding-left:16px;padding-right:16px}
+.set-grid .settings-section > .mini-note{padding-top:4px;padding-bottom:4px}
+.set-grid .settings-section > .form-actions,.set-grid .settings-section > .setting-actions{padding:0 16px 14px}
+.set-grid .setting-readonly-row{margin:0 16px;padding:10px 0;border-bottom:1px solid #f0f2ee}
+.set-grid .panel > .settings-section > .set-foot,.set-grid .panel > .set-foot{margin-top:8px}
+.set-grid .panel.pad .set-foot,.set-grid .panel > .set-foot:last-child{margin-left:-16px;margin-right:-16px;margin-bottom:-16px}
+.set-grid .panel.pad .set-foot{padding:12px 16px}
+
+/* Sticky summary card + audit timeline on General. */
+.set-grid .workspace-context-panel{margin:0}
+.set-grid .workspace-context-panel h3{margin:0 0 2px;font-size:14px;font-weight:600;color:var(--ink,#203b33)}
+.set-grid .activity-panel .setting-readonly-row{position:relative;padding-left:18px}
+.set-grid .activity-panel .setting-readonly-row::before{content:"";position:absolute;left:2px;top:16px;width:7px;height:7px;border-radius:50%;background:var(--green,#24855f)}
+
+/* Security tiles grid. */
+.set-grid .settings-embedded-module{background:transparent;border:0;box-shadow:none;padding:0;margin:0 0 16px;display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px}
+.set-grid .settings-embedded-module > h1,.set-grid .settings-embedded-module > h2{grid-column:1/-1;font-size:17px;font-weight:600;color:var(--ink,#203b33);margin:0 0 2px}
+.set-grid .security-item{background:var(--white,#fff);border:1px solid var(--line,#e6eae5);border-radius:12px;box-shadow:var(--shadow);padding:16px;margin:0;display:flex;flex-direction:column;gap:6px;transition:.15s}
+.set-grid .security-item:hover{border-color:#c9d2c8}
+.set-grid .security-item h3{margin:0;font-size:13.5px;font-weight:600;color:var(--ink,#203b33);padding:0}
+.set-grid .security-item p{margin:0;font-size:12.5px;color:var(--text,#344b42);line-height:1.5;flex:1;padding:0}
+.set-grid .security-item .badge{align-self:flex-start;margin-top:8px}
+.set-grid .security-item .text-button{align-self:flex-start;margin-top:8px;color:var(--green,#24855f)}
+.set-grid .set-tile-link .text-button{font-weight:500}

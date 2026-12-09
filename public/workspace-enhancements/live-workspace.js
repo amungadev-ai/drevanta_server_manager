@@ -351,6 +351,73 @@ ${site.type !== 'static' ? `<div class="panel pad"><div class="section-heading">
         }).catch(error => { const rows = panel.querySelector('.live-snapshot-rows'); if (rows) rows.innerHTML = '<p class="mini-note">' + e(error.message) + '</p>'; });
       }
     }
+    /* Settings realignment: restructure the rendered settings page into the agreed
+     * prototype's two-column card anatomy. Panels are moved, never rebuilt, so every
+     * wired form, live binding and patch keeps working. Unknown panels append to the
+     * main column so nothing is ever lost. */
+    const realignSettings = tab => {
+      const grid = main.querySelector('.workspace-settings-grid');
+      if (!grid || grid.dataset.setRealigned === tab) return;
+      const headingOf = node => node.querySelector('h1, h2, h3')?.textContent.trim() || '';
+      const panels = [...grid.children].filter(node => node.matches('.panel, .settings-section, aside, div') && !node.classList.contains('set-grid'));
+      const byTitle = new Map();
+      for (const node of panels) { const title = headingOf(node); if (title && !byTitle.has(title)) byTitle.set(title, node); }
+      const take = title => { const node = byTitle.get(title); if (node) byTitle.delete(title); return node; };
+      const wrapFoot = panel => {
+        const section = panel.querySelector('.settings-section') || panel;
+        const buttons = [...section.children].filter(node => node.classList.contains('button') || node.classList.contains('text-button'));
+        if (!buttons.length) return;
+        const foot = document.createElement('div'); foot.className = 'set-foot';
+        section.insertBefore(foot, buttons[0]);
+        for (const button of buttons) foot.append(button);
+      };
+      const layouts = {
+        general: { callout: 'The console\u2019s own address \u2014 the server IP or your own domain with HTTPS \u2014 is managed under <strong><a href="#settings/infrastructure">Infrastructure \u2192 Server address</a></strong>. Application domains are added in <strong>Domains &amp; DNS</strong>.', main: ['Workspace identity', 'Account profile', 'Regional preferences', 'Notifications', 'Resource alerts'], side: ['My workspace', 'Navigation density', 'Activity & audit log'] },
+        infrastructure: { main: ['Server address', 'Application availability'], side: ['System health checks', 'Maintenance mode', 'Backup restore verification'], full: ['Android monitoring companion', 'Server inventory'], merge: [['Server identity', 'Resource target', 'Server', 'Canonical identity and provisioning for this server.']] },
+        security: { intro: [['Security', 'Protect server access and keep an auditable record of changes.']], main: ['Security', 'Security preferences', 'Administrator MFA'], side: ['Backup & recovery', 'Backups', 'Backup history'], sideIntro: [['Backup & recovery', 'Retention, schedules and restore points.']] },
+        integrations: { intro: [['GitHub', 'Repository access and automatic deployment.']], main: ['GitHub'], side: ['Event webhooks'], sideIntro: [['Event webhooks', 'Configure a destination for deployment and application events.']] },
+        account: { intro: [['Change password', 'Update the password used to access your Drevanta account.']], main: ['Change password'], side: ['Active sessions', 'Account security checklist'], sideIntro: [['Active sessions', 'Review signed-in devices and revoke sessions you no longer trust.']] }
+      }[tab];
+      if (!layouts) return;
+      /* Merge passes: fold secondary panels into a primary card (infrastructure Server). */
+      for (const [primaryTitle, secondaryTitle, newTitle, newLede] of layouts.merge || []) {
+        const primary = take(primaryTitle), secondary = take(secondaryTitle);
+        if (!primary || !secondary) continue;
+        const primaryBody = primary.querySelector('.settings-section') || primary;
+        const secondaryBody = secondary.querySelector('.settings-section') || secondary;
+        const heading = primaryBody.querySelector('h3');
+        if (heading && newTitle) heading.textContent = newTitle;
+        const lede = primaryBody.querySelector('h3 + p');
+        if (lede && newLede) lede.textContent = newLede;
+        const divider = document.createElement('hr'); divider.className = 'set-divider';
+        primaryBody.append(divider);
+        for (const child of [...secondaryBody.children]) if (!/^h[1-3]$/.test(child.tagName.toLowerCase()) && !child.classList.contains('set-foot')) primaryBody.append(child);
+        secondary.remove();
+      }
+      const column = className => { const node = document.createElement('div'); node.className = className; return node; };
+      const wrap = document.createElement('div'); wrap.className = 'set-grid' + (layouts.sticky === false ? '' : ' has-sticky');
+      const mainCol = column('set-main'), sideCol = column('set-side');
+      if (layouts.callout) { const callout = document.createElement('div'); callout.className = 'set-callout'; callout.innerHTML = layouts.callout; mainCol.append(callout); }
+      const buildIntro = host => { for (const [title, lede] of layouts.intro || []) { if (title !== host) continue; const intro = document.createElement('div'); intro.className = 'set-intro'; intro.innerHTML = '<h2>' + e(title) + '</h2><p>' + e(lede) + '</p>'; return intro; } return null; };
+      const place = (titles, host) => {
+        for (const title of titles) {
+          if (layouts.intro?.some(([introTitle]) => introTitle === title)) { const intro = buildIntro(title); if (intro) host.append(intro); }
+          if (layouts.sideIntro?.some(([introTitle]) => introTitle === title)) { const intro = document.createElement('div'); intro.className = 'set-intro'; const [, lede] = layouts.sideIntro.find(([introTitle]) => introTitle === title); intro.innerHTML = '<h2>' + e(title) + '</h2><p>' + e(lede) + '</p>'; host.append(intro); }
+          const panel = take(title);
+          if (panel) { wrapFoot(panel); host.append(panel); }
+        }
+      };
+      place(layouts.main, mainCol);
+      place(layouts.side || [], sideCol);
+      for (const title of layouts.full || []) { const panel = take(title); if (panel) { wrapFoot(panel); mainCol.append(panel); } }
+      for (const [title, node] of byTitle) { wrapFoot(node); mainCol.append(node); }
+      wrap.append(mainCol);
+      if (sideCol.childNodes.length) wrap.append(sideCol);
+      grid.append(wrap);
+      grid.dataset.setRealigned = tab;
+    };
+    window.__realignCalled = (window.__realignCalled || 0) + 1; window.__realignRoute = route().join('/');
+    if (route()[0] === 'settings' && route()[1] !== 'api') { try { realignSettings(route()[1]); } catch (error) { window.__realignError = error.message; } }
     if (route().join('/') === 'settings/general') {
       const grid = main.querySelector('.workspace-settings-grid');
       /* Application domains are managed in Domains & DNS; the console's own
@@ -378,9 +445,10 @@ ${site.type !== 'static' ? `<div class="panel pad"><div class="section-heading">
       if (passwordCopy) passwordCopy.textContent = 'Update the password used to sign in to this console. The change applies on the server immediately.';
     }
     if (route().join('/') === 'settings/security') {
-      /* SSH access moved to Developer access: the card here becomes a pointer. */
+      /* SSH access moved to Developer access: the card here becomes a pointer tile
+       * with the prototype's link button. */
       const sshCard = [...main.querySelectorAll('.security-item')].find(node => node.querySelector('h3')?.textContent === 'SSH keys');
-      if (sshCard) { const moved = document.createElement('p'); moved.className = 'mini-note'; moved.innerHTML = 'SSH access moved to <a href="#settings/api">Developer access</a>, next to the API tokens that automate the server.'; sshCard.replaceWith(moved); }
+      if (sshCard) { const tile = document.createElement('div'); tile.className = 'security-item set-tile-link'; tile.innerHTML = '<h3>SSH access</h3><p>Moved to Developer access, next to the API tokens that automate the server.</p><a class="text-button" href="#settings/api">Open Developer access \u2192</a>'; sshCard.replaceWith(tile); }
       const mfaEnabled = context.data.mfa?.enabled === true;
       for (const row of main.querySelectorAll('.setting-readonly-row')) {
         const label = row.querySelector('span')?.textContent || '';
@@ -458,11 +526,9 @@ ${site.type !== 'static' ? `<div class="panel pad"><div class="section-heading">
         const watchDevOperation = async (operation, title, done) => {
           let job = typeof operation === 'string' ? await context.request('/operations/' + operation) : operation;
           const terminal = ['succeeded', 'failed', 'blocked', 'canceled', 'recovery_required'];
-          let steps = 0;
-          while (!terminal.includes(job.state)) { await new Promise(r => setTimeout(r, 300)); job = await context.request('/operations/' + job.id); window.__devWatch = { title, state: job.state, steps: ++steps }; }
-          window.__devWatch = { title, state: job.state, steps, refreshed: false };
-          if (job.state === 'succeeded') n.toast(title + ' completed.'); else n.toast(job.error || title + ' did not complete.', 'error');
-          const before = window.__refreshStarted || 0; await context.refresh(); window.__devWatch = { title, state: job.state, steps, refreshed: true, started: before, done: window.__refreshDone || 0 };
+          while (!terminal.includes(job.state)) { await new Promise(r => setTimeout(r, 300)); job = await context.request('/operations/' + job.id); }
+          if (job.state === 'succeeded') native.toast(title + ' completed.'); else native.toast(job.error || title + ' did not complete.', 'error');
+          await context.refresh();
           if (done && job.state === 'succeeded') await done(job);
           return job;
         };

@@ -56,12 +56,9 @@
   function projectCreation() { modal('Create a project', form('project', field('Project name', 'name', '', 'text', 'Group this application’s backend, database and private files.'), 'Create project')); }
   async function load() {
     if (!authenticated()) return;
-    window.__loadPhase = 'session';
     session = await request('/session');
     const collections = [['projects', '/projects'], ['apps', '/applications'], ['databases', '/databases'], ['buckets', '/storage'], ['jobs', '/operations'], ['archives', '/file-archives'], ['dbUsers', '/database-users'], ['websites', '/websites'], ['services', '/services']];
-    window.__loadPhase = 'collections';
     const results = await Promise.allSettled(collections.map(([, path]) => request(path)));
-    window.__loadPhase = 'collections-done';
     const failed = [];
     results.forEach((outcome, index) => { const name = collections[index][0]; if (outcome.status === 'fulfilled') data[name] = outcome.value; else { failed.push(name); if (data[name] === undefined) data[name] = []; } });
     if (selectedProject && !data.projects.some(project => project.id === selectedProject)) selectedProject = '';
@@ -198,7 +195,7 @@
   }
   /* load() alone does not re-render the current route: clear the render marker
    * so the guard in render() rebuilds the page with the fresh collections. */
-  async function refresh() { const token = (window.__refreshStarted = (window.__refreshStarted || 0) + 1); window.__loadPhase = 'refresh-load'; await load(); window.__loadPhase = 'refresh-render'; main.querySelector('[data-platform-render]')?.removeAttribute('data-platform-render'); await render(); window.__loadPhase = 'refresh-done'; window.__refreshDone = token; }
+  async function refresh() { await load(); main.querySelector('[data-platform-render]')?.removeAttribute('data-platform-render'); await render(); }
   async function showJob(id, automatic = false) {
     const job = await request('/operations/' + id); if (automatic && currentJob !== id) return;
     const content = `<div class="platform-status-row">${state(job.state)}<span>${escape(job.type)}</span></div>${job.error ? `<p class="platform-error">${escape(job.error)}</p>` : ''}<pre class="platform-log">${escape(job.logs.map(line => `${line.at} ${line.message}`).join('\n') || 'Waiting for worker output.')}</pre>${job.result ? `<pre class="platform-log">${escape(JSON.stringify(job.result, null, 2))}</pre>` : ''}<div class="platform-row-actions">${button('Refresh status', 'open-job', id)}${['queued', 'running'].includes(job.state) ? button('Cancel operation', 'cancel-job', id, 'ghost') : ''}</div>`;

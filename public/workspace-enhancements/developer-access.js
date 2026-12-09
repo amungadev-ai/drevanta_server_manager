@@ -438,7 +438,6 @@
     memoData.authorizedCount = (adapter.data.ssh?.keys || []).filter(key => key.authorized !== false).length;
     adapter.data.projects = adapter.data.projects || [];
     renderTokensPane(adapter, tokens, memoData, root);
-    window.__devFill = { len: root.innerHTML.length, live: root.isConnected, rev: root.dataset?.devRevision, pane: memoData.pane, sshLen: (adapter.data.ssh?.keys || []).length, tokens: memoData.tokens ? memoData.tokens.length : -1 };
   }
 
   function rerender() {

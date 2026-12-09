@@ -227,14 +227,14 @@ try {
   devClick('ssh-generate-submit');
   await settle(() => plane.store.list('sshKeyPair').length === 1, 'pair generated');
   await plane.runNext();
-  try { await settle(() => !!d.querySelector('#modal .dev-conn-mini'), 'pair result modal'); }
-  catch (e) { process.stderr.write('PAIR-MODAL: open=' + d.getElementById('modal')?.open + ' watch=' + JSON.stringify(w.__devWatch || null) + ' started=' + (w.__refreshStarted || 0) + ' done=' + (w.__refreshDone || 0) + ' phase=' + (w.__loadPhase || '-') + '\n'); throw e; }
+  await settle(() => !!d.querySelector('#modal .dev-conn-mini'), 'pair result modal');
   assert.ok(d.querySelector('#modal').textContent.includes('ssh -i ~/.ssh/ci-deploy'));
   devClick('modal-close');
   await settle(() => !!d.querySelector('.dev-access-root [data-dev-action=pair-download]'), 'private keys row offered');
   devClick('pair-download');
   await settle(() => plane.store.list('sshKey').some(key => key.source === 'generated' && key.pairId), 'generated public half registered');
-  devClick('key-deauthorize');
+  const generatedRow = plane.store.list('sshKey').find(key => key.pairId);
+  d.querySelector('.dev-access-root .dev-key-row[data-dev-id="' + generatedRow.id + '"] [data-dev-action=key-deauthorize]').click();
   await settle(() => plane.store.list('sshKey').every(key => key.authorized === false || !key.pairId), 'generated key deauthorized');
   await plane.runNext();
   devClick('pair-delete'); await settle(() => !!d.querySelector('#modal [data-dev-action=confirm-accept]'), 'pair delete confirmation');
@@ -242,7 +242,7 @@ try {
   await settle(() => plane.store.list('sshKeyPair').length === 0 && plane.store.list('sshKey').length === 1 && !plane.store.list('sshKey')[0].pairId, 'pair deleted with its public half');
   await plane.runNext();
   /* Security hands SSH over with a pointer. */
-  await route('settings/security'); await settle(() => [...d.querySelectorAll('main .mini-note')].some(node => node.textContent.includes('SSH access moved')), 'security pointer');
+  await route('settings/security'); await settle(() => !!d.querySelector('.security-item.set-tile-link .text-button'), 'security pointer tile');
   assert.equal([...d.querySelectorAll('.security-item h3')].some(node => node.textContent === 'SSH keys'), false, 'SSH card removed from Security');
   /* Tokens are a real access path: bearer auth without cookies or Origin. */
   const tokenCreate = await fetch(origin + '/api/v1/tokens', { method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: sessionCookie, Origin: origin, 'Idempotency-Key': 'ui-token-journey' }, body: JSON.stringify({ name: 'Journey agent', scopes: ['apps:read'], projectIds: [plane.store.list('project')[0].id], days: 7 }) });
