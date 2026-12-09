@@ -25,6 +25,7 @@ const plane = new ControlPlane({ directory, websites: true, driver: { enabled: t
   async servicePublish(context) { return { url: 'https://' + (context.hostname || context.service.hostname) }; },
   async serviceUnpublish() { return { removed: true }; },
   async configureConsole(hostname) { return { tls: true, url: 'https://' + hostname, certificate: 'test-cert', expiresAt: new Date(Date.now() + 80 * 86400e3).toISOString() }; },
+  async ssh(context) { return { reconciled: true }; },
 } });
 await plane.initialize('owner', 'Live-prototype-test-password-123');
 /* Production consoles serve TLS on the server IP, so the session cookie uses the __Host- name from the first sign-in. */
@@ -135,11 +136,58 @@ try {
   submit(addressForm);
   await settle(() => plane.store.list('operation').some(op => op.type === 'platform.domain'), 'platform domain job queued');
   await plane.runNext();
-  await settle(() => plane.store.get('installation', 'server').preferredURL === 'https://console.example.com', 'platform domain job ran: ' + JSON.stringify(plane.store.list('operation').filter(op => op.type === 'platform.domain').map(op => ({ s: op.state, e: op.error, i: op.input }))));
+  await settle(() => plane.store.get('installation', 'server').preferredURL === 'https://console.example.com', 'platform domain job ran');
   await settle(() => d.querySelector('.live-server-address [data-platform-action=platform-domain-revert]'), 'panel shows the connected domain');
   assert.equal(plane.options.publicURL, 'https://console.example.com');
   click('.live-server-address [data-platform-action=platform-domain-revert]');
   await settle(() => d.querySelector('.live-server-address [data-platform-form=platform-domain]') && !d.querySelector('.live-server-address [data-platform-action=platform-domain-revert]'), 'reverted to the server IP');
   assert.equal(plane.store.get('installation', 'server').preferredURL, 'https://203.0.113.10');
-  assert.deepEqual(errors, []); process.stdout.write('Passed original connected UI: compact overview, measured monitoring, project-scoped application wizard, ZIP/folder/GitHub API jobs, protected environment, server File Manager extraction and file editing, and the server-address IP→domain→IP switch. Host execution uses a test adapter here.\n');
+  assert.equal(d.querySelector('[data-platform-form=platform-domain] [type=submit]').textContent, 'Add custom address', 'IP mode button copy');
+  /* Realtime: closing the operation dialog early must still update the page. */
+  const reconnectForm = d.querySelector('[data-platform-form=platform-domain]');
+  reconnectForm.elements.domain.value = 'console2.example.com';
+  submit(reconnectForm);
+  await settle(() => plane.store.list('operation').filter(op => op.type === 'platform.domain').length === 2, 'reconnect queued');
+  await settle(() => d.querySelector('dialog[open] [data-platform-action=close-dialog]'), 'reconnect dialog');
+  d.querySelector('dialog[open] [data-platform-action=close-dialog]').click();
+  await plane.runNext();
+  process.stderr.write('PROBE audits: ' + JSON.stringify(plane.store.audits().slice(-4).map(a => a.action)) + '\n');
+  await settle(() => d.querySelector('.live-server-address [data-platform-action=platform-domain-revert]'), 'panel updated without a manual refresh after closing the dialog');
+  assert.equal(plane.store.get('installation', 'server').preferredURL, 'https://console2.example.com');
+  assert.equal(d.querySelector('[data-platform-form=platform-domain] [type=submit]').textContent, 'Replace domain', 'domain mode button copy');
+  click('.live-server-address [data-platform-action=platform-domain-revert]');
+  await settle(() => !d.querySelector('.live-server-address [data-platform-action=platform-domain-revert]'), 'reverted to the IP again');
+  /* Developer access: real workspace tokens and the SSH key manager. */
+  await route('settings/api'); await settle(() => d.querySelector('.live-token-panel [data-platform-action=new-token]'), 'real token panel');
+  assert.ok(d.querySelector('.live-ssh-panel #live-ssh-form'), 'ssh key manager present');
+  assert.ok(d.querySelector('.live-ssh-panel').textContent.includes('no root, sudo or Docker access'));
+  const sshForm = d.getElementById('live-ssh-form');
+  const rawKey = Buffer.concat([Buffer.from([0, 0, 0, 11]), Buffer.from('ssh-ed25519'), Buffer.from([0, 0, 0, 32]), webcrypto.getRandomValues(new Uint8Array(32))]);
+  sshForm.elements.name.value = 'Journey laptop';
+  sshForm.elements.publicKey.value = 'ssh-ed25519 ' + rawKey.toString('base64') + ' journey@test';
+  submit(sshForm);
+  await settle(() => plane.store.list('sshKey').some(key => key.name === 'Journey laptop'), 'ssh key stored');
+  await plane.runNext();
+  await settle(() => d.querySelector('.live-ssh-panel').textContent.includes('Journey laptop'), 'ssh panel updated without a manual refresh');
+  const sshRevoke = d.querySelector('.live-ssh-panel [data-service-action=ssh-revoke]');
+  assert.ok(sshRevoke, 'revoke button offered');
+  sshRevoke.click();
+  await settle(() => plane.store.list('sshKey').every(key => key.revokedAt), 'ssh key revoked');
+  await plane.runNext();
+  await settle(() => d.querySelector('.live-ssh-panel').textContent.includes('No public keys registered yet'), 'ssh panel reflects the revocation');
+  /* Security hands SSH over with a pointer. */
+  await route('settings/security'); await settle(() => [...d.querySelectorAll('main .mini-note')].some(node => node.textContent.includes('SSH access moved')), 'security pointer');
+  assert.equal([...d.querySelectorAll('.security-item h3')].some(node => node.textContent === 'SSH keys'), false, 'SSH card removed from Security');
+  /* Tokens are a real access path: bearer auth without cookies or Origin. */
+  const tokenCreate = await fetch(origin + '/api/v1/tokens', { method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: sessionCookie, Origin: origin, 'Idempotency-Key': 'ui-token-journey' }, body: JSON.stringify({ name: 'Journey agent', scopes: ['apps:read'], projectIds: [plane.store.list('project')[0].id], days: 7 }) });
+  assert.equal(tokenCreate.status, 201, 'token created');
+  const { token } = await tokenCreate.json();
+  assert.ok(/^dv_agent_/.test(token), 'secret returned once');
+  const bearerGet = await fetch(origin + '/api/v1/applications', { headers: { Authorization: 'Bearer ' + token } });
+  assert.equal(bearerGet.status, 200, 'bearer token works without Origin or cookies');
+  const denied = await fetch(origin + '/api/v1/applications', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', 'Idempotency-Key': 'ui-token-denied' }, body: JSON.stringify({ name: 'Nope', projectId: plane.store.list('project')[0].id }) });
+  assert.equal(denied.status, 403, 'apps:read token cannot create applications');
+  const anon = await fetch(origin + '/api/v1/applications');
+  assert.equal(anon.status, 401, 'anonymous API access stays closed');
+  assert.deepEqual(errors, []); process.stdout.write('Passed original connected UI: compact overview, measured monitoring, project-scoped application wizard, ZIP/folder/GitHub API jobs, protected environment, server File Manager extraction and file editing, the server-address IP→domain→IP switch with realtime updates after closing the dialog, real workspace tokens with scoped bearer access, and the SSH key manager in Developer access. Host execution uses a test adapter here.\n');
 } finally { w.dispatchEvent(new w.Event('pagehide')); dom.window.close(); await new Promise(resolve => server.close(resolve)); plane.close(); await rm(directory, { recursive: true, force: true }); }

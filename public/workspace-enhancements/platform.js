@@ -41,9 +41,11 @@
   function modal(title, content) {
     closeModal(); dialog = document.createElement('dialog'); dialog.className = 'platform-dialog';
     dialog.innerHTML = `<div class="platform-dialog-heading"><h2>${escape(title)}</h2>${button('Close', 'close-dialog', '', 'ghost')}</div><div class="platform-dialog-body">${content}</div>`;
-    document.body.append(dialog); dialog.addEventListener('close', () => { clearTimeout(jobTimer); dialog?.remove(); dialog = null; currentJob = null; }); dialog.showModal();
+    document.body.append(dialog); dialog.addEventListener('close', () => { dialog?.remove(); dialog = null; }); dialog.showModal();
   }
-  function closeModal() { clearTimeout(jobTimer); if (dialog) { const old = dialog; dialog = null; old.close(); old.remove(); } currentJob = null; }
+  /* Closing a dialog must not stop an in-flight operation watcher: the poll
+   * continues in the background and re-renders the page when the job finishes. */
+  function closeModal() { if (dialog) { const old = dialog; dialog = null; old.close(); old.remove(); } }
   function connection() {
     if (authenticated()) return `<div class="platform-connection"><div><strong>Connected to your VPS</strong><span>${escape(endpoint)} · ${session?.owner ? 'Owner session' : 'Scoped agent credential'}</span></div><div>${button('Refresh', 'refresh', '', 'small')}${button('Disconnect', 'disconnect', '', 'small ghost')}</div></div>`;
     return panel('Connect your server', 'Use the server address or your optional custom hostname. Credentials stay in memory for this browser session.', form('connect', field('Control-plane address', 'endpoint', endpoint, 'url', 'HTTPS for a remote server. HTTP localhost is supported through an SSH tunnel.') + field('Username', 'username', 'admin') + field('Password', 'password', '', 'password') + field('Authenticator or recovery code (if enabled)', 'mfaCode') + `<details><summary>Connect with an agent token instead</summary>${field('API token', 'apiToken', '', 'password')}</details>`, 'Connect'), `<a class="text-button" href="/platform-setup.md" target="_blank" rel="noopener">Setup guide</a>`);
@@ -124,14 +126,14 @@
     const facts = connected
       ? `<div class="platform-resource-row"><strong>Platform address</strong><code>${escape(current.preferredURL || '')}</code></div><div class="platform-resource-row"><strong>Certificate</strong>${state('active')} <span class="small muted">${current.expiresAt ? 'Let’s Encrypt · renews automatically · expires ' + escape(new Date(current.expiresAt).toLocaleDateString()) : 'Let’s Encrypt · renews automatically'}</span></div>`
       : `<div class="platform-resource-row"><strong>Platform address</strong><code>${escape(current?.preferredURL || 'Not configured')}</code></div><div class="platform-resource-row"><strong>Server IP address</strong><code>${escape(current?.serverIP || 'Unknown')}</code></div>`;
-    return panel('Server address', 'Serve this console on your own domain — the same choice onboarding offered — or on the server IP, with an automatic Let’s Encrypt certificate. Application domains are managed separately in Domains & DNS.', facts + (connected ? button('Use the server IP address instead', 'platform-domain-revert', '', 'ghost') : '') + form('platform-domain', field('Server domain', 'domain', connected ? current.domain || '' : current.suggestedDomain || '', 'text', 'The hostname needs an A record pointing at ' + escape(current?.serverIP || 'this server’s IP') + '. Issuing the certificate takes up to a minute; the console keeps serving throughout.'), 'Use this server domain'));
+    return panel('Server address', 'Serve this console on your own domain — the same choice onboarding offered — or on the server IP, with an automatic Let’s Encrypt certificate. Application domains are managed separately in Domains & DNS.', facts + (connected ? button('Use the server IP address instead', 'platform-domain-revert', '', 'ghost') : '') + form('platform-domain', field('Server domain', 'domain', connected ? current.domain || '' : current.suggestedDomain || '', 'text', 'The hostname needs an A record pointing at ' + escape(current?.serverIP || 'this server’s IP') + '. Issuing the certificate takes up to a minute; the console keeps serving throughout.'), connected ? 'Replace domain' : 'Add custom address'));
   }
   function settingsTabs(section) { return `<div class="tabs" role="tablist">${[['general', 'General'], ['infrastructure', 'Infrastructure'], ['security', 'Security & backups'], ['integrations', 'Integrations'], ['api', 'Developer access'], ['account', 'Account & access']].map(([id, title]) => `<button type="button" class="tab ${id === section ? 'active' : ''}" role="tab" aria-selected="${id === section}" data-platform-action="settings-section" data-id="${id}">${title}</button>`).join('')}</div>`; }
   async function settingsPage(section) {
     let content = '';
     if (section === 'integrations') content = await githubSettings() + await providerSettings();
-    if (section === 'api') content = await accessSettings();
-    if (section === 'security') content = await mfaSettings() + await sshSettings();
+    if (section === 'api') content = await accessSettings() + await sshSettings();
+    if (section === 'security') content = await mfaSettings();
     if (section === 'infrastructure') content = platformDomainPanel() + panel('Local control plane', 'Host execution and optional services are activated on your VPS.', `<div class="platform-resource-row"><strong>API</strong>${state('connected')}</div><div class="platform-resource-row"><strong>Host execution</strong>${state(status?.hostExecutionEnabled ? 'enabled' : 'disabled')}</div><div class="platform-resource-row"><strong>File scanning</strong>${state(status?.scannerConfigured ? 'configured' : 'not_configured')}</div><div class="platform-resource-row"><strong>SSH account</strong>${state(status?.sshConfigured ? 'configured' : 'not_configured')}</div><p class="small muted">These are configuration states. Individual jobs verify actual outcomes. The server address remains usable independently of an optional custom hostname.</p><a class="text-button" href="/platform-setup.md" target="_blank" rel="noopener">VPS setup and recovery</a>`);
     return '<div class="page-header"><div><h1>Settings</h1><p>Connected integration and access settings.</p></div></div>' + settingsTabs(section) + content;
   }
@@ -171,10 +173,17 @@
   }
   async function refresh() { await load(); renderKey = ''; await render(); }
   async function showJob(id, automatic = false) {
-    const job = await request('/operations/' + id); if (automatic && (currentJob !== id || !dialog)) return;
+    const job = await request('/operations/' + id); if (automatic && currentJob !== id) return;
     const content = `<div class="platform-status-row">${state(job.state)}<span>${escape(job.type)}</span></div>${job.error ? `<p class="platform-error">${escape(job.error)}</p>` : ''}<pre class="platform-log">${escape(job.logs.map(line => `${line.at} ${line.message}`).join('\n') || 'Waiting for worker output.')}</pre>${job.result ? `<pre class="platform-log">${escape(JSON.stringify(job.result, null, 2))}</pre>` : ''}<div class="platform-row-actions">${button('Refresh status', 'open-job', id)}${['queued', 'running'].includes(job.state) ? button('Cancel operation', 'cancel-job', id, 'ghost') : ''}</div>`;
-    if (automatic) dialog.querySelector('.platform-dialog-body').innerHTML = content; else modal('Operation ' + job.id.slice(-12), content); currentJob = id; clearTimeout(jobTimer);
-    if (['queued', 'running'].includes(job.state)) jobTimer = setTimeout(() => showJob(id, true).catch(error => toast(error.message, true)), 1500);
+    if (automatic && dialog && dialog.dataset.job === id) dialog.querySelector('.platform-dialog-body').innerHTML = content; else if (!automatic) { modal('Operation ' + job.id.slice(-12), content); dialog.dataset.job = id; }
+    currentJob = id; clearTimeout(jobTimer);
+    if (['queued', 'running'].includes(job.state)) { jobTimer = setTimeout(() => showJob(id, true).catch(error => toast(error.message, true)), 1500); return; }
+    /* Final state: tell the user and re-render the page whether or not the
+     * dialog is still open. Closing the dialog early keeps the watcher running. */
+    currentJob = null;
+    if (job.state === 'succeeded') { if (dialog) dialog.close(); toast('Operation completed.'); }
+    else toast(job.error || 'The operation finished with ' + job.state + '.', true);
+    await refresh();
   }
   function tokenForm() {
     const scopes = session?.scopes || [];
@@ -293,7 +302,7 @@
       window.dispatchEvent(new HashChangeEvent('hashchange')); await render();
     } catch (error) { token = ''; session = null; toast(error.message, true); }
   });
-  window.DrevantaConnectedPlatform = Object.freeze({ refresh, connected: authenticated, serverAddressPanel: async () => { try { await load(); } catch { /* serve the last known state */ } return platformDomainPanel(); } });
+  window.DrevantaConnectedPlatform = Object.freeze({ refresh, connected: authenticated, serverAddressPanel: async () => { try { await load(); } catch { /* serve the last known state */ } return platformDomainPanel(); }, tokenPanel: async () => { try { await load(); } catch { /* serve the last known state */ } return accessSettings(); } });
   render();
   request('/status').then(async value => { status = value; if (value.initialized) { document.getElementById('drevantaFirstRun')?.classList.add('is-complete'); if (normalConsole) { endpoint = location.origin; try { session = await request('/session'); cookieSession = true; await load(); } catch { signIn(); return; } if (!location.hash) history.replaceState(null, '', location.pathname + location.search + '#overview'); } else if (!location.hash) location.hash = '#settings/infrastructure'; } booting = false; document.documentElement.dataset.authState = 'ready'; await render(); }).catch(error => { booting = false; if (normalConsole && !error.preview) { signIn(); return; } document.documentElement.dataset.authState = 'ready'; render(); });
 })();

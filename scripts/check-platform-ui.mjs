@@ -62,7 +62,8 @@ try {
   await route('settings/integrations'); await settle(() => !!document.querySelector('[data-platform-form=github]'));
   assert.ok(document.querySelector('[data-platform-form=provider]'));
   assert.equal(document.querySelector('[data-platform-form=github] textarea').value, '');
-  await route('settings/security'); await settle(() => !!document.querySelector('[data-platform-form=ssh]'));
+  await route('settings/security'); await settle(() => document.querySelector('main').textContent.includes('Administrator MFA'));
+  await route('settings/api'); await settle(() => !!document.querySelector('[data-platform-form=ssh]'));
   assert.ok(document.querySelector('main').textContent.includes('operating-system account'));
   assert.deepEqual(errors, []);
   process.stdout.write('Passed connected-console DOM checks: owner login, project/app drafts, protected environment values, File Manager editing, ephemeral agent tokens, GitHub/provider settings and SSH access.\n');

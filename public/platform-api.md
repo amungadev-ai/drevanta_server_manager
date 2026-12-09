@@ -25,6 +25,29 @@ Create a restricted credential in Settings → Developer access. Supply its toke
 
 All agent scopes are additionally restricted to selected project IDs. Owner sessions are needed for creating projects/tokens, GitHub/provider configuration, OS SSH access and external database credentials. The MCP/CLI adapters use these same permissions. SSH permissions are independent and usually broader.
 
+## Connecting with a token, step by step
+
+1. **Create the token.** Sign in to the console as the owner, open **Settings → Developer access → Agent API tokens**, and choose **New token**. Give it a name (for example `school-coding-agent`), pick the project it may touch, its expiry (7/30/90 days) and the narrowest permission set that covers the work — an agent that only reads should hold `apps:read` and `logs:read`, never write scopes.
+2. **Copy the secret once.** The dialog shows the secret (`dv_agent_…`) a single time. Store it in the agent's protected environment as `DREVANTA_TOKEN`, with the server origin in `DREVANTA_URL` (for example `https://95.211.164.33` or your console domain). The server stores only a hash; the secret cannot be retrieved again — if it is lost, create a new token and revoke the old one.
+3. **Verify the connection** before handing the token to an agent:
+
+   ```bash
+   curl -s -H "Authorization: Bearer $DREVANTA_TOKEN" "$DREVANTA_URL/api/v1/applications"
+   ```
+
+   A working token returns the visible applications (a `200` with JSON). `401 authentication_required` means the secret is wrong, expired or revoked; `403 permission_denied` names the missing scope. No cookies or browser headers are needed — bearer tokens work from any client, including CI and SSH-less machines.
+4. **Drive the API.** Every mutating call needs a unique `Idempotency-Key` header (8–160 characters); retrying the same key returns the same result instead of duplicating work. A `202` response means the work was queued: poll `GET /operations/{id}` (shown in the response) until the state is terminal, then read `result` and `logs`. With the bundled client the polling is handled for you:
+
+   ```js
+   import { DrevantaClient } from './server/client.mjs';
+   const client = new DrevantaClient({ url: process.env.DREVANTA_URL, token: process.env.DREVANTA_TOKEN });
+   const app = await client.request('POST', '/applications', { name: 'School API', projectId: '…' });
+   ```
+
+5. **Rotate and revoke.** Tokens expire on their own (1–90 days). To retire one early, use **Revoke** next to the token in Developer access — the change applies immediately to every client holding that secret. Audit use under Settings → General → Activity & audit log.
+
+Tokens and SSH access are two different doors into the same server: **API tokens** drive scoped, auditable automation (deploys, databases, files) and are what agents and CI should use; **SSH keys** (also under Developer access) grant interactive shell and tunnel access to the unprivileged deployment account for human operators. A token cannot grant shell access, and an SSH key cannot call the API.
+
 ## Requests, retries and jobs
 
 Send `Authorization: Bearer TOKEN`. JSON requests use `Content-Type: application/json`. Mutation clients should send a unique `Idempotency-Key` of 8–160 allowed letters, digits, underscores, dots, colons, slashes or hyphens. Resource creation, immutable source/media uploads and queued operations require this key. Reuse it only for a retry of the same request. A changed request returns 409. Save operation IDs before a client restarts; retrying with a new key can intentionally create another job.

@@ -219,9 +219,11 @@
   function watch(job, title, done) {
     clearTimeout(operationTimer);
     const terminal = ['succeeded', 'failed', 'blocked', 'canceled', 'recovery_required'].includes(job.state), success = job.state === 'succeeded';
-    native.setModal(title, 'Observed server operation · ' + job.state.replaceAll('_', ' '), `<pre class="terminal-content">${e((job.logs || []).map(line => line.message).join('\n') || 'Waiting for the server worker…')}</pre>${job.error ? `<p class="field-error" role="alert">${e(job.error)}</p>` : ''}`, actionButton('Close', 'close-operation', '', 'ghost'), true);
-    if (terminal) { (async () => { await context.refresh(); if (success) { native.toast(title + ' completed.'); if (done) await done(job); } })().catch(report); return; }
-    operationTimer = setTimeout(async () => { if (!modal.open) return; try { watch(await context.request('/operations/' + job.id), title, done); } catch (error) { report(error); } }, 900);
+    if (modal.open) native.setModal(title, 'Observed server operation · ' + job.state.replaceAll('_', ' '), `<pre class="terminal-content">${e((job.logs || []).map(line => line.message).join('\n') || 'Waiting for the server worker…')}</pre>${job.error ? `<p class="field-error" role="alert">${e(job.error)}</p>` : ''}`, actionButton('Close', 'close-operation', '', 'ghost'), true);
+    modal.dataset.operation = job.id; modal.dataset.operationTitle = title; delete modal.dataset.reconciling;
+    /* The watcher outlives the dialog: closing it early still ends with a toast and a refreshed page once the server reaches a final state. */
+    if (terminal) { (async () => { if (success) { native.toast(title + ' completed.'); if (done) await done(job); else native.closeModal(); } else native.toast(job.error || title + ' did not complete.', 'error'); await context.refresh(); })().catch(report); return; }
+    operationTimer = setTimeout(async () => { try { watch(await context.request('/operations/' + job.id), title, done); } catch (error) { report(error); } }, 900);
   }
   function renderWebsitesPage() {
     const sites = context.data.websites || [], key = 'websites:' + context.revision + ':' + sites.map(site => site.id + site.status + (site.hostname || '') + (site.bytes || 0)).join('|');
@@ -288,6 +290,18 @@ ${site.type !== 'static' ? `<div class="panel pad"><div class="section-heading">
 <section class="panel pad"><h2>How services run</h2><p class="small muted" style="margin-top:6px">Services are containers with dedicated volumes, loopback-only ports and health-checked startup. Applications reach them over the private network — for example redis://drevanta-redis:6379 with the managed password. Publishing a hostname adds a verified HTTPS route with automatic certificate renewal.</p></section>`;
   }
   function decorateMain() {
+    /* Reconcile a watch dialog that outlived its watcher: once the tagged
+       operation reaches a final state, close the dialog and refresh the page. */
+    const openModal = document.getElementById('modal');
+    if (openModal?.open && openModal.dataset.operation && !openModal.dataset.reconciling) {
+      openModal.dataset.reconciling = '1';
+      const opId = openModal.dataset.operation, title = openModal.dataset.operationTitle || 'Operation';
+      context.request('/operations/' + opId).then(async job => {
+        if (!['succeeded', 'failed', 'blocked', 'canceled', 'recovery_required'].includes(job.state)) { delete openModal.dataset.reconciling; return; }
+        if (job.state === 'succeeded') { native.toast(title + ' completed.'); native.closeModal(); } else native.toast(job.error || title + ' did not complete.', 'error');
+        await context.refresh();
+      }).catch(() => { delete openModal.dataset.reconciling; });
+    }
     window.DrevantaServices?.decorate();
     window.DrevantaEmail?.decorate();
     const sitesDisabled = context.status && context.status.websitesEnabled === false;
@@ -361,6 +375,9 @@ ${site.type !== 'static' ? `<div class="panel pad"><div class="section-heading">
       if (passwordCopy) passwordCopy.textContent = 'Update the password used to sign in to this console. The change applies on the server immediately.';
     }
     if (route().join('/') === 'settings/security') {
+      /* SSH access moved to Developer access: the card here becomes a pointer. */
+      const sshCard = [...main.querySelectorAll('.security-item')].find(node => node.querySelector('h3')?.textContent === 'SSH keys');
+      if (sshCard) { const moved = document.createElement('p'); moved.className = 'mini-note'; moved.innerHTML = 'SSH access moved to <a href="#settings/api">Developer access</a>, next to the API tokens that automate the server.'; sshCard.replaceWith(moved); }
       const mfaEnabled = context.data.mfa?.enabled === true;
       for (const row of main.querySelectorAll('.setting-readonly-row')) {
         const label = row.querySelector('span')?.textContent || '';
@@ -423,7 +440,32 @@ ${site.type !== 'static' ? `<div class="panel pad"><div class="section-heading">
       const healthButton = [...healthPanel?.querySelectorAll('button') || []].find(node => node.textContent.includes('Run health checks'));
       if (healthButton && !healthButton.dataset.liveBound) { healthButton.dataset.liveBound = '1'; healthButton.removeAttribute('data-action'); healthButton.addEventListener('click', () => { delete healthPanel.dataset.liveHealth; decorateMain(); }); }
     }
-    if (route().join('/') === 'settings/api') { main.querySelectorAll('.info-strip,.mini-note').forEach(node => { if (/demo tokens|design previews|Demo only/.test(node.textContent)) text(node, 'Tokens authenticate the scoped API and can be revoked here. Store them in your agent’s protected environment.'); }); }
+    if (route().join('/') === 'settings/api') {
+      main.querySelectorAll('.info-strip,.mini-note').forEach(node => { if (/design previews|Demo only/.test(node.textContent)) text(node, 'Tokens authenticate the scoped API and can be revoked here. Store them in your agent’s protected environment.'); });
+      /* Real workspace tokens replace the prototype demo list. */
+      const apiPanel = [...main.querySelectorAll('.panel')].find(node => node.querySelector('h3')?.textContent === 'Workspace API tokens');
+      if (apiPanel && !apiPanel.querySelector('.live-token-panel')) {
+        apiPanel.querySelector('[data-action="api-token-new"]')?.remove();
+        apiPanel.querySelector('.info-strip')?.remove();
+        apiPanel.querySelector('.table-wrap')?.remove();
+        const holder = document.createElement('div');
+        holder.className = 'live-token-panel';
+        holder.innerHTML = '<div class="settings-section"><p class="mini-note">Loading workspace tokens…</p></div>';
+        const reference = [...apiPanel.querySelectorAll('.settings-section')].find(node => node.querySelector('h3')?.textContent === 'API reference preview');
+        if (reference) reference.before(holder); else apiPanel.append(holder);
+        window.DrevantaConnectedPlatform?.tokenPanel?.().then(html => { holder.innerHTML = html; }).catch(error => { holder.innerHTML = '<div class="settings-section"><p class="mini-note">' + e(error.message) + '</p></div>'; });
+      }
+      /* SSH access lives beside the tokens: keys drive the shell, tokens drive the API. */
+      if (apiPanel && !main.querySelector('.live-ssh-panel')) {
+        const status = context.data.ssh || {};
+        const command = `ssh ${status.port && status.port !== 22 ? '-p ' + status.port + ' ' : ''}${status.account || 'drevanta-ssh'}@${status.host || location.hostname}`;
+        const keys = (status.keys || []).filter(key => !key.revokedAt);
+        const sshPanel = document.createElement('section');
+        sshPanel.className = 'panel live-ssh-panel';
+        sshPanel.innerHTML = `<div class="settings-section"><div class="section-heading"><div><h3>SSH access</h3><p class="settings-supporting-copy">Shell access for deployments and local tunnels, managed with public keys. The tokens above drive automation; SSH keys drive the shell.</p></div></div><div class="review-box"><div class="detail-row"><span>Account</span><strong>${e(status.account || 'Created when the first key is applied')}</strong></div><div class="detail-row"><span>Connection</span><strong class="mono">${e(command)}</strong></div></div><div class="info-strip neutral">${ic('shield')}Key-only shell access and local tunnels. This account has no root, sudo or Docker access. Use the scoped API tokens above with drevanta-client to deploy and manage applications.</div>${(status.hostKeyFingerprints || []).map(value => `<p class="mono small">${e(value)}</p>`).join('')}<div class="api-token-list">${keys.map(key => `<div class="setting-line"><div><strong>${e(key.name)}</strong><small class="mono">${e(key.fingerprint)}</small><small>${key.appliedAt ? 'Applied to SSH' : 'Waiting for reconciliation'}</small></div><button class="button danger small" type="button" data-service-action="ssh-revoke" data-id="${e(key.id)}">Revoke</button></div>`).join('') || '<p class="small muted">No public keys registered yet. Add your laptop’s public key to connect.</p>'}</div><form id="live-ssh-form"><div class="field"><label for="ssh-key-name">Key name</label><input id="ssh-key-name" name="name" required maxlength="80" placeholder="My laptop"></div><div class="field"><label for="ssh-public-key">Public SSH key</label><textarea id="ssh-public-key" name="publicKey" rows="3" required class="mono" placeholder="ssh-ed25519 …"></textarea><small>Paste the .pub key. Private keys stay on your computer.</small></div><button class="button primary" type="submit">Add public key</button></form><p class="mini-note">Revocation removes this registered key’s managed entry. Existing sessions and separately added keys require separate review. Root SSH access is unchanged.</p></div>`;
+        apiPanel.after(sshPanel);
+      }
+    }
     main.querySelectorAll('.terminal-bar span').forEach(node => { if (node.textContent.includes('simulated')) text(node, node.textContent.replace(' · simulated', '')); });
     if (route()[0] === 'files' && native.ui.filesSection === 'storage') decorateStored();
   }

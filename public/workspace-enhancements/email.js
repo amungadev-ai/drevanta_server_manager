@@ -11,8 +11,9 @@
     if (!context) return;
     clearTimeout(timer); const done = ['succeeded', 'failed', 'blocked', 'canceled', 'recovery_required'].includes(job.state);
     n.setModal(title, 'Observed server operation · ' + job.state.replaceAll('_', ' '), `<div class="review-box"><div class="detail-row"><span>Status</span><strong>${e(job.state.replaceAll('_', ' '))}</strong></div></div><pre class="terminal-content">${e((job.logs || []).map(line => line.message).join('\n') || 'Waiting for the optional mail service worker…')}</pre>${job.error ? `<p class="field-error">${e(job.error)}</p>` : ''}`, button('Close', 'close', '', 'ghost'), true);
-    if (done) { await context.refresh(); return; }
-    timer = setTimeout(async () => { if (!$('modal').open) return; try { await watch(await context.request('/operations/' + job.id), title); } catch (error) { failure(error); } }, 800);
+    const modalNode = $('modal'); if (modalNode) { modalNode.dataset.operation = job.id; modalNode.dataset.operationTitle = title; delete modalNode.dataset.reconciling; }
+    if (done) { if (job.state === 'succeeded') n.toast(title + ' completed.'); else n.toast(job.error || title + ' did not complete.', 'error'); await context.refresh(); return; }
+    timer = setTimeout(async () => { try { await watch(await context.request('/operations/' + job.id), title); } catch (error) { failure(error); } }, 800);
   }
   function configure() {
     const service = context.data.email?.service || {}, currentZone = zone();
