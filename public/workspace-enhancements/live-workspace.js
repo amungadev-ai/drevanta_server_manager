@@ -336,20 +336,13 @@ ${site.type !== 'static' ? `<div class="panel pad"><div class="section-heading">
     }
     if (route().join('/') === 'settings/general') {
       const grid = main.querySelector('.workspace-settings-grid');
-      if (grid && !main.querySelector('.live-domain-panel')) {
-        const panel = document.createElement('section');
-        panel.className = 'panel live-domain-panel';
-        panel.innerHTML = '<div class="settings-section"><div class="section-heading"><div><h3>Custom domains</h3><p>Point a domain at this VPS, then let applications ride on it. Without a domain, applications use the built-in IP address zone automatically.</p></div><span class="badge">' + e((context.data.domainState?.domainZones || []).length) + ' connected</span></div><form id="settings-domain-form"><div class="field"><label for="settings-domain-name">Domain name</label><input id="settings-domain-name" name="domain" placeholder="example.com" required spellcheck="false"></div><div class="field"><label for="settings-domain-mode">DNS hosting</label><select id="settings-domain-mode" name="dnsMode"><option value="managed">Move DNS hosting to this server (managed)</option><option value="external">Keep my DNS provider (external)</option></select></div><button class="button primary" type="submit">Add domain</button></form><div class="live-domain-list"></div></div>';
-        grid.prepend(panel);
-      }
-      const list = main.querySelector('.live-domain-list');
-      if (list) {
-        const zones = context.data.domainState?.domainZones || [];
-        const value = zones.map(zone => zone.name + (zone.builtin ? '~ip' : '')).join('|');
-        if (list.dataset.zones !== value) {
-          list.dataset.zones = value;
-          list.innerHTML = zones.map(zone => '<div class="setting-readonly-row"><span>' + e(zone.name) + (zone.builtin ? ' <span class="badge">built-in IP zone</span>' : '') + '</span><strong>' + e(zone.liveStatus?.label || 'Needs setup') + '</strong></div>').join('') || '<p class="mini-note">No domains yet. Applications receive an address under the built-in IP zone automatically, and can be published with HTTPS without owning a domain.</p>';
-        }
+      /* Application domains are managed in Domains & DNS; the console's own
+         address (server IP or a custom domain) lives in the Infrastructure tab. */
+      if (grid && !main.querySelector('.live-address-note')) {
+        const note = document.createElement('p');
+        note.className = 'mini-note live-address-note';
+        note.innerHTML = 'The console’s own address — the server IP or your own domain with HTTPS — is managed under <a href="#settings/infrastructure">Infrastructure → Server address</a>. Application domains are added in Domains & DNS.';
+        grid.prepend(note);
       }
     }
     if (route().join('/') === 'settings/account') {
@@ -380,6 +373,16 @@ ${site.type !== 'static' ? `<div class="panel pad"><div class="section-heading">
       if (note) note.textContent = 'Enrollment uses the server-side TOTP store with real QR setup; recovery codes are shown once when MFA is enabled.';
     }
     if (route().join('/') === 'settings/infrastructure') {
+      /* The console's own address: switch between the server IP and a custom
+         domain exactly as onboarding offered. Rendered by the platform layer. */
+      const addressGrid = main.querySelector('.workspace-settings-grid');
+      if (addressGrid && !addressGrid.querySelector('.live-server-address')) {
+        const holder = document.createElement('div');
+        holder.className = 'live-server-address';
+        holder.innerHTML = '<section class="panel"><div class="settings-section"><h3>Server address</h3><p class="mini-note">Loading the console address…</p></div></section>';
+        addressGrid.prepend(holder);
+        window.DrevantaConnectedPlatform?.serverAddressPanel?.().then(html => { holder.innerHTML = html; }).catch(error => { holder.innerHTML = '<section class="panel"><div class="settings-section"><h3>Server address</h3><p class="mini-note">' + e(error.message) + '</p></div></section>'; });
+      }
       const infrastructure = context.data.infrastructure, health = infrastructure?.health, server = context.data.overview?.server, telemetry = context.data.overview?.telemetry, backup = context.data.overview?.backup;
       const percent = (available, total) => total ? Math.round(100 * (total - available) / total) + '% used' : 'Unavailable';
       const healthPanel = [...main.querySelectorAll('.panel')].find(node => node.querySelector('h3')?.textContent === 'System health checks');
@@ -670,12 +673,6 @@ ${site.type !== 'static' ? `<div class="panel pad"><div class="section-heading">
         native.setModal('Access link ready', 'This single-use link downloads the file once, then stops working.', `<div class="api-token-output" data-ephemeral-token><div class="copy-box"><span>${e(location.origin + outcome.accessPath)}</span><button class="icon-button" data-action="copy-value" data-value="${e(location.origin + outcome.accessPath)}" aria-label="Copy access link">${ic('copy')}</button></div><p class="mini-note">Expires at ${e(new Date(outcome.grant.expiresAt).toLocaleString())}.</p></div>`, '<button class="button primary" data-action="close-modal">Done</button>', true);
       }
       else if (form.id === 'cron-assign-form') { await context.request('/cron-jobs/' + form.dataset.id, 'PATCH', { applicationId: values.appId, enabled: true }); native.closeModal(); await context.refresh(); }
-      else if (form.id === 'settings-domain-form') {
-        const domain = String(values.domain || '').trim().replace(/^https?:\/\//, '').replace(/\/$/, '');
-        const zone = await context.request('/domains', 'POST', { name: domain, dnsMode: values.dnsMode || 'managed' });
-        native.toast('Domain added.' + (zone.zone?.dnsMode === 'managed' ? ' Open Domains & DNS to publish its nameservers and records.' : ' Add the A record at your provider, then publish addresses from Domains & DNS.'));
-        await context.refresh();
-      }
       else if (form.id === 'restore-snapshot-form') {
         const outcome = await context.request('/snapshots/' + form.dataset.id + '/restore', 'POST', {});
         native.closeModal(); await context.refresh(); native.toast('Snapshot restored' + (outcome.safetySnapshot ? ' — the previous files were kept as ' + outcome.safetySnapshot.id.slice(0, 22) + '…' : '') + '. Redeploy to serve the restored files.');

@@ -10,7 +10,8 @@ export function platformDomainState(plane) {
   const installation = plane.store.get('installation', 'server') || {};
   const record = plane.store.get('setting', 'platformDomain');
   const preferredURL = plane.options.publicURL || null, ipURL = installation.publicURL || null;
-  return { mode: preferredURL && ipURL && preferredURL !== ipURL ? 'domain' : 'ip', domain: installation.domain || null, preferredURL, publicURL: ipURL, serverIP: installation.serverIP || null, certificate: record?.certificate || null, expiresAt: record?.expiresAt || null, connectedAt: record?.connectedAt || null };
+  const mode = preferredURL && ipURL && preferredURL !== ipURL ? 'domain' : 'ip';
+  return { mode, domain: installation.domain || null, preferredURL, publicURL: ipURL, serverIP: installation.serverIP || null, suggestedDomain: mode === 'ip' ? plane.bootstrap?.state?.()?.domain || null : null, certificate: record?.certificate || null, expiresAt: record?.expiresAt || null, connectedAt: record?.connectedAt || null };
 }
 async function verifyDNS(plane, name) {
   const installation = plane.store.get('installation', 'server');

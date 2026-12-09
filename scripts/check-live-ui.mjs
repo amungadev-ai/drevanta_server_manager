@@ -24,14 +24,18 @@ const plane = new ControlPlane({ directory, websites: true, driver: { enabled: t
   async serviceUninstall() { return { removed: true }; },
   async servicePublish(context) { return { url: 'https://' + (context.hostname || context.service.hostname) }; },
   async serviceUnpublish() { return { removed: true }; },
+  async configureConsole(hostname) { return { tls: true, url: 'https://' + hostname, certificate: 'test-cert', expiresAt: new Date(Date.now() + 80 * 86400e3).toISOString() }; },
 } });
 await plane.initialize('owner', 'Live-prototype-test-password-123');
+/* Production consoles serve TLS on the server IP, so the session cookie uses the __Host- name from the first sign-in. */
+plane.options.publicURL = 'https://203.0.113.10';
+plane.store.put('installation', { id: 'server', serverIP: '203.0.113.10', publicURL: 'https://203.0.113.10', preferredURL: 'https://203.0.113.10', domain: null, completedAt: new Date().toISOString() });
 const server = createControlServer(plane); await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const origin = 'http://127.0.0.1:' + server.address().port;
 const console = new VirtualConsole(); console.on('jsdomError', error => { if (error.type !== 'css parsing' && !error.message.includes('navigation')) errors.push(error.message); });
 const dom = new JSDOM(await readFile('public/reference/prototype-v1.7.html', 'utf8'), { url: origin + '/#overview', runScripts: 'outside-only', pretendToBeVisual: true, virtualConsole: console }), w = dom.window, d = w.document;
 let sessionCookie;
-w.fetch = async (url, options = {}) => { const response = await fetch(url, { ...options, headers: { ...options.headers, Origin: origin, ...(sessionCookie ? { Cookie: sessionCookie } : {}) } }); for (const cookie of response.headers.getSetCookie()) if (cookie.startsWith('drevanta_session=')) sessionCookie = cookie.split(';')[0]; return response; };
+w.fetch = async (url, options = {}) => { const response = await fetch(url, { ...options, headers: { ...options.headers, Origin: origin, ...(sessionCookie ? { Cookie: sessionCookie } : {}) } }); for (const cookie of response.headers.getSetCookie()) if (/^(?:__Host-)?drevanta_session=/.test(cookie)) sessionCookie = cookie.split(';')[0]; return response; };
 const signedIn = await w.fetch(origin + '/api/v1/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'owner', password: 'Live-prototype-test-password-123' }) }); assert.equal(signedIn.status, 200); assert.ok(sessionCookie);
  w.TextEncoder = TextEncoder; w.TextDecoder = TextDecoder; w.structuredClone = structuredClone; w.Blob = Blob; w.File = File; w.AbortSignal = AbortSignal; w.DecompressionStream = DecompressionStream; w.CompressionStream = CompressionStream;
 Object.defineProperty(w, 'crypto', { value: webcrypto }); w.scrollTo = () => {}; w.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} }); w.HTMLElement.prototype.scrollIntoView = () => {};
@@ -118,5 +122,24 @@ try {
   await route('services'); await settle(() => d.querySelector('main').textContent.includes('Install n8n') && !d.querySelector('main').textContent.includes('MinIO'), 'services catalogue is real');
   click('main [data-live-action="service-install"][data-id="n8n"]'); await settle(() => plane.store.list('service').length === 1, 'service install queued'); await plane.runNext(); await w.DrevantaConnectedPlatform.refresh();
   await settle(() => d.querySelector('main').textContent.includes('Running · drevanta-n8n'), 'service card shows running state');
-  assert.deepEqual(errors, []); process.stdout.write('Passed original connected UI: compact overview, measured monitoring, project-scoped application wizard, ZIP/folder/GitHub API jobs, protected environment, server File Manager extraction and file editing. Host execution uses a test adapter here.\n');
+  /* Settings → Server address: the onboarding IP → custom domain switch. */
+  await route('settings/general'); await settle(() => d.querySelector('.live-address-note'), 'general address pointer');
+  assert.equal([...d.querySelectorAll('.workspace-settings-grid h3')].some(node => node.textContent === 'Custom domains'), false, 'General manages workspace identity only; application domains live in Domains & DNS');
+  await route('settings/infrastructure'); await settle(() => d.querySelector('.live-server-address [data-platform-form=platform-domain]'), 'server address panel');
+  assert.ok(d.querySelector('.live-server-address').textContent.includes('Server address'));
+  assert.equal(d.querySelector('.live-server-address [data-platform-action=platform-domain-revert]'), null, 'no revert offer while the console uses the server IP');
+  const installation = plane.store.get('installation', 'server');
+  plane.options.resolve4 = async () => [installation.serverIP];
+  const addressForm = d.querySelector('[data-platform-form=platform-domain]');
+  addressForm.elements.domain.value = 'console.example.com';
+  submit(addressForm);
+  await settle(() => plane.store.list('operation').some(op => op.type === 'platform.domain'), 'platform domain job queued');
+  await plane.runNext();
+  await settle(() => plane.store.get('installation', 'server').preferredURL === 'https://console.example.com', 'platform domain job ran: ' + JSON.stringify(plane.store.list('operation').filter(op => op.type === 'platform.domain').map(op => ({ s: op.state, e: op.error, i: op.input }))));
+  await settle(() => d.querySelector('.live-server-address [data-platform-action=platform-domain-revert]'), 'panel shows the connected domain');
+  assert.equal(plane.options.publicURL, 'https://console.example.com');
+  click('.live-server-address [data-platform-action=platform-domain-revert]');
+  await settle(() => d.querySelector('.live-server-address [data-platform-form=platform-domain]') && !d.querySelector('.live-server-address [data-platform-action=platform-domain-revert]'), 'reverted to the server IP');
+  assert.equal(plane.store.get('installation', 'server').preferredURL, 'https://203.0.113.10');
+  assert.deepEqual(errors, []); process.stdout.write('Passed original connected UI: compact overview, measured monitoring, project-scoped application wizard, ZIP/folder/GitHub API jobs, protected environment, server File Manager extraction and file editing, and the server-address IP→domain→IP switch. Host execution uses a test adapter here.\n');
 } finally { w.dispatchEvent(new w.Event('pagehide')); dom.window.close(); await new Promise(resolve => server.close(resolve)); plane.close(); await rm(directory, { recursive: true, force: true }); }

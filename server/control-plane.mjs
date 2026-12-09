@@ -652,7 +652,7 @@ export class ControlPlane {
       if (method === 'POST' && id === 'revert') return result(revertPlatformDomain(this, actor));
       if (method === 'POST' && !id) {
         ensure(this.store.get('installation', 'server')?.completedAt, 'Finish onboarding before changing the platform address.', 409);
-        const job = this.enqueue(actor, 'platform.domain', { id: 'server' }, { hostname: String(input.hostname || '').trim().toLowerCase() }, key, null);
+        const job = this.enqueue(actor, 'platform.domain', { id: 'server' }, { hostname: String(input.hostname || input.domain || '').trim().toLowerCase() }, key, null);
         return result({ operation: job, state: platformDomainState(this) }, 202);
       }
       throw new Problem(405, 'Use POST to connect a platform domain or POST /platform-domain/revert to use the server IP.');

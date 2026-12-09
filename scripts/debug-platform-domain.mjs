@@ -1,0 +1,22 @@
+import { mkdtemp, mkdir, rm } from 'node:fs/promises';
+import { ControlPlane } from '../server/control-plane.mjs';
+import { createControlServer } from '../server/http.mjs';
+
+await mkdir('var/tests', { recursive: true });
+const directory = await mkdtemp('var/tests/pd-debug-');
+const plane = new ControlPlane({ directory, driver: { enabled: true, async configureConsole(hostname) { console.log('configureConsole called with', hostname); return { tls: true, url: 'https://' + hostname, certificate: 'test-cert', expiresAt: new Date(Date.now() + 80 * 86400e3).toISOString() }; } } });
+await plane.initialize('owner', 'Debug-password-123');
+plane.store.put('installation', { id: 'server', serverIP: '203.0.113.10', publicURL: 'https://203.0.113.10', preferredURL: 'https://203.0.113.10', domain: null, completedAt: new Date().toISOString() });
+plane.options.resolve4 = async () => ['203.0.113.10'];
+const server = createControlServer(plane); await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+const address = 'http://127.0.0.1:' + server.address().port;
+const login = await fetch(address + '/api/v1/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'owner', password: 'Debug-password-123' }) });
+const loginBody = await login.json();
+const headers = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + loginBody.token, 'Idempotency-Key': 'debug-platform-domain' };
+const post = await fetch(address + '/api/v1/platform-domain', { method: 'POST', headers, body: JSON.stringify({ mode: 'domain', hostname: 'console.example.com' }) });
+console.log('POST status', post.status, JSON.stringify(await post.json()).slice(0, 300));
+await plane.runNext();
+const ops = plane.store.list('operation').filter(op => op.type === 'platform.domain');
+for (const op of ops) console.log('operation:', op.state, op.error || '', JSON.stringify(op.logs || []).slice(0, 400));
+console.log('installation:', JSON.stringify(plane.store.get('installation', 'server')));
+await new Promise(resolve => server.close(resolve)); plane.close(); await rm(directory, { recursive: true, force: true });
