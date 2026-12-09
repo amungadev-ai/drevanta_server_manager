@@ -7,7 +7,7 @@ import { authenticate, ensure, Problem, digest } from './security.mjs';
 import { setupHTTP, remoteIP } from './setup-http.mjs';
 import { databaseToolHTTP } from './database-tools-http.mjs';
 import { previewHTTP } from './previews-http.mjs';
-import { cookieSession, consoleOrigin, requireCookieOrigin, writeSessionCookie } from './session-http.mjs';
+import { cookieSession, consoleOrigin, requireCookieOrigin, writeSessionCookie, browserOriginAllowed } from './session-http.mjs';
 import { webmailPage } from './webmail-page.mjs';
 
 const RELEASE_VERSION = (() => { try { return readFileSync(new URL('../VERSION', import.meta.url), 'utf8').trim() || '0.6.0'; } catch { return '0.6.0'; } })();
@@ -24,9 +24,7 @@ export function createControlServer(plane, options = {}) {
     try {
       const origin = request.headers.origin;
       if (origin) {
-        const local = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
-        const preferred = plane.store.get('installation', 'server')?.preferredURL;
-        ensure(origins.has(origin) || local || (preferred && origin === new URL(preferred).origin), 'This browser origin is not allowed by the control plane.', 403, 'origin_denied');
+        ensure(origins.has(origin) || browserOriginAllowed(plane, request, options, origin), 'This browser origin is not allowed by the control plane. Open the console from its HTTPS server address, or sign in from the server IP and connect this hostname in Settings.', 403, 'origin_denied');
         response.setHeader('Access-Control-Allow-Origin', origin); response.setHeader('Vary', 'Origin');
         response.setHeader('Access-Control-Allow-Headers', 'Authorization,Content-Type,Idempotency-Key,X-File-Name');
         response.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
