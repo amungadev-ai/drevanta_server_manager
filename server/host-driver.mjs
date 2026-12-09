@@ -368,9 +368,13 @@ export class HostDriver {
     try { await this.run('clamdscan', ['--fdpass', '--no-summary', context.object.path], { signal: context.signal, log: () => {}, timeout: 60000 }); context.log('The configured malware scanner accepted the file.'); return { clean: true }; }
     catch (error) { if (error.code === 'ENOENT') throw new Problem(503, 'clamdscan is unavailable; the file remains quarantined.', 'scanner_not_configured'); if (error.exitCode === 1) return { clean: false }; throw error; }
   }
+  async generateSshKey(input) {
+    ensure(this.options.proxySocket, 'Key pair generation needs the local host agent.', 503, 'host_not_configured');
+    return this.agent({ action: 'ssh.generate', type: input.type, comment: input.comment || '' });
+  }
   async ssh(context) {
-    const snapshot = context.store.list('sshKey'), keys = snapshot.filter(key => !key.revokedAt);
-    const markApplied = () => { for (const key of snapshot) { const current = context.store.get('sshKey', key.id); if (current && current.key === key.key && current.revokedAt === key.revokedAt) context.store.put('sshKey', { ...current, appliedAt: new Date().toISOString() }); } };
+    const snapshot = context.store.list('sshKey'), keys = snapshot.filter(key => key.authorized !== false);
+    const markApplied = () => { for (const key of snapshot) { const current = context.store.get('sshKey', key.id); if (current && current.key === key.key && current.authorized === key.authorized) context.store.put('sshKey', { ...current, appliedAt: key.authorized !== false ? new Date().toISOString() : null }); } };
     if (!this.options.sshHome && !this.options.sshAccount && this.options.proxySocket) { const observed = await this.agent({ action: 'ssh.reconcile', keys: keys.map(key => key.key) }); markApplied(); context.store.put('setting', { id: 'ssh', ...observed, checkedAt: new Date().toISOString() }); context.log('Applied public keys to the key-only unprivileged SSH account. Root access and unmanaged keys were preserved.'); return observed; }
     ensure(this.options.sshHome && this.options.sshAccount, 'Configure the managed SSH account and its home directory before applying keys.', 503, 'host_not_configured');
     const home = await realpath(this.options.sshHome), directory = join(home, '.ssh'), target = join(directory, 'authorized_keys');

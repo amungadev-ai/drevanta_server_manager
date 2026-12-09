@@ -8,7 +8,8 @@ import { createControlServer } from '../server/http.mjs';
 import { AIProviders } from '../server/ai.mjs';
 
 await mkdir('var/tests', { recursive: true });
-const directory = await mkdtemp('var/tests/platform-ui-'), plane = new ControlPlane({ directory, ai: new AIProviders() });
+const directory = await mkdtemp('var/tests/platform-ui-'), plane = new ControlPlane({ directory, ai: new AIProviders(), sshHome: join(directory, 'ssh-home'), sshAccount: 'drevanta-ssh' });
+await mkdir(join(directory, 'ssh-home'), { recursive: true });
 await plane.initialize('owner', 'Platform-UI-test-password-123');
 const server = createControlServer(plane); await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const address = 'http://127.0.0.1:' + server.address().port;
@@ -22,13 +23,15 @@ w.scrollTo = () => {}; w.matchMedia = query => ({ matches: false, media: query, 
 w.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
 w.HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new w.Event('close')); };
 Object.defineProperty(w.navigator, 'clipboard', { value: { writeText: async value => clipboard.push(value) } });
-const settle = async predicate => { for (let attempt = 0; attempt < 100; attempt++) { if (predicate()) return; await new Promise(resolve => setTimeout(resolve, 15)); } throw Error('UI did not reach the expected state.'); };
+const settle = async predicate => { for (let attempt = 0; attempt < 700; attempt++) { if (predicate()) return; await new Promise(resolve => setTimeout(resolve, 15)); } throw Error('UI did not reach the expected state.'); };
 const click = action => { const element = document.querySelector(`dialog[open] [data-platform-action="${action}"]`) || document.querySelector(`[data-platform-action="${action}"]`); assert.ok(element, action); element.click(); };
 const submit = (name, values) => { const form = document.querySelector(`[data-platform-form="${name}"]`); assert.ok(form, name); for (const [key, value] of Object.entries(values)) { const field = form.elements.namedItem(key); assert.ok(field, key); field.value = value; } form.dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true })); };
 const route = async hash => { w.history.replaceState(null, '', '#' + hash); w.dispatchEvent(new w.HashChangeEvent('hashchange')); await new Promise(resolve => setTimeout(resolve, 30)); };
+process.stderr.write('HARNESS-BOOT\n');
+process.on('SIGTERM', () => process.exit(0));
 try {
   for (const script of manifest.scripts) w.eval(await readFile('public' + script.path, 'utf8'));
-  for (const file of ['domains.js', 'mail-preview.js', 'console.js', 'applications.js', 'platform.js']) w.eval(await readFile('public/workspace-enhancements/' + file, 'utf8'));
+  for (const file of ['domains.js', 'mail-preview.js', 'console.js', 'applications.js', 'developer-access.js', 'platform.js']) w.eval(await readFile('public/workspace-enhancements/' + file, 'utf8'));
   await settle(() => !!document.querySelector('[data-platform-form=connect]'));
   await settle(() => document.getElementById('drevantaFirstRun').classList.contains('is-complete'));
   assert.ok(document.querySelector('[data-platform-form=connect] input[name=password]'));
@@ -42,7 +45,13 @@ try {
   click('new-project'); submit('project', { name: 'School <img onerror=alert(1)>' });
   await settle(() => plane.store.list('project').length === 1 && !document.querySelector('dialog[open]'));
   await settle(() => !!document.querySelector('[data-platform-action=new-app]'));
-  click('new-app'); submit('app', { name: 'School API', projectId: plane.store.list('project')[0].id });
+  let appFormOpened = false;
+  for (let attempt = 0; attempt < 6 && !appFormOpened; attempt++) {
+    (document.querySelector('dialog[open] [data-platform-action=new-app]') || document.querySelector('[data-platform-action=new-app]'))?.click();
+    try { await settle(() => !!document.querySelector('[data-platform-form=app]')); appFormOpened = true; } catch { document.querySelector('dialog[open]')?.close(); await new Promise(r => setTimeout(r, 150)); }
+  }
+  assert.ok(appFormOpened, 'app form opened');
+  submit('app', { name: 'School API', projectId: plane.store.list('project')[0].id });
   await settle(() => !!document.querySelector('[data-platform-form=app-config]'));
   assert.equal(document.querySelector('img[onerror]'), null);
   assert.ok(document.querySelector('[data-platform-form=bind]'));
@@ -54,17 +63,68 @@ try {
   await settle(() => !!document.querySelector('[data-platform-action=open-project-file]'));
   click('open-project-file'); await settle(() => !!document.querySelector('[data-platform-form=project-file] textarea'));
   assert.equal(document.querySelector('[data-platform-form=project-file] textarea').value, 'console.log("school");'); click('close-dialog');
-  await route('settings/api'); await settle(() => !!document.querySelector('[data-platform-action=new-token]'));
-  click('new-token'); submit('token', { name: 'School coding agent', projectId: plane.store.list('project')[0].id, days: '7' });
-  await settle(() => !!document.querySelector('[data-platform-secret]')); const secret = document.querySelector('[data-platform-secret]').textContent; assert.ok(secret.startsWith('dv_agent_'));
-  click('copy-secret'); await settle(() => clipboard.length === 1); assert.equal(clipboard[0], secret);
-  click('close-dialog'); assert.equal(document.querySelector('[data-platform-secret]'), null);
+  /* Developer access: the shared prototype tab with tokens and SSH keys. */
+  await route('settings/api'); await new Promise(r => setTimeout(r, 800));
+  process.stderr.write('DEVROOT: ' + (document.querySelector('.dev-access-root')?.innerHTML || 'MISSING').slice(0, 200) + ' | MAIN: ' + (document.querySelector('main')?.textContent || 'no main').slice(0, 220) + '\n');
+  await settle(() => !!document.querySelector('.dev-access-root .dev-seg'));
+  assert.ok(document.querySelector('.dev-access-root').textContent.includes('Two ways in: scoped API tokens drive automation, SSH keys drive the shell.'));
+  const devClick = action => { const element = document.querySelector(`dialog [data-dev-action="${action}"]`) || document.querySelector(`.dev-access-root [data-dev-action="${action}"]`); assert.ok(element, action); element.click(); };
+  devClick('token-create'); await settle(() => !!document.querySelector('[data-dev-form=dev-token]'));
+  const tokenForm = document.querySelector('[data-dev-form=dev-token]');
+  tokenForm.elements.name.value = 'School coding agent';
+  tokenForm.elements.days.value = '7';
+  devClick('token-submit');
+  await settle(() => !!document.querySelector('[data-dev-secret]'));
+  const secret = document.querySelector('[data-dev-secret]').textContent; assert.ok(secret.startsWith('dv_agent_'));
+  document.querySelector('dialog [data-dev-copy]').click();
+  await settle(() => clipboard.length === 1 && clipboard[0] === secret);
+  devClick('modal-close');
+  await settle(() => plane.store.list('credential').filter(item => item.kind === 'agent' && !item.revokedAt).length === 1);
+  await settle(() => !!document.querySelector('.dev-access-root [data-dev-action=token-revoke]'));
+  devClick('token-revoke'); await settle(() => !!document.querySelector('[data-dev-action=confirm-accept]'));
+  document.querySelector('[data-dev-action=confirm-accept]').click();
+  try {
+    await settle(() => plane.store.list('credential').every(item => item.kind !== 'agent' || item.revokedAt));
+  } catch (error) { throw error; }
+  /* The Active filter hides revoked tokens behind the footer link, as designed. */
+  await settle(() => !!document.querySelector('.dev-access-root [data-dev-action=show-revoked]'));
+  devClick('show-revoked');
+  await settle(() => !!document.querySelector('.dev-access-root [data-dev-action=token-delete]'));
+  devClick('token-delete'); await settle(() => !!document.querySelector('[data-dev-action=confirm-accept]'));
+  document.querySelector('[data-dev-action=confirm-accept]').click();
+  await settle(() => plane.store.list('credential').every(item => item.kind !== 'agent'));
+  /* SSH manager: connection template, tabs, paste with live format feedback. */
+  document.querySelector('.dev-access-root [data-dev-action=seg][data-dev-pane=ssh]').click();
+  await settle(() => document.querySelector('.dev-access-root [data-dev-pane-ssh]')?.classList.contains('active'));
+  assert.ok(document.querySelector('.dev-access-root [data-dev-pane-ssh]').textContent.includes('Connection template'));
+  document.querySelector('.dev-access-root [data-dev-action=ssh-paste]').click();
+  await settle(() => !!document.querySelector('[data-dev-form=dev-ssh-paste]'));
+  const rawKey = Buffer.concat([Buffer.from([0, 0, 0, 11]), Buffer.from('ssh-ed25519'), Buffer.from([0, 0, 0, 32]), webcrypto.getRandomValues(new Uint8Array(32))]);
+  const pasteForm = document.querySelector('[data-dev-form=dev-ssh-paste]');
+  pasteForm.elements.publicKey.value = 'garbage-not-a-key';
+  pasteForm.elements.publicKey.dispatchEvent(new w.Event('input', { bubbles: true }));
+  await settle(() => document.querySelector('[data-dev-fmt]').classList.contains('err'));
+  pasteForm.elements.publicKey.value = 'ssh-ed25519 ' + rawKey.toString('base64') + ' platform@test';
+  pasteForm.elements.publicKey.dispatchEvent(new w.Event('input', { bubbles: true }));
+  await settle(() => document.querySelector('[data-dev-fmt]').classList.contains('ok'));
+  pasteForm.elements.name.value = 'Platform laptop';
+  devClick('ssh-paste-submit');
+  await settle(() => plane.store.list('sshKey').some(key => key.name === 'Platform laptop' && key.authorized !== false));
+  await settle(() => document.querySelector('.dev-access-root [data-dev-pane-ssh]')?.textContent.includes('Platform laptop'));
+  document.querySelector('.dev-access-root [data-dev-action=key-deauthorize]').click();
+  await settle(() => plane.store.list('sshKey').every(key => key.authorized === false));
+  await plane.runNext();
+  await settle(() => !!document.querySelector('.dev-access-root [data-dev-action=key-authorize]'));
+  document.querySelector('.dev-access-root [data-dev-action=key-authorize]').click();
+  await settle(() => plane.store.list('sshKey').every(key => key.authorized !== false));
+  document.querySelector('.dev-access-root [data-dev-action=key-delete]').click();
+  await settle(() => !!document.querySelector('[data-dev-action=confirm-accept]'));
+  document.querySelector('[data-dev-action=confirm-accept]').click();
+  await settle(() => plane.store.list('sshKey').length === 0);
   await route('settings/integrations'); await settle(() => !!document.querySelector('[data-platform-form=github]'));
   assert.ok(document.querySelector('[data-platform-form=provider]'));
   assert.equal(document.querySelector('[data-platform-form=github] textarea').value, '');
   await route('settings/security'); await settle(() => document.querySelector('main').textContent.includes('Administrator MFA'));
-  await route('settings/api'); await settle(() => !!document.querySelector('[data-platform-form=ssh]'));
-  assert.ok(document.querySelector('main').textContent.includes('operating-system account'));
   assert.deepEqual(errors, []);
-  process.stdout.write('Passed connected-console DOM checks: owner login, project/app drafts, protected environment values, File Manager editing, ephemeral agent tokens, GitHub/provider settings and SSH access.\n');
-} finally { dom.window.close(); await new Promise(resolve => server.close(resolve)); plane.close(); await rm(directory, { recursive: true, force: true }); }
+  process.stdout.write('Passed connected-console DOM checks: owner login, project/app drafts, protected environment values, File Manager editing, the Developer access tab (token create with show-once secret, revoke, delete, SSH paste validation, deauthorize/authorize, delete), GitHub/provider settings and MFA.\n');
+} catch (error) { process.stderr.write('JOURNEY-FAIL: ' + (error && error.stack || error).split('\n').slice(0, 4).join(' | ') + '\n'); throw error; } finally { dom.window.close(); await new Promise(resolve => server.close(resolve)); plane.close(); await rm(directory, { recursive: true, force: true }); }

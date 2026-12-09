@@ -34,7 +34,9 @@ export function publicCredential(value) { const { hash, ...result } = value; ret
 export function issueCredential(store, actor, input) {
   owner(actor); const name = label(input.name), scopes = [...new Set(input.scopes || [])], projectIds = [...new Set(input.projectIds || [])];
   ensure(scopes.length && scopes.every(value => SCOPES.includes(value)), 'Choose valid permissions.');
-  ensure(projectIds.length && projectIds.every(value => store.get('project', value)), 'Choose at least one existing project.');
+  // An empty projectIds list is a deliberate workspace-wide token: it sees every
+  // project through visible(). Only listed projects must exist.
+  ensure(projectIds.every(value => store.get('project', value)), 'Choose an existing project.');
   const days = Number(input.days || 30); ensure(Number.isInteger(days) && days >= 1 && days <= 90, 'Expiry must be between 1 and 90 days.');
   const token = newSecret('dv_agent');
   const record = store.create('credential', { name, scopes, projectIds, hash: digest(token), suffix: token.slice(-6), owner: false, kind: 'agent', expiresAt: new Date(Date.now() + days * 86400_000).toISOString(), revokedAt: null });

@@ -49,6 +49,30 @@ def public_key(value):
     return parts[0] + ' ' + parts[1]
 
 
+def generate(data, config, root=pathlib.Path('/'), command=run):
+    """Create an SSH key pair on the host. The private half is returned to the
+    owner-only console and never persists outside a wiped temp directory."""
+    if not isinstance(data, dict) or set(data) != {'action', 'type', 'comment'} or data['action'] != 'ssh.generate':
+        raise ValueError('Unsupported SSH operation.')
+    types = {'ed25519': ['-t', 'ed25519'], 'rsa-4096': ['-t', 'rsa', '-b', '4096'], 'rsa-2048': ['-t', 'rsa', '-b', '2048']}
+    if data['type'] not in types:
+        raise ValueError('Choose ed25519, rsa-4096 or rsa-2048.')
+    comment = data['comment'] if isinstance(data['comment'], str) else ''
+    if len(comment) > 128 or '\n' in comment or '\r' in comment:
+        raise ValueError('The key comment must be a short single line.')
+    directory = pathlib.Path(tempfile.mkdtemp(prefix='.drevanta-keygen-'))
+    try:
+        keyfile = directory / 'generated_key'
+        command(['ssh-keygen', '-q', *types[data['type']], '-N', '', '-C', comment, '-f', str(keyfile)])
+        private = keyfile.read_text()
+        public = keyfile.with_name(keyfile.name + '.pub').read_text().strip()
+        listed = command(['ssh-keygen', '-lf', str(keyfile.with_name(keyfile.name + '.pub'))])
+        match = re.search(r'SHA256:[A-Za-z0-9+/]+', listed)
+        return {'ok': True, 'privateKey': private, 'publicKey': public, 'fingerprint': match.group(0) if match else '', 'keyType': data['type']}
+    finally:
+        shutil.rmtree(directory, ignore_errors=True)
+
+
 def reconcile(data, config, root=pathlib.Path('/'), command=run, account_lookup=pwd.getpwnam):
     if set(data) != {'action', 'keys'} or data['action'] != 'ssh.reconcile' or not isinstance(data['keys'], list) or len(data['keys']) > 25:
         raise ValueError('Unsupported SSH operation.')

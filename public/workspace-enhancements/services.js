@@ -14,7 +14,7 @@
     const modalNode = $('modal'); if (modalNode) { modalNode.dataset.operation = job.id; modalNode.dataset.operationTitle = title; delete modalNode.dataset.reconciling; }
     /* The watcher outlives the dialog: closing it early still ends with a
      * toast and a refreshed page once the server reaches a final state. */
-    if (terminal) { if (job.state === 'succeeded') { n.toast(title + ' completed.'); if (done) await done(job); else n.closeModal(); } else n.toast(job.error || title + ' did not complete.', 'error'); await context.refresh(); return; }
+    if (terminal) { const modalNode = $('modal'); if (modalNode) modalNode.dataset.reconciled = '1'; if (job.state === 'succeeded') { n.toast(title + ' completed.'); if (done) await done(job); else n.closeModal(); } else n.toast(job.error || title + ' did not complete.', 'error'); await context.refresh(); return; }
     timer = setTimeout(async () => { try { await watch(await context.request('/operations/' + job.id), title, done); } catch (error) { err(null, error); } }, 800);
   }
   async function userGrants(id, grants) { return context.request(`/database-users/${id}/grants`, 'PUT', { grants }); }

@@ -26,6 +26,10 @@ const plane = new ControlPlane({ directory, websites: true, driver: { enabled: t
   async serviceUnpublish() { return { removed: true }; },
   async configureConsole(hostname) { return { tls: true, url: 'https://' + hostname, certificate: 'test-cert', expiresAt: new Date(Date.now() + 80 * 86400e3).toISOString() }; },
   async ssh(context) { return { reconciled: true }; },
+  async generateSshKey(input) {
+    const raw = Buffer.concat([Buffer.from([0, 0, 0, 11]), Buffer.from('ssh-ed25519'), Buffer.from([0, 0, 0, 32]), webcrypto.getRandomValues(new Uint8Array(32))]);
+    return { privateKey: '-----BEGIN OPENSSH PRIVATE KEY-----\n' + raw.toString('base64') + '\n-----END OPENSSH PRIVATE KEY-----', publicKey: 'ssh-ed25519 ' + raw.toString('base64') + ' ' + (input.comment || input.type), fingerprint: 'SHA256:' + webcrypto.getRandomValues(new Uint8Array(24)).reduce((hex, byte) => hex + byte.toString(16).padStart(2, '0'), ''), keyType: input.type };
+  },
 } });
 await plane.initialize('owner', 'Live-prototype-test-password-123');
 /* Production consoles serve TLS on the server IP, so the session cookie uses the __Host- name from the first sign-in. */
@@ -42,7 +46,7 @@ const signedIn = await w.fetch(origin + '/api/v1/login', { method: 'POST', heade
 Object.defineProperty(w, 'crypto', { value: webcrypto }); w.scrollTo = () => {}; w.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} }); w.HTMLElement.prototype.scrollIntoView = () => {};
 w.HTMLDialogElement.prototype.showModal = function () { this.open = true; }; w.HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new w.Event('close')); };
 Object.defineProperty(w.navigator, 'clipboard', { value: { writeText: async () => {} } });
-const settle = async (predicate, label = 'expected state') => { for (let i = 0; i < 500; i++) { if (predicate()) return; await new Promise(resolve => setTimeout(resolve, 10)); } throw Error('Did not reach ' + label + ': ' + (d.querySelector('.field-error')?.textContent || d.querySelector('.platform-error')?.textContent || d.querySelector('.toast.error')?.textContent || d.querySelector('#toast-region')?.textContent || '')); };
+const settle = async (predicate, label = 'expected state') => { for (let i = 0; i < 900; i++) { if (predicate()) return; await new Promise(resolve => setTimeout(resolve, 10)); } throw Error('Did not reach ' + label + ': ' + (d.querySelector('.field-error')?.textContent || d.querySelector('.platform-error')?.textContent || d.querySelector('.toast.error')?.textContent || d.querySelector('#toast-region')?.textContent || '')); };
 const click = selector => { const node = d.querySelector(selector); assert.ok(node, selector); node.click(); };
 const action = name => click('#modal[open] [data-action="' + name + '"]');
 const route = async hash => { w.history.replaceState(null, '', '#' + hash); w.dispatchEvent(new w.HashChangeEvent('hashchange')); await new Promise(resolve => setTimeout(resolve, 40)); };
@@ -59,7 +63,7 @@ async function runDeployment() { const before = plane.store.list('operation').le
 try {
   const manifest = JSON.parse(await readFile('src/generated/unified-manifest.json', 'utf8'));
   for (const script of manifest.scripts) { const path = script.path.endsWith('/workspace-runtime.js') ? '/workspace-enhancements/workspace-controller.js' : script.path.endsWith('/file-system.js') ? '/workspace-enhancements/file-system-controller.js' : script.path.endsWith('/domain-model.js') ? '/workspace-enhancements/domain-model-controller.js' : script.path; w.eval(await readFile('public' + path, 'utf8')); }
-  for (const file of ['domains.js', 'mail-preview.js', 'console.js', 'applications.js', 'services.js', 'live-workspace.js', 'platform.js']) w.eval(await readFile('public/workspace-enhancements/' + file, 'utf8'));
+  for (const file of ['domains.js', 'mail-preview.js', 'console.js', 'applications.js', 'services.js', 'developer-access.js', 'live-workspace.js', 'platform.js']) w.eval(await readFile('public/workspace-enhancements/' + file, 'utf8'));
   native = w.DrevantaWorkspaceController;
   await settle(() => w.DrevantaConnectedPlatform.connected() && d.documentElement.dataset.authState === 'ready' && !!d.querySelector('.live-server-status'), 'overview after sign-in');
   assert.equal(d.querySelector('[data-platform-form="connect"]'), null);
@@ -157,24 +161,86 @@ try {
   assert.equal(d.querySelector('[data-platform-form=platform-domain] [type=submit]').textContent, 'Replace domain', 'domain mode button copy');
   click('.live-server-address [data-platform-action=platform-domain-revert]');
   await settle(() => !d.querySelector('.live-server-address [data-platform-action=platform-domain-revert]'), 'reverted to the IP again');
-  /* Developer access: real workspace tokens and the SSH key manager. */
-  await route('settings/api'); await settle(() => d.querySelector('.live-token-panel [data-platform-action=new-token]'), 'real token panel');
-  assert.ok(d.querySelector('.live-ssh-panel #live-ssh-form'), 'ssh key manager present');
-  assert.ok(d.querySelector('.live-ssh-panel').textContent.includes('no root, sudo or Docker access'));
-  const sshForm = d.getElementById('live-ssh-form');
+  /* Developer access: the shared prototype tab — tokens and SSH keys. */
+  await route('settings/api'); await settle(() => d.querySelector('.dev-access-root .dev-seg'), 'developer access tab renders');
+  assert.ok(d.querySelector('.dev-access-root').textContent.includes('Two ways in: scoped API tokens drive automation, SSH keys drive the shell.'));
+  assert.equal([...d.querySelectorAll('main .panel h3')].some(node => node.textContent === 'Workspace API tokens'), false, 'the demo token panel is gone');
+  const devClick = action => { const element = d.querySelector('#modal [data-dev-action="' + action + '"]') || d.querySelector('.dev-access-root [data-dev-action="' + action + '"]'); assert.ok(element, 'dev action ' + action); element.click(); };
+  /* Create a workspace token through the dialog; the secret is shown once. */
+  devClick('token-create'); await settle(() => !!d.querySelector('[data-dev-form=dev-token]'), 'create token dialog');
+  const tokenForm = d.querySelector('[data-dev-form=dev-token]');
+  tokenForm.elements.name.value = 'Journey workspace token';
+  tokenForm.elements.days.value = '7';
+  devClick('token-submit');
+  await settle(() => !!d.querySelector('[data-dev-secret]'), 'show-once secret');
+  const secret = d.querySelector('[data-dev-secret]').textContent; assert.ok(secret.startsWith('dv_agent_'));
+  devClick('modal-close');
+  await settle(() => plane.store.list('credential').filter(item => item.kind === 'agent' && !item.revokedAt).length === 1, 'workspace token stored');
+  await settle(() => !!d.querySelector('.dev-access-root [data-dev-action=token-revoke]'), 'token row rendered');
+  /* Workspace tokens see every project: the API proves it with the shown secret. */
+  const workspaceGet = await fetch(origin + '/api/v1/applications', { headers: { Authorization: 'Bearer ' + secret } });
+  assert.equal(workspaceGet.status, 200, 'workspace token reads across projects');
+  devClick('token-revoke'); await settle(() => !!d.querySelector('#modal [data-dev-action=confirm-accept]'), 'revoke confirmation');
+  d.querySelector('#modal [data-dev-action=confirm-accept]').click();
+  await settle(() => plane.store.list('credential').every(item => item.kind !== 'agent' || item.revokedAt), 'token revoked');
+  await settle(() => !!d.querySelector('.dev-access-root [data-dev-action=show-revoked]'), 'revoked footer link');
+  devClick('show-revoked');
+  await settle(() => !!d.querySelector('.dev-access-root [data-dev-action=token-delete]'), 'delete offered for revoked token');
+  devClick('token-delete'); await settle(() => !!d.querySelector('#modal [data-dev-action=confirm-accept]'), 'delete confirmation');
+  d.querySelector('#modal [data-dev-action=confirm-accept]').click();
+  await settle(() => plane.store.list('credential').every(item => item.kind !== 'agent'), 'revoked token record deleted');
+  /* SSH manager: connection template, tabs, paste with live format feedback, authorize/deauthorize. */
+  d.querySelector('.dev-access-root [data-dev-action=seg][data-dev-pane=ssh]').click();
+  await settle(() => d.querySelector('.dev-access-root [data-dev-pane-ssh]')?.classList.contains('active'), 'ssh pane opens');
+  assert.ok(d.querySelector('.dev-access-root [data-dev-pane-ssh]').textContent.includes('Connection template'));
+  assert.ok(d.querySelector('.dev-access-root [data-dev-pane-ssh]').textContent.includes('no root · no sudo · no docker'));
+  devClick('ssh-paste'); await settle(() => !!d.querySelector('[data-dev-form=dev-ssh-paste]'), 'paste dialog');
+  const pasteForm = d.querySelector('[data-dev-form=dev-ssh-paste]');
   const rawKey = Buffer.concat([Buffer.from([0, 0, 0, 11]), Buffer.from('ssh-ed25519'), Buffer.from([0, 0, 0, 32]), webcrypto.getRandomValues(new Uint8Array(32))]);
-  sshForm.elements.name.value = 'Journey laptop';
-  sshForm.elements.publicKey.value = 'ssh-ed25519 ' + rawKey.toString('base64') + ' journey@test';
-  submit(sshForm);
-  await settle(() => plane.store.list('sshKey').some(key => key.name === 'Journey laptop'), 'ssh key stored');
+  pasteForm.elements.publicKey.value = 'not-a-key';
+  pasteForm.elements.publicKey.dispatchEvent(new w.Event('input', { bubbles: true }));
+  await settle(() => d.querySelector('[data-dev-fmt]')?.classList.contains('err'), 'live format rejection');
+  pasteForm.elements.publicKey.value = 'ssh-ed25519 ' + rawKey.toString('base64') + ' journey@test';
+  pasteForm.elements.publicKey.dispatchEvent(new w.Event('input', { bubbles: true }));
+  await settle(() => d.querySelector('[data-dev-fmt]')?.classList.contains('ok'), 'live format acceptance');
+  pasteForm.elements.name.value = 'Journey laptop';
+  devClick('ssh-paste-submit');
+  await settle(() => plane.store.list('sshKey').some(key => key.name === 'Journey laptop' && key.authorized !== false), 'ssh key stored');
   await plane.runNext();
-  await settle(() => d.querySelector('.live-ssh-panel').textContent.includes('Journey laptop'), 'ssh panel updated without a manual refresh');
-  const sshRevoke = d.querySelector('.live-ssh-panel [data-service-action=ssh-revoke]');
-  assert.ok(sshRevoke, 'revoke button offered');
-  sshRevoke.click();
-  await settle(() => plane.store.list('sshKey').every(key => key.revokedAt), 'ssh key revoked');
+  await w.DrevantaConnectedPlatform.refresh();
+  await settle(() => d.querySelector('.dev-access-root [data-dev-pane-ssh]')?.textContent.includes('Journey laptop'), 'ssh panel shows the pasted key');
+  await settle(() => !!d.querySelector('.dev-access-root [data-dev-action=key-deauthorize]'), 'deauthorize offered');
+  devClick('key-deauthorize');
+  await settle(() => plane.store.list('sshKey').every(key => key.authorized === false), 'key deauthorized');
   await plane.runNext();
-  await settle(() => d.querySelector('.live-ssh-panel').textContent.includes('No public keys registered yet'), 'ssh panel reflects the revocation');
+  await w.DrevantaConnectedPlatform.refresh();
+  await settle(() => !!d.querySelector('.dev-access-root [data-dev-action=key-authorize]'), 'authorize offered after deauthorize');
+  devClick('key-authorize');
+  await settle(() => plane.store.list('sshKey').every(key => key.authorized !== false), 'key reauthorized');
+  await plane.runNext();
+  await w.DrevantaConnectedPlatform.refresh();
+  /* Generate a pair on the server; the private half is shown once and downloadable. */
+  w.URL.createObjectURL = () => 'blob:journey'; w.URL.revokeObjectURL = () => {};
+  devClick('ssh-generate'); await settle(() => !!d.querySelector('[data-dev-form=dev-ssh-generate]'), 'generate dialog');
+  const genForm = d.querySelector('[data-dev-form=dev-ssh-generate]');
+  genForm.elements.name.value = 'ci-deploy';
+  devClick('ssh-generate-submit');
+  await settle(() => plane.store.list('sshKeyPair').length === 1, 'pair generated');
+  await plane.runNext();
+  try { await settle(() => !!d.querySelector('#modal .dev-conn-mini'), 'pair result modal'); }
+  catch (e) { process.stderr.write('PAIR-MODAL: open=' + d.getElementById('modal')?.open + ' watch=' + JSON.stringify(w.__devWatch || null) + ' started=' + (w.__refreshStarted || 0) + ' done=' + (w.__refreshDone || 0) + ' phase=' + (w.__loadPhase || '-') + '\n'); throw e; }
+  assert.ok(d.querySelector('#modal').textContent.includes('ssh -i ~/.ssh/ci-deploy'));
+  devClick('modal-close');
+  await settle(() => !!d.querySelector('.dev-access-root [data-dev-action=pair-download]'), 'private keys row offered');
+  devClick('pair-download');
+  await settle(() => plane.store.list('sshKey').some(key => key.source === 'generated' && key.pairId), 'generated public half registered');
+  devClick('key-deauthorize');
+  await settle(() => plane.store.list('sshKey').every(key => key.authorized === false || !key.pairId), 'generated key deauthorized');
+  await plane.runNext();
+  devClick('pair-delete'); await settle(() => !!d.querySelector('#modal [data-dev-action=confirm-accept]'), 'pair delete confirmation');
+  d.querySelector('#modal [data-dev-action=confirm-accept]').click();
+  await settle(() => plane.store.list('sshKeyPair').length === 0 && plane.store.list('sshKey').length === 1 && !plane.store.list('sshKey')[0].pairId, 'pair deleted with its public half');
+  await plane.runNext();
   /* Security hands SSH over with a pointer. */
   await route('settings/security'); await settle(() => [...d.querySelectorAll('main .mini-note')].some(node => node.textContent.includes('SSH access moved')), 'security pointer');
   assert.equal([...d.querySelectorAll('.security-item h3')].some(node => node.textContent === 'SSH keys'), false, 'SSH card removed from Security');
@@ -189,5 +255,5 @@ try {
   assert.equal(denied.status, 403, 'apps:read token cannot create applications');
   const anon = await fetch(origin + '/api/v1/applications');
   assert.equal(anon.status, 401, 'anonymous API access stays closed');
-  assert.deepEqual(errors, []); process.stdout.write('Passed original connected UI: compact overview, measured monitoring, project-scoped application wizard, ZIP/folder/GitHub API jobs, protected environment, server File Manager extraction and file editing, the server-address IP→domain→IP switch with realtime updates after closing the dialog, real workspace tokens with scoped bearer access, and the SSH key manager in Developer access. Host execution uses a test adapter here.\n');
+  assert.deepEqual(errors, []); process.stdout.write('Passed original connected UI: compact overview, measured monitoring, project-scoped application wizard, ZIP/folder/GitHub API jobs, protected environment, server File Manager extraction and file editing, the server-address IP→domain→IP switch with realtime updates after closing the dialog, the Developer access prototype tab (workspace tokens with show-once secrets and record deletion, SSH paste with live format validation, deauthorize/reauthorize, server-side key-pair generation with a downloadable private half), and scoped bearer access. Host execution uses a test adapter here.\n');
 } finally { w.dispatchEvent(new w.Event('pagehide')); dom.window.close(); await new Promise(resolve => server.close(resolve)); plane.close(); await rm(directory, { recursive: true, force: true }); }

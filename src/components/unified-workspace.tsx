@@ -28,6 +28,7 @@ export function UnifiedWorkspace({ children, initialRoute='' }:{children:ReactNo
         await loadScript('/workspace-enhancements/applications.js');
         await loadScript('/workspace-enhancements/services.js');
         await loadScript('/workspace-enhancements/email.js');
+        await loadScript('/workspace-enhancements/developer-access.js');
         await loadScript('/workspace-enhancements/live-workspace.js');
         await loadScript('/workspace-enhancements/platform.js');
         const frame=document.getElementById('drevantaFirstRun');
@@ -46,6 +47,7 @@ export function UnifiedWorkspace({ children, initialRoute='' }:{children:ReactNo
     <link rel="stylesheet" href="/workspace-enhancements/domains.css" precedence="domain-workspace-refinement" />
     <link rel="stylesheet" href="/workspace-enhancements/console.css" precedence="console-refinement" />
     <link rel="stylesheet" href="/workspace-enhancements/platform.css" precedence="platform-refinement" />
+    <link rel="stylesheet" href="/workspace-enhancements/developer-access.css" precedence="developer-access-refinement" />
     {children}
     {!loaded && <div className="unified-bootstrap" role={error?'alert':'status'}>{error?<><strong>The workspace could not load.</strong><span>{error}</span><button onClick={()=>location.reload()}>Retry</button></>:'Loading Drevanta…'}</div>}
   </div>;

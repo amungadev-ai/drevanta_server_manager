@@ -37,7 +37,7 @@
     if (!response.ok) { if (response.status === 401 && authenticated() && outcome.error?.code === 'authentication_required') { token = ''; cookieSession = false; session = null; data = {}; renderKey = ''; if (normalConsole && status?.initialized && !booting) signIn(); } const error = Error(outcome.error?.message || `The server returned ${response.status}.`); error.code = outcome.error?.code; error.status = response.status; error.preview = response.status === 404; throw error; }
     return outcome;
   }
-  function toast(message, error = false) { const root = document.getElementById('toast-region'); if (!root) return; const element = document.createElement('div'); element.className = 'toast' + (error ? ' error' : ''); element.setAttribute('role', error ? 'alert' : 'status'); element.textContent = message; root.append(element); setTimeout(() => element.remove(), 6000); }
+  function toast(message, error = false) { const root = typeof document !== 'undefined' && document.getElementById && document.getElementById('toast-region'); if (!root) return; const element = document.createElement('div'); element.className = 'toast' + (error ? ' error' : ''); element.setAttribute('role', error ? 'alert' : 'status'); element.textContent = message; root.append(element); setTimeout(() => element.remove(), 6000); }
   function modal(title, content) {
     closeModal(); dialog = document.createElement('dialog'); dialog.className = 'platform-dialog';
     dialog.innerHTML = `<div class="platform-dialog-heading"><h2>${escape(title)}</h2>${button('Close', 'close-dialog', '', 'ghost')}</div><div class="platform-dialog-body">${content}</div>`;
@@ -56,9 +56,12 @@
   function projectCreation() { modal('Create a project', form('project', field('Project name', 'name', '', 'text', 'Group this application’s backend, database and private files.'), 'Create project')); }
   async function load() {
     if (!authenticated()) return;
+    window.__loadPhase = 'session';
     session = await request('/session');
     const collections = [['projects', '/projects'], ['apps', '/applications'], ['databases', '/databases'], ['buckets', '/storage'], ['jobs', '/operations'], ['archives', '/file-archives'], ['dbUsers', '/database-users'], ['websites', '/websites'], ['services', '/services']];
+    window.__loadPhase = 'collections';
     const results = await Promise.allSettled(collections.map(([, path]) => request(path)));
+    window.__loadPhase = 'collections-done';
     const failed = [];
     results.forEach((outcome, index) => { const name = collections[index][0]; if (outcome.status === 'fulfilled') data[name] = outcome.value; else { failed.push(name); if (data[name] === undefined) data[name] = []; } });
     if (selectedProject && !data.projects.some(project => project.id === selectedProject)) selectedProject = '';
@@ -109,18 +112,12 @@
     const providers = await request('/ai/providers');
     return panel('AI providers', 'DeepSeek and OpenAI can use bounded platform tools. Gemini currently supports protected credentials and model testing.', table(['Provider', 'Model', 'Connection', ''], providers.map(provider => `<tr><td>${escape(provider.id)} · …${escape(provider.suffix)}</td><td>${escape(provider.model)}</td><td>${state(provider.status)}</td><td>${button('Test model', 'provider-test', provider.id, 'small')}${button('Remove', 'provider-remove', provider.id, 'small ghost')}</td></tr>`)) + `<details class="platform-disclosure" ${providers.length ? '' : 'open'}><summary>Configure a provider</summary>${form('provider', `<div class="platform-fields">${select('Provider', 'provider', [['deepseek', 'DeepSeek'], ['openai', 'OpenAI'], ['gemini', 'Gemini']])}${field('Model ID', 'model', '', 'text', 'Use a model available to your provider account.')}${field('API key', 'key', '', 'password', 'The saved key is never returned to the browser.')}</div>`, 'Save provider')}</details>`);
   }
-  async function accessSettings() {
-    const tokens = await request('/tokens');
-    return panel('Agent API tokens', 'Project restrictions, permissions, expiry and revocation are enforced by the server.', tokens.length ? table(['Name', 'Projects', 'Expires', 'State', ''], tokens.map(item => `<tr><td><strong>${escape(item.name)}</strong><small>…${escape(item.suffix)}</small></td><td>${escape(item.projectIds.map(id => data.projects.find(project => project.id === id)?.name || id).join(', '))}</td><td>${escape(new Date(item.expiresAt).toLocaleDateString())}</td><td>${state(item.revokedAt ? 'revoked' : Date.parse(item.expiresAt) < Date.now() ? 'expired' : 'active')}</td><td>${!item.revokedAt ? button('Revoke', 'revoke-token', item.id, 'small ghost') : ''}</td></tr>`)) : empty('Create a restricted token for your coding agent, CLI or integration.'), button('Create token', 'new-token', '', 'primary')) + panel('Direct agent deployment', 'GitHub is optional. All adapters submit the same resource and deployment operations.', `<div class="platform-resource-row"><strong>CLI</strong><code>node server/cli.mjs help</code></div><div class="platform-resource-row"><strong>MCP adapter</strong><code>node server/mcp.mjs</code></div><p class="small muted">Set DREVANTA_URL and DREVANTA_TOKEN in the agent’s protected environment. DREVANTA_AGENT_ROOT restricts local source uploads.</p><a class="text-button" href="/platform-api.md" target="_blank" rel="noopener">API and agent guide</a>`);
-  }
+
   async function mfaSettings() {
     const mfa = await request('/mfa');
     return panel('Administrator MFA', 'Protect future sign-ins with an authenticator. Recovery codes each work once.', `<div class="platform-status-row">${state(mfa.enabled ? 'enabled' : 'disabled')}<span>${mfa.enabled ? mfa.recoveryCodesRemaining + ' recovery codes remaining' : 'Password sign-in'}</span></div><div class="platform-row-actions">${mfa.enabled ? button('Replace recovery codes', 'mfa-manage', 'recovery') + button('Disable MFA', 'mfa-manage', 'disable', 'ghost') : button('Set up authenticator', 'mfa-manage', 'enrollment')}</div>`);
   }
-  async function sshSettings() {
-    const ssh = await request('/ssh-keys');
-    return panel('SSH access', 'SSH grants the configured operating-system account’s permissions. API project restrictions do not restrict its shell.', `<div class="platform-status-row">${state(ssh.configured ? 'configured' : 'not_configured')}<span>${escape(ssh.account || 'No managed OS account')}</span></div>${table(['Key', 'Fingerprint', 'Applied', ''], ssh.keys.map(key => `<tr><td><strong>${escape(key.name)}</strong></td><td><code>${escape(key.fingerprint)}</code></td><td>${state(key.revokedAt ? 'revoked' : key.appliedAt ? 'applied' : 'pending')}</td><td>${!key.revokedAt ? button('Revoke', 'revoke-ssh', key.id, 'small ghost') : ''}</td></tr>`))}<details class="platform-disclosure"><summary>Add a public key</summary>${form('ssh', field('Key name', 'name') + textArea('SSH public key', 'publicKey', '', 'Ed25519 or RSA. Keep the private key with your agent or SSH client.'), 'Register public key')}</details>`);
-  }
+
   function platformDomainPanel() {
     const current = data.platformDomain, connected = current?.mode === 'domain';
     const facts = connected
@@ -129,10 +126,36 @@
     return panel('Server address', 'Serve this console on your own domain — the same choice onboarding offered — or on the server IP, with an automatic Let’s Encrypt certificate. Application domains are managed separately in Domains & DNS.', facts + (connected ? button('Use the server IP address instead', 'platform-domain-revert', '', 'ghost') : '') + form('platform-domain', field('Server domain', 'domain', connected ? current.domain || '' : current.suggestedDomain || '', 'text', 'The hostname needs an A record pointing at ' + escape(current?.serverIP || 'this server’s IP') + '. Issuing the certificate takes up to a minute; the console keeps serving throughout.'), connected ? 'Replace domain' : 'Add custom address'));
   }
   function settingsTabs(section) { return `<div class="tabs" role="tablist">${[['general', 'General'], ['infrastructure', 'Infrastructure'], ['security', 'Security & backups'], ['integrations', 'Integrations'], ['api', 'Developer access'], ['account', 'Account & access']].map(([id, title]) => `<button type="button" class="tab ${id === section ? 'active' : ''}" role="tab" aria-selected="${id === section}" data-platform-action="settings-section" data-id="${id}">${title}</button>`).join('')}</div>`; }
+  /* Poll an operation to its terminal state, then bring the page up to date —
+   * the same realtime contract the live workspace's watcher provides. */
+  async function watchOperation(operation, title) {
+    let job = typeof operation === 'string' ? await request('/operations/' + operation) : operation;
+    const terminal = ['succeeded', 'failed', 'blocked', 'canceled', 'recovery_required'];
+    while (!terminal.includes(job.state)) { await new Promise(resolve => setTimeout(resolve, 300)); job = await request('/operations/' + job.id); }
+    if (job.state === 'succeeded') toast(title + ' completed.');
+    else toast(job.error || title + ' did not complete.', true);
+    await refresh();
+    return job;
+  }
+  /* The Developer access tab is rendered by the shared developer-access module;
+   * this adapter supplies the platform transport, dialogs and watcher. */
+  async function renderDeveloperAccess(node) {
+    if (!window.DrevantaDeveloperAccess) return;
+    await window.DrevantaDeveloperAccess.render(node, {
+      request: (path, method, body) => request(path, method, body),
+      watch: (operation, title, done) => watchOperation(operation, title).then(job => done && done(job)),
+      modal: { set: (title, sub, body, actions) => modal(title, (sub ? `<p class="platform-lede">${sub}</p>` : '') + body + (actions ? `<div class="dev-modal-actions">${actions}</div>` : '')), close: closeModal, node: () => dialog, open: () => !!dialog },
+      toast: (message, isError) => toast(message, isError),
+      refresh, escape,
+      owner: session?.owner !== false,
+      data: { projects: data.projects || [], ssh: null },
+      origin: location.origin, host: location.hostname, stateKey: 'platform'
+    });
+  }
   async function settingsPage(section) {
     let content = '';
     if (section === 'integrations') content = await githubSettings() + await providerSettings();
-    if (section === 'api') content = await accessSettings() + await sshSettings();
+    if (section === 'api') content = '<div class="dev-access-root" data-dev-root="1"><div class="dev-empty"><strong>Developer access</strong>Loading tokens and SSH keys…</div></div>';
     if (section === 'security') content = await mfaSettings();
     if (section === 'infrastructure') content = platformDomainPanel() + panel('Local control plane', 'Host execution and optional services are activated on your VPS.', `<div class="platform-resource-row"><strong>API</strong>${state('connected')}</div><div class="platform-resource-row"><strong>Host execution</strong>${state(status?.hostExecutionEnabled ? 'enabled' : 'disabled')}</div><div class="platform-resource-row"><strong>File scanning</strong>${state(status?.scannerConfigured ? 'configured' : 'not_configured')}</div><div class="platform-resource-row"><strong>SSH account</strong>${state(status?.sshConfigured ? 'configured' : 'not_configured')}</div><p class="small muted">These are configuration states. Individual jobs verify actual outcomes. The server address remains usable independently of an optional custom hostname.</p><a class="text-button" href="/platform-setup.md" target="_blank" rel="noopener">VPS setup and recovery</a>`);
     return '<div class="page-header"><div><h1>Settings</h1><p>Connected integration and access settings.</p></div></div>' + settingsTabs(section) + content;
@@ -168,10 +191,14 @@
       else html = heading('Overview', 'Your connected application resources and observed jobs.', button('New application', 'new-app', '', 'primary')) + `<div class="platform-summary">${[['Applications', scoped('apps').length], ['Databases', scoped('databases').length], ['Private storage', scoped('buckets').length], ['Jobs needing attention', scoped('jobs').filter(job => ['failed', 'blocked', 'recovery_required'].includes(job.state)).length]].map(([text, count]) => `<div><strong>${count}</strong><span>${text}</span></div>`).join('')}</div>` + assistant();
       if (route().join('/') !== path.join('/')) return;
       main.innerHTML = `<div class="platform-workspace" data-platform-render="${escape(key)}">${html}</div>`; renderKey = key;
+      const devRoot = main.querySelector('[data-dev-root]');
+      if (devRoot) renderDeveloperAccess(devRoot).catch(error => { devRoot.innerHTML = `<div class="dev-empty"><strong>Developer access could not load</strong>${escape(error.message)}</div>`; });
     } catch (error) { main.innerHTML = `<div class="platform-workspace" data-platform-render="${escape(key)}">${connection()}<p class="platform-error" role="alert">${escape(error.message)}</p>${link('Applications', 'applications')}${button('Retry', 'refresh')}</div>`; }
     finally { busy = false; if (route().join('/') !== path.join('/')) setTimeout(() => render(), 0); }
   }
-  async function refresh() { await load(); renderKey = ''; await render(); }
+  /* load() alone does not re-render the current route: clear the render marker
+   * so the guard in render() rebuilds the page with the fresh collections. */
+  async function refresh() { const token = (window.__refreshStarted = (window.__refreshStarted || 0) + 1); window.__loadPhase = 'refresh-load'; await load(); window.__loadPhase = 'refresh-render'; main.querySelector('[data-platform-render]')?.removeAttribute('data-platform-render'); await render(); window.__loadPhase = 'refresh-done'; window.__refreshDone = token; }
   async function showJob(id, automatic = false) {
     const job = await request('/operations/' + id); if (automatic && currentJob !== id) return;
     const content = `<div class="platform-status-row">${state(job.state)}<span>${escape(job.type)}</span></div>${job.error ? `<p class="platform-error">${escape(job.error)}</p>` : ''}<pre class="platform-log">${escape(job.logs.map(line => `${line.at} ${line.message}`).join('\n') || 'Waiting for worker output.')}</pre>${job.result ? `<pre class="platform-log">${escape(JSON.stringify(job.result, null, 2))}</pre>` : ''}<div class="platform-row-actions">${button('Refresh status', 'open-job', id)}${['queued', 'running'].includes(job.state) ? button('Cancel operation', 'cancel-job', id, 'ghost') : ''}</div>`;
@@ -185,10 +212,7 @@
     else toast(job.error || 'The operation finished with ' + job.state + '.', true);
     await refresh();
   }
-  function tokenForm() {
-    const scopes = session?.scopes || [];
-    modal('Create agent token', form('token', field('Token name', 'name') + select('Project', 'projectId', projectOptions(), selectedProject) + select('Expires after', 'days', [['7', '7 days'], ['30', '30 days'], ['90', '90 days']], '30') + `<fieldset class="platform-permissions"><legend>Permissions</legend>${scopes.map(scope => `<label class="checkbox-label"><input type="checkbox" name="scopes" value="${escape(scope)}" ${['apps:read', 'sources:write', 'deployments:write', 'logs:read', 'jobs:read'].includes(scope) ? 'checked' : ''}>${escape(scope)}</label>`).join('')}</fieldset><p class="small muted">Add application, database and storage write permissions only if this agent should create or configure those resources.</p>`, 'Create token'));
-  }
+
   document.addEventListener('submit', async event => {
     const element = event.target.closest?.('[data-platform-form]'); if (!element) return; event.preventDefault(); event.stopImmediatePropagation();
     const output = element.querySelector('[data-platform-error]'), submit = element.querySelector('[type=submit]'); if (submit.disabled) return;
@@ -211,7 +235,6 @@
         case 'media-upload': { const file = new FormData(element).get('file'); if (!(file instanceof File) || !file.size) throw Error('Choose a photograph or document.'); const outcome = await request(`/storage/${id}/objects`, 'POST', file, { type: file.type || 'application/octet-stream', filename: file.name }); operation = outcome.operation; break; }
         case 'project-file': await request(`/applications/${values.applicationId}/files`, 'PUT', { path: values.path, content: values.content, directory: values.directory === 'on' }); break;
         case 'project-archive': { const file = new FormData(element).get('file'); if (!(file instanceof File) || !file.size) throw Error('Choose a project ZIP.'); await request(`/applications/${values.applicationId}/files/archive?path=${encodeURIComponent(values.path)}`, 'POST', file, { type: 'application/zip' }); fileApp = values.applicationId; filePath = values.path; filesTab = 'projects'; break; }
-        case 'token': { const outcome = await request('/tokens', 'POST', { name: values.name, projectIds: [values.projectId], scopes: new FormData(element).getAll('scopes'), days: Number(values.days) }); modal('Copy the token now', `<p>This token is shown once. Store it in your agent’s protected environment.</p><pre class="platform-secret" data-platform-secret>${escape(outcome.token)}</pre>${button('Copy token', 'copy-secret')}<p class="small muted">${escape(outcome.credential.projectIds.map(value => data.projects.find(project => project.id === value)?.name || value).join(', '))} · expires ${escape(new Date(outcome.credential.expiresAt).toLocaleDateString())}</p>`); await load(); return; }
         case 'github': await request('/integrations/github', 'PUT', values); break;
         case 'platform-domain': { const outcome = await request('/platform-domain', 'POST', { mode: 'domain', hostname: (values.domain || '').trim().toLowerCase() }); await showJob(outcome.operation.id); await refresh(); return; }
         case 'mfa': {
@@ -244,9 +267,7 @@
         case 'disconnect': if (authenticated() && session?.owner) await request('/session', 'DELETE').catch(() => {}); token = ''; cookieSession = false; session = null; data = {}; closeModal(); location.reload(); return;
         case 'refresh': await refresh(); return;
         case 'new-project': projectCreation(); return;
-        case 'new-app': if (!data.projects?.length) { projectCreation(); return; } modal('Create application draft', form('app', select('Project', 'projectId', projectOptions(), selectedProject) + field('Application name', 'name') + '<p class="small muted">Connect dependencies and choose GitHub, ZIP or File Manager before its first deployment.</p>', 'Create application')); return;
-        case 'new-token': tokenForm(); return;
-        case 'copy-secret': await navigator.clipboard.writeText(dialog.querySelector('[data-platform-secret]').textContent); toast('Token copied.'); return;
+        case 'new-app': { if (!data.projects?.length) await load(); if (!data.projects?.length) { projectCreation(); return; } modal('Create application draft', form('app', select('Project', 'projectId', projectOptions(), selectedProject) + field('Application name', 'name') + '<p class="small muted">Connect dependencies and choose GitHub, ZIP or File Manager before its first deployment.</p>', 'Create application')); return; }
         case 'revoke-token': await request('/tokens/' + id, 'DELETE'); break;
         case 'platform-domain-revert': await request('/platform-domain/revert', 'POST', {}); await refresh(); toast('The console uses the server IP address again. The custom hostname stays reachable.'); return;
         case 'settings-section': location.hash = '#settings/' + id; return;
@@ -302,7 +323,7 @@
       window.dispatchEvent(new HashChangeEvent('hashchange')); await render();
     } catch (error) { token = ''; session = null; toast(error.message, true); }
   });
-  window.DrevantaConnectedPlatform = Object.freeze({ refresh, connected: authenticated, serverAddressPanel: async () => { try { await load(); } catch { /* serve the last known state */ } return platformDomainPanel(); }, tokenPanel: async () => { try { await load(); } catch { /* serve the last known state */ } return accessSettings(); } });
+  window.DrevantaConnectedPlatform = Object.freeze({ refresh, connected: authenticated, serverAddressPanel: async () => { try { await load(); } catch { /* serve the last known state */ } return platformDomainPanel(); } });
   render();
   request('/status').then(async value => { status = value; if (value.initialized) { document.getElementById('drevantaFirstRun')?.classList.add('is-complete'); if (normalConsole) { endpoint = location.origin; try { session = await request('/session'); cookieSession = true; await load(); } catch { signIn(); return; } if (!location.hash) history.replaceState(null, '', location.pathname + location.search + '#overview'); } else if (!location.hash) location.hash = '#settings/infrastructure'; } booting = false; document.documentElement.dataset.authState = 'ready'; await render(); }).catch(error => { booting = false; if (normalConsole && !error.preview) { signIn(); return; } document.documentElement.dataset.authState = 'ready'; render(); });
 })();
