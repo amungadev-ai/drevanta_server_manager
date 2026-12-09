@@ -151,10 +151,14 @@
   }
   async function settingsPage(section) {
     let content = '';
-    if (section === 'integrations') content = await githubSettings() + await providerSettings();
+    /* The agreed whole-Settings anatomy: section intros over a two-column card
+     * grid, sharing the workspace tokens' realignment stylesheet. */
+    const intro = (title, lede) => `<div class="set-intro"><h2>${escape(title)}</h2><p>${escape(lede)}</p></div>`;
+    const grid = (mainHtml, sideHtml, sideIntro) => `<div class="set-grid has-sticky"><div class="set-main">${mainHtml}</div>${sideHtml ? `<div class="set-side">${sideIntro ? intro(sideIntro[0], sideIntro[1]) : ''}${sideHtml}</div>` : ''}</div>`;
+    if (section === 'integrations') { const github = await githubSettings(), providers = await providerSettings(); content = grid(intro('GitHub', 'Repository access and automatic deployment.') + github, providers, ['AI assistance', 'Read permitted metadata and redacted logs.']); }
     if (section === 'api') content = '<div class="dev-access-root" data-dev-root="1"><div class="dev-empty"><strong>Developer access</strong>Loading tokens and SSH keys…</div></div>';
-    if (section === 'security') content = await mfaSettings();
-    if (section === 'infrastructure') content = platformDomainPanel() + panel('Local control plane', 'Host execution and optional services are activated on your VPS.', `<div class="platform-resource-row"><strong>API</strong>${state('connected')}</div><div class="platform-resource-row"><strong>Host execution</strong>${state(status?.hostExecutionEnabled ? 'enabled' : 'disabled')}</div><div class="platform-resource-row"><strong>File scanning</strong>${state(status?.scannerConfigured ? 'configured' : 'not_configured')}</div><div class="platform-resource-row"><strong>SSH account</strong>${state(status?.sshConfigured ? 'configured' : 'not_configured')}</div><p class="small muted">These are configuration states. Individual jobs verify actual outcomes. The server address remains usable independently of an optional custom hostname.</p><a class="text-button" href="/platform-setup.md" target="_blank" rel="noopener">VPS setup and recovery</a>`);
+    if (section === 'security') content = grid(intro('Security', 'Protect server access and keep an auditable record of changes.') + await mfaSettings());
+    if (section === 'infrastructure') content = grid(intro('Infrastructure', 'The console address and the services activated on this host.') + platformDomainPanel() + panel('Local control plane', 'Host execution and optional services are activated on your VPS.', `<div class="platform-resource-row"><strong>API</strong>${state('connected')}</div><div class="platform-resource-row"><strong>Host execution</strong>${state(status?.hostExecutionEnabled ? 'enabled' : 'disabled')}</div><div class="platform-resource-row"><strong>File scanning</strong>${state(status?.scannerConfigured ? 'configured' : 'not_configured')}</div><div class="platform-resource-row"><strong>SSH account</strong>${state(status?.sshConfigured ? 'configured' : 'not_configured')}</div><p class="small muted">These are configuration states. Individual jobs verify actual outcomes. The server address remains usable independently of an optional custom hostname.</p><a class="text-button" href="/platform-setup.md" target="_blank" rel="noopener">VPS setup and recovery</a>`));
     return '<div class="page-header"><div><h1>Settings</h1><p>Connected integration and access settings.</p></div></div>' + settingsTabs(section) + content;
   }
   function assistant() {

@@ -359,7 +359,10 @@ ${site.type !== 'static' ? `<div class="panel pad"><div class="section-heading">
       const grid = main.querySelector('.workspace-settings-grid');
       if (!grid || grid.dataset.setRealigned === tab) return;
       const headingOf = node => node.querySelector('h1, h2, h3')?.textContent.trim() || '';
-      const panels = [...grid.children].filter(node => node.matches('.panel, .settings-section, aside, div') && !node.classList.contains('set-grid'));
+      /* The v1.7 layout nests panels at varying depths: collect the outermost
+       * panels (not contained by another panel) so each can be placed whole. */
+      const all = [...grid.querySelectorAll('.panel, aside, .settings-section')].filter(node => !node.closest('.set-grid'));
+      const panels = all.filter(node => !all.some(other => other !== node && other.contains(node)));
       const byTitle = new Map();
       for (const node of panels) { const title = headingOf(node); if (title && !byTitle.has(title)) byTitle.set(title, node); }
       const take = title => { const node = byTitle.get(title); if (node) byTitle.delete(title); return node; };
@@ -373,7 +376,6 @@ ${site.type !== 'static' ? `<div class="panel pad"><div class="section-heading">
       };
       const layouts = {
         general: { callout: 'The console\u2019s own address \u2014 the server IP or your own domain with HTTPS \u2014 is managed under <strong><a href="#settings/infrastructure">Infrastructure \u2192 Server address</a></strong>. Application domains are added in <strong>Domains &amp; DNS</strong>.', main: ['Workspace identity', 'Account profile', 'Regional preferences', 'Notifications', 'Resource alerts'], side: ['My workspace', 'Navigation density', 'Activity & audit log'] },
-        infrastructure: { main: ['Server address', 'Application availability'], side: ['System health checks', 'Maintenance mode', 'Backup restore verification'], full: ['Android monitoring companion', 'Server inventory'], merge: [['Server identity', 'Resource target', 'Server', 'Canonical identity and provisioning for this server.']] },
         security: { intro: [['Security', 'Protect server access and keep an auditable record of changes.']], main: ['Security', 'Security preferences', 'Administrator MFA'], side: ['Backup & recovery', 'Backups', 'Backup history'], sideIntro: [['Backup & recovery', 'Retention, schedules and restore points.']] },
         integrations: { intro: [['GitHub', 'Repository access and automatic deployment.']], main: ['GitHub'], side: ['Event webhooks'], sideIntro: [['Event webhooks', 'Configure a destination for deployment and application events.']] },
         account: { intro: [['Change password', 'Update the password used to access your Drevanta account.']], main: ['Change password'], side: ['Active sessions', 'Account security checklist'], sideIntro: [['Active sessions', 'Review signed-in devices and revoke sessions you no longer trust.']] }
@@ -382,17 +384,21 @@ ${site.type !== 'static' ? `<div class="panel pad"><div class="section-heading">
       /* Merge passes: fold secondary panels into a primary card (infrastructure Server). */
       for (const [primaryTitle, secondaryTitle, newTitle, newLede] of layouts.merge || []) {
         const primary = take(primaryTitle), secondary = take(secondaryTitle);
-        if (!primary || !secondary) continue;
+        if (!primary) continue;
+        if (secondary) {
+          const primaryBody = primary.querySelector('.settings-section') || primary;
+          const secondaryBody = secondary.querySelector('.settings-section') || secondary;
+          const divider = document.createElement('hr'); divider.className = 'set-divider';
+          primaryBody.append(divider);
+          for (const child of [...secondaryBody.children]) if (!/^h[1-3]$/.test(child.tagName.toLowerCase()) && !child.classList.contains('set-foot')) primaryBody.append(child);
+          secondary.remove();
+        }
         const primaryBody = primary.querySelector('.settings-section') || primary;
-        const secondaryBody = secondary.querySelector('.settings-section') || secondary;
         const heading = primaryBody.querySelector('h3');
         if (heading && newTitle) heading.textContent = newTitle;
         const lede = primaryBody.querySelector('h3 + p');
         if (lede && newLede) lede.textContent = newLede;
-        const divider = document.createElement('hr'); divider.className = 'set-divider';
-        primaryBody.append(divider);
-        for (const child of [...secondaryBody.children]) if (!/^h[1-3]$/.test(child.tagName.toLowerCase()) && !child.classList.contains('set-foot')) primaryBody.append(child);
-        secondary.remove();
+        byTitle.set(newTitle, primary);
       }
       const column = className => { const node = document.createElement('div'); node.className = className; return node; };
       const wrap = document.createElement('div'); wrap.className = 'set-grid' + (layouts.sticky === false ? '' : ' has-sticky');
@@ -411,9 +417,16 @@ ${site.type !== 'static' ? `<div class="panel pad"><div class="section-heading">
       place(layouts.side || [], sideCol);
       for (const title of layouts.full || []) { const panel = take(title); if (panel) { wrapFoot(panel); mainCol.append(panel); } }
       for (const [title, node] of byTitle) { wrapFoot(node); mainCol.append(node); }
+      for (const node of [...grid.querySelectorAll('.panel, .settings-section, aside')]) {
+        if (node.closest('.set-grid') || node.parentElement.closest('.panel, aside') || mainCol.contains(node) || sideCol.contains(node)) continue;
+        wrapFoot(node); mainCol.append(node);
+      }
+
+
       wrap.append(mainCol);
       if (sideCol.childNodes.length) wrap.append(sideCol);
       grid.append(wrap);
+      grid.classList.add('set-realigned');
       grid.dataset.setRealigned = tab;
     };
     window.__realignCalled = (window.__realignCalled || 0) + 1; window.__realignRoute = route().join('/');
@@ -422,7 +435,7 @@ ${site.type !== 'static' ? `<div class="panel pad"><div class="section-heading">
       const grid = main.querySelector('.workspace-settings-grid');
       /* Application domains are managed in Domains & DNS; the console's own
          address (server IP or a custom domain) lives in the Infrastructure tab. */
-      if (grid && !main.querySelector('.live-address-note')) {
+      if (grid && !grid.dataset.setRealigned && !main.querySelector('.live-address-note')) {
         const note = document.createElement('p');
         note.className = 'mini-note live-address-note';
         note.innerHTML = 'The console’s own address — the server IP or your own domain with HTTPS — is managed under <a href="#settings/infrastructure">Infrastructure → Server address</a>. Application domains are added in Domains & DNS.';

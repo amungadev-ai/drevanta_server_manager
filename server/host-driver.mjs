@@ -374,7 +374,7 @@ export class HostDriver {
   }
   async ssh(context) {
     const snapshot = context.store.list('sshKey'), keys = snapshot.filter(key => key.authorized !== false);
-    const markApplied = () => { for (const key of snapshot) { const current = context.store.get('sshKey', key.id); if (current && current.key === key.key && current.authorized === key.authorized) context.store.put('sshKey', { ...current, appliedAt: key.authorized !== false ? new Date().toISOString() : null }); } };
+    const markApplied = () => { for (const key of snapshot) { const current = context.store.get('sshKey', key.id); if (!current || current.key !== key.key || current.revokedAt !== key.revokedAt || (current.authorized === false) !== (key.authorized === false)) continue; context.store.put('sshKey', { ...current, appliedAt: current.authorized === false ? null : new Date().toISOString() }); } };
     if (!this.options.sshHome && !this.options.sshAccount && this.options.proxySocket) { const observed = await this.agent({ action: 'ssh.reconcile', keys: keys.map(key => key.key) }); markApplied(); context.store.put('setting', { id: 'ssh', ...observed, checkedAt: new Date().toISOString() }); context.log('Applied public keys to the key-only unprivileged SSH account. Root access and unmanaged keys were preserved.'); return observed; }
     ensure(this.options.sshHome && this.options.sshAccount, 'Configure the managed SSH account and its home directory before applying keys.', 503, 'host_not_configured');
     const home = await realpath(this.options.sshHome), directory = join(home, '.ssh'), target = join(directory, 'authorized_keys');

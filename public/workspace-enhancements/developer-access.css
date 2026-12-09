@@ -213,3 +213,7 @@
 .set-grid .security-item .badge{align-self:flex-start;margin-top:8px}
 .set-grid .security-item .text-button{align-self:flex-start;margin-top:8px;color:var(--green,#24855f)}
 .set-grid .set-tile-link .text-button{font-weight:500}
+
+/* The realigned settings grid owns the page: drop the v1.7 two-column split. */
+.workspace-settings-grid.set-realigned{display:block;grid-template-columns:none;gap:0;max-width:1140px;margin:0 auto;width:100%}
+.workspace-settings-grid.set-realigned .set-grid{max-width:none}
