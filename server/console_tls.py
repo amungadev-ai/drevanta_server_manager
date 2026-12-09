@@ -9,6 +9,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.request
 
 ROOT=pathlib.Path('/var/lib/drevanta-agent')
@@ -117,8 +118,17 @@ def configure(identifier,is_ip=False):
         run(['/usr/bin/openssl','x509','-in',str(certificate),'-noout','-checkend','3600'],20)
         run(['/usr/bin/openssl','x509','-in',str(certificate),'-noout','-checkip'if is_ip else'-checkhost',identifier],20)
         atomic(path,configuration(identifier,name,is_ip,True));reload_nginx()
-        with urllib.request.urlopen('https://'+identifier+'/healthz',timeout=15)as response:
-            if response.status!=200 or response.headers.get('X-Drevanta-Console')!='1'or json.load(response).get('service')!='drevanta-control-plane':raise RuntimeError('Public HTTPS console verification failed.')
+        problem=None
+        for _ in range(5):
+            try:
+                with urllib.request.urlopen('https://'+identifier+'/healthz',timeout=15)as response:
+                    if response.status==200 and response.headers.get('X-Drevanta-Console')=='1'and json.load(response).get('service')=='drevanta-control-plane':problem=None;break
+                    problem=RuntimeError('Public HTTPS console verification failed.')
+            except Exception as error:
+                # A graceful nginx reload lets previous workers accept handshakes for a moment; retry until the new route serves.
+                problem=error
+            time.sleep(2)
+        if problem is not None:raise problem
         config['reservedHostnames']=sorted(set(config.get('reservedHostnames',[])+[identifier]));active=[item for item in config.get('consoleCertificates',[])if item.startswith('drevanta-console-ip-')!=is_ip];config['consoleCertificates']=sorted(set(active+[name]));atomic(CONFIG,json.dumps(config))
         return {'ok':True,'tls':True,'url':'https://'+identifier,'certificate':name}
     except Exception as original:

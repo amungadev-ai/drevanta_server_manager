@@ -4,6 +4,7 @@ import hashlib
 import json
 import pathlib
 import re
+import time
 import urllib.request
 
 
@@ -57,9 +58,20 @@ def configure(data, config):
 '''
         atomic(path, http + tls)
         reload_nginx()
-        with urllib.request.urlopen('https://' + hostname + '/mail-healthz', timeout=15) as response:
-            if response.status != 200 or response.headers.get('X-Drevanta-Mail') != hostname:
-                raise RuntimeError('The public mail hostname did not verify. Check its DNS and HTTPS reachability.')
+        problem = None
+        for _ in range(5):
+            try:
+                with urllib.request.urlopen('https://' + hostname + '/mail-healthz', timeout=15) as response:
+                    if response.status == 200 and response.headers.get('X-Drevanta-Mail') == hostname:
+                        problem = None
+                        break
+                    problem = RuntimeError('The public mail hostname did not verify. Check its DNS and HTTPS reachability.')
+            except Exception as error:
+                # A graceful nginx reload lets previous workers accept handshakes for a moment; retry until the new route serves.
+                problem = error
+            time.sleep(2)
+        if problem is not None:
+            raise problem
         expiry = run(['/usr/bin/openssl', 'x509', '-in', str(certificate), '-noout', '-enddate'], 20)
         expires = datetime.datetime.strptime(expiry.removeprefix('notAfter='), '%b %d %H:%M:%S %Y %Z').replace(tzinfo=datetime.timezone.utc).isoformat()
         atomic(metadata, json.dumps({'hostname': hostname, 'certificateName': name}))
